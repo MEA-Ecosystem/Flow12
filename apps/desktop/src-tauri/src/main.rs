@@ -11,7 +11,7 @@ use flow12d::executor::Execution;
 use flow12d::ipc::{send, Request, Response};
 use flow12d::model::Workflow;
 use flow12d::storage::{data_dir, WorkflowStore};
-use flow12d::{daemon, run_log, scheduler, transfer};
+use flow12d::{daemon, mcp, run_log, scheduler, transfer};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -136,6 +136,17 @@ fn set_autostart(app: tauri::AppHandle, enabled: bool) -> CmdResult<()> {
     result.map_err(|e| e.to_string())
 }
 
+/// Potongan konfigurasi untuk didaftarkan di aplikasi AI, dengan lokasi
+/// program yang benar di komputer ini.
+#[tauri::command]
+fn mcp_config() -> CmdResult<String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let config = serde_json::json!({
+        "mcpServers": { "flow12": { "command": exe, "args": ["--mcp"] } }
+    });
+    serde_json::to_string_pretty(&config).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn start_daemon() -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(spawn_daemon)
@@ -174,6 +185,14 @@ fn main() {
         std::process::exit(i32::from(result.is_err()));
     }
 
+    if std::env::args().nth(1).as_deref() == Some("--mcp") {
+        let result = root().and_then(|root| {
+            mcp::serve(&root, std::io::stdin().lock(), std::io::stdout().lock())
+                .map_err(|e| e.to_string())
+        });
+        std::process::exit(i32::from(result.is_err()));
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         // Saat login yang dijalankan hanya daemon, tanpa jendela.
@@ -197,6 +216,7 @@ fn main() {
             daemon_running,
             autostart_enabled,
             set_autostart,
+            mcp_config,
             start_daemon,
             stop_daemon,
             run_workflow,

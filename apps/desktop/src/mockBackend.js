@@ -56,6 +56,8 @@ export default async function call(name, args) {
     case "set_autostart":
       autostart = args.enabled;
       return null;
+    case "mcp_config":
+      return JSON.stringify({ mcpServers: { flow12: { command: "flow12-desktop", args: ["--mcp"] } } }, null, 2);
     case "daemon_running":
       return up;
     case "start_daemon":

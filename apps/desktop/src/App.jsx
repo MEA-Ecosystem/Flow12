@@ -1324,6 +1324,15 @@ export default function App() {
     api.autostart_enabled().then(setAutostart).catch(fail);
   };
 
+  const copyMcp = async () => {
+    try {
+      await navigator.clipboard.writeText(await api.mcp_config());
+      setNotice({ kind: "info", text: "Konfigurasi MCP disalin. Tempel di pengaturan MCP aplikasi AI-mu." });
+    } catch (e) {
+      fail(e);
+    }
+  };
+
   // Optimistis: tampilan langsung berubah, lalu dicocokkan dengan status asli (cek cepat tiap 200 ms).
   const toggleDaemon = async () => {
     if (busyRef.current) return;
@@ -1528,6 +1537,9 @@ export default function App() {
               <input type="checkbox" checked={autostart === true} disabled={autostart === null} onChange={(e) => toggleAutostart(e.target.checked)} />
               Nyalakan otomatis saat login
             </label>
+            <button className="btn btn-small daemon-mcp" onClick={copyMcp}>
+              Salin konfigurasi MCP (untuk asisten AI)
+            </button>
           </div>
         </>
       )}

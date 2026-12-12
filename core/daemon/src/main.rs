@@ -5,10 +5,11 @@
 //!   flow12d new <nama>   buat workflow kosong
 //!   flow12d run <id>     jalankan satu workflow
 //!   flow12d daemon       jalankan jadwal & pantau file sampai dihentikan
+//!   flow12d mcp          server MCP lewat stdio untuk asisten AI
 
 use anyhow::{bail, Context};
 use flow12d::executor::{execute, DefaultRunner, Execution, Status};
-use flow12d::daemon;
+use flow12d::{daemon, mcp};
 use flow12d::model::Workflow;
 use flow12d::storage::{data_dir, WorkflowStore};
 use std::path::Path;
@@ -17,6 +18,7 @@ use uuid::Uuid;
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_writer(std::io::stderr)
         .init();
 
     let root = data_dir()?;
@@ -47,7 +49,8 @@ fn main() -> anyhow::Result<()> {
             println!("flow12d berjalan, tekan Ctrl+C untuk berhenti");
             daemon::serve(&root)?;
         }
-        _ => bail!("pemakaian: flow12d [new <nama> | run <id> | daemon]"),
+        ["mcp"] => mcp::serve(&root, std::io::stdin().lock(), std::io::stdout().lock())?,
+        _ => bail!("pemakaian: flow12d [new <nama> | run <id> | daemon | mcp]"),
     }
 
     Ok(())

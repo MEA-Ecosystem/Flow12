@@ -47,3 +47,15 @@ Detail tiap node ada di [node-reference.md](node-reference.md).
 ## Menyala otomatis saat login
 
 Klik tombol **Daemon** di kiri bawah, lalu centang **Nyalakan otomatis saat login**. Jadwal dan pantau folder akan berjalan tanpa perlu membuka aplikasi. Matikan centang ini sebelum menghapus aplikasi.
+
+## Menghubungkan asisten AI (MCP)
+
+Aplikasi AI yang mendukung server MCP lokal (misalnya Claude Desktop) bisa melihat dan menjalankan workflow-mu.
+
+1. Klik **Daemon** lalu **Salin konfigurasi MCP**.
+2. Di Claude Desktop: **Settings → Developer → Edit Config**. Tempel konfigurasinya. Kalau file itu sudah punya `mcpServers`, cukup tambahkan bagian `flow12` di dalamnya.
+3. Tutup Claude Desktop sepenuhnya, buka lagi, lalu minta misalnya: "tampilkan workflow Flow12-ku".
+
+Hanya workflow **aktif** yang bisa dijalankan AI. Output workflow yang dijalankan ikut terkirim ke layanan AI tersebut, jadi perhatikan kalau isinya rahasia.
+
+AI berbasis web (claude.ai, ChatGPT) belum bisa terhubung: mereka butuh server MCP dengan URL publik.

@@ -7,6 +7,7 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 ## [Unreleased]
 
 ### Ditambahkan
+- Server MCP lokal (stdio) supaya asisten AI bisa melihat dan menjalankan workflow aktif
 - Node Transform bisa memakai Python 3 (opsional)
 - Pilihan menyalakan daemon otomatis saat login
 - Struktur awal proyek (monorepo: `apps/desktop`, `core/daemon`, `docs/`)

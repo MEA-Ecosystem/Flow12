@@ -100,3 +100,13 @@ Detail lebih lanjut akan ditambahkan mendekati waktu pengerjaan v2 — lihat [ro
 **Alasan:** tidak perlu jendela maupun izin admin, dan satu pustaka menangani Windows, macOS, dan Linux. Mati secara bawaan karena program yang menyala sendiri harus pilihan user.
 
 **Konsekuensi:** matikan opsi ini sebelum menghapus aplikasi, supaya tidak tertinggal entri startup.
+
+---
+
+## 10. MCP lewat stdio dulu, tanpa URL publik
+
+**Keputusan:** server MCP dijalankan aplikasi AI sebagai proses lokal (`--mcp`), tanpa membuka port. Hanya workflow aktif yang bisa dijalankan.
+
+**Alasan:** workflow bisa menjalankan program dan menulis file. URL publik tanpa autentikasi yang kuat berarti orang lain bisa mengendalikan komputer user.
+
+**Konsekuensi:** AI berbasis web belum bisa terhubung. Dukungan HTTP, kalau dibuat, harus opsional, mati secara bawaan, dan berautentikasi.

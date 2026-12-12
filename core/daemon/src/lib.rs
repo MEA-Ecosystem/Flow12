@@ -8,6 +8,7 @@ pub mod daemon;
 pub mod executor;
 pub mod http;
 pub mod ipc;
+pub mod mcp;
 pub mod model;
 pub mod nodes;
 pub mod python;
