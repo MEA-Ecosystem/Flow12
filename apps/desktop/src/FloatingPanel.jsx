@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import Icon from "./icons";
 
 const GAP = 14; // jarak panel dari tepi kanvas
-const SNAP = 24; // jarak magnet yang memicu snap ke tepi
+const SNAP = 44; // jangkauan magnet; makin dekat tepi, tarikan makin kuat (tanpa lompatan)
 const HEAD = 48; // tinggi header (tinggi panel saat dilipat)
 const KEY = "flow12.panel.";
 
@@ -146,25 +146,38 @@ export default function FloatingPanel({
     if (!d.moved && Math.hypot(dx, dy) < 4) return;
     d.moved = true;
     const { w: gw, h: gh } = d.start;
-    let nx = clamp(d.start.x + dx, GAP, B.w - gw - GAP);
-    let ny = clamp(d.start.y + dy, GAP, B.h - gh - GAP);
+    const rawX = clamp(d.start.x + dx, GAP, B.w - gw - GAP);
+    const rawY = clamp(d.start.y + dy, GAP, B.h - gh - GAP);
     const g = {};
-    if (Math.abs(nx - GAP) < SNAP) {
-      nx = GAP;
-      g.l = true;
-    } else if (Math.abs(nx + gw - (B.w - GAP)) < SNAP) {
-      nx = B.w - GAP - gw;
-      g.r = true;
-    }
-    if (Math.abs(ny - GAP) < SNAP) {
-      ny = GAP;
-      g.t = true;
-    } else if (Math.abs(ny + gh - (B.h - GAP)) < SNAP) {
-      ny = B.h - GAP - gh;
-      g.b = true;
-    }
+    // Tarikan magnet kuadratik: di tepi jangkauan hampir tak terasa, mendekati tepi makin menempel.
+    const magnet = (v, target) => {
+      const off = v - target;
+      const a = Math.abs(off);
+      if (a >= SNAP) return { v, a };
+      const k = a / SNAP;
+      return { v: target + off * k * k, a };
+    };
+    const axis = (raw, size, max, flagLo, flagHi) => {
+      const lo = magnet(raw, GAP);
+      const hi = magnet(raw + size, max - GAP);
+      let shown = raw;
+      let final = raw;
+      if (lo.a < SNAP && lo.a <= hi.a) {
+        shown = lo.v;
+        if (lo.a < SNAP * 0.6) final = GAP;
+        if (lo.a < SNAP * 0.5) g[flagLo] = true;
+      } else if (hi.a < SNAP) {
+        shown = hi.v - size;
+        if (hi.a < SNAP * 0.6) final = max - GAP - size;
+        if (hi.a < SNAP * 0.5) g[flagHi] = true;
+      }
+      return { shown, final: final === raw && shown !== raw ? raw : final };
+    };
+    const ax = axis(rawX, gw, B.w, "l", "r");
+    const ay = axis(rawY, gh, B.h, "t", "b");
+    d.final = { x: ax.final, y: ay.final, w: gw, h: gh };
     setGuides(g);
-    setLive({ x: nx, y: ny, w: gw, h: gh });
+    setLive({ x: ax.shown, y: ay.shown, w: gw, h: gh, move: true });
   };
   const endInteraction = (e) => {
     const d = drag.current;
@@ -175,7 +188,7 @@ export default function FloatingPanel({
       /* sudah terlepas */
     }
     if (d?.moved) {
-      const g = geoRef.current;
+      const g = d.final ?? geoRef.current;
       patch({
         x: g.x,
         y: g.y,
@@ -238,7 +251,7 @@ export default function FloatingPanel({
         </div>
       )}
       <section
-        className={`fpanel tone-${tone} ${live ? "is-live" : ""} ${st.collapsed ? "is-collapsed" : ""} ${st.dock ? `is-docked-${st.dock}` : ""}`}
+        className={`fpanel tone-${tone} ${live ? "is-live" : ""} ${live?.move ? "is-moving" : ""} ${st.collapsed ? "is-collapsed" : ""} ${st.dock ? `is-docked-${st.dock}` : ""}`}
         style={style}
         data-avoid="panel"
         data-panel={id}

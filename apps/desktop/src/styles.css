@@ -338,6 +338,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--c-accent); outli
 }
 .fpanel:focus-within { border-color: var(--c-border-strong); }
 .fpanel.is-live { transition: none; box-shadow: var(--f12-shadow-pop); border-color: var(--c-accent); user-select: none; }
+.fpanel.is-live.is-moving { transition: left 0.07s linear, top 0.07s linear; }
 .fp-head {
   height: 48px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 12px; cursor: grab;
   border-bottom: 1px solid var(--c-border); touch-action: none;

@@ -101,7 +101,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
 
   // Panel mengambang
   const [libraryOpen, setLibraryOpen] = useState(true);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [panelOrder, setPanelOrder] = useState(["library", "inspector"]);
   const bringToFront = (id) => setPanelOrder((o) => [...o.filter((p) => p !== id), id]);
@@ -121,6 +121,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
   const fitRef = useRef(null);
+  const draggingRef = useRef(false);
 
   useEffect(() => {
     const loaded = toFlow(workflow);
@@ -370,7 +371,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
   /* ---------- Jaga agar panel tidak menutupi node yang sedang diedit ---------- */
   const ensureVisible = useCallback(
     (attempt = 0) => {
-      if (!canvasEl) return;
+      if (!canvasEl || draggingRef.current) return;
       const sel = nodesRef.current.find((n) => n.selected);
       if (!sel) return;
       const nodeEl = canvasEl.querySelector(`.react-flow__node[data-id="${CSS.escape(sel.id)}"]`);
@@ -701,10 +702,6 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
               pushHistory();
               touch();
             }
-            if (c.some((x) => x.type === "select" && x.selected)) {
-              setInspectorOpen(true);
-              bringToFront("inspector");
-            }
             if (c.some((x) => x.type === "remove")) touch();
           }}
           onEdgesChange={(c) => {
@@ -712,6 +709,20 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
             if (c.some((x) => x.type === "remove")) touch();
           }}
           onConnect={onConnect}
+          onNodeClick={() => {
+            setInspectorOpen(true);
+            bringToFront("inspector");
+          }}
+          onNodeDragStart={() => {
+            draggingRef.current = true;
+            clearTimeout(settleTimer.current);
+          }}
+          onNodeDragStop={() => {
+            setTimeout(() => {
+              draggingRef.current = false;
+            }, 50);
+          }}
+          proOptions={{ hideAttribution: true }}
           onDragOver={(e) => {
             if (e.dataTransfer.types.includes("application/flow12-node")) {
               e.preventDefault();
@@ -1157,6 +1168,8 @@ export default function App() {
   const [pendingId, setPendingId] = useState(undefined);
   const [drawer, setDrawer] = useState(false);
   const [daemonPop, setDaemonPop] = useState(false);
+  const [daemonBusy, setDaemonBusy] = useState(false);
+  const busyRef = useRef(false);
   const [shortcuts, setShortcuts] = useState(false);
   const [filter, setFilter] = useState("");
   const [barSlot, setBarSlot] = useState(null);
@@ -1196,9 +1209,9 @@ export default function App() {
     const poll = async () => {
       try {
         const up = await api.daemon_running();
-        if (alive) setDaemon(up);
+        if (alive && !busyRef.current) setDaemon(up);
       } catch {
-        if (alive) setDaemon(false);
+        if (alive && !busyRef.current) setDaemon(false);
       }
     };
     poll();
@@ -1296,12 +1309,29 @@ export default function App() {
     }
   };
 
+  // Optimistis: tampilan langsung berubah, lalu dicocokkan dengan status asli (cek cepat tiap 200 ms).
   const toggleDaemon = async () => {
+    if (busyRef.current) return;
+    const want = !daemon;
+    busyRef.current = true;
+    setDaemonBusy(true);
+    setDaemon(want);
     try {
-      await (daemon ? api.stop_daemon() : api.start_daemon());
-      setTimeout(async () => setDaemon(await api.daemon_running()), 600);
+      await (want ? api.start_daemon() : api.stop_daemon());
+      let actual = want;
+      for (let i = 0; i < 10; i++) {
+        actual = await api.daemon_running();
+        if (actual === want) break;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      setDaemon(actual);
+      if (actual !== want) fail(want ? "Daemon belum bisa dinyalakan." : "Daemon belum bisa dihentikan.");
     } catch (e) {
+      setDaemon(!want);
       fail(e);
+    } finally {
+      busyRef.current = false;
+      setDaemonBusy(false);
     }
   };
 
@@ -1475,8 +1505,9 @@ export default function App() {
               <strong>{daemon === null ? "Memeriksa…" : daemon ? "Daemon aktif" : "Daemon mati"}</strong>
               <small>{daemon ? "Jadwal & pantau folder berjalan." : "Jadwal & pantau folder berhenti."}</small>
             </div>
-            <button className="btn btn-small" onClick={toggleDaemon}>
-              {daemon ? "Hentikan" : "Mulai"}
+            <button className="btn btn-small" onClick={toggleDaemon} disabled={daemonBusy}>
+              {daemonBusy && <Icon name="loader" size={13} className="spin" />}
+              {daemonBusy ? (daemon ? "Menyalakan…" : "Menghentikan…") : daemon ? "Hentikan" : "Mulai"}
             </button>
           </div>
         </>
