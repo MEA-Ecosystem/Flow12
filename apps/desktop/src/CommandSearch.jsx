@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import Icon from "./icons";
 
 /** Command palette ringan: cari node untuk ditambahkan, dibuka dengan Ctrl+K. */
 export default function CommandSearch({ open, onClose, commands }) {
@@ -20,6 +21,10 @@ export default function CommandSearch({ open, onClose, commands }) {
     return list.slice(0, 40);
   }, [q, commands]);
 
+  useEffect(() => {
+    document.querySelector(".cmdsearch-list .is-active")?.scrollIntoView({ block: "nearest" });
+  }, [active]);
+
   if (!open) return null;
 
   const run = (cmd) => {
@@ -31,10 +36,7 @@ export default function CommandSearch({ open, onClose, commands }) {
     <div className="cmdsearch-overlay" onClick={onClose}>
       <div className="cmdsearch" onClick={(e) => e.stopPropagation()}>
         <div className="cmdsearch-input-row">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-            <circle cx="11" cy="11" r="7" />
-            <path d="M21 21l-4.3-4.3" />
-          </svg>
+          <Icon name="search" size={18} />
           <input
             ref={inputRef}
             value={q}
@@ -43,6 +45,7 @@ export default function CommandSearch({ open, onClose, commands }) {
               setActive(0);
             }}
             placeholder="Cari node atau perintah…"
+            spellCheck={false}
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") {
                 e.preventDefault();
@@ -60,17 +63,25 @@ export default function CommandSearch({ open, onClose, commands }) {
           />
           <kbd>Esc</kbd>
         </div>
-        <ul className="cmdsearch-list">
+        <ul className="cmdsearch-list" role="listbox">
           {results.map((c, i) => (
             <li key={c.id}>
               <button className={i === active ? "is-active" : ""} onMouseEnter={() => setActive(i)} onClick={() => run(c)}>
-                <span className={`cmd-dot cmd-dot-${c.group || "default"}`} />
+                <span className={`cmd-ico cmd-ico-${c.group || "default"}`}>
+                  <Icon name={c.icon || "sparkle"} size={16} />
+                </span>
                 <span className="cmd-label">{c.label}</span>
-                {c.hint && <span className="cmd-hint">{c.hint}</span>}
+                {c.hint && (
+                  <span className="cmd-hint">
+                    {c.hint.split("+").map((k, n) => (
+                      <kbd key={n}>{k}</kbd>
+                    ))}
+                  </span>
+                )}
               </button>
             </li>
           ))}
-          {!results.length && <li className="cmd-empty">Tidak ada hasil.</li>}
+          {!results.length && <li className="cmd-empty">Tidak ada yang cocok dengan “{q}”.</li>}
         </ul>
       </div>
     </div>

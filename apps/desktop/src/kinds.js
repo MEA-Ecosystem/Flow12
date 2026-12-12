@@ -1,46 +1,69 @@
-// Jenis node: nama tampilan, kategori, dan nilai awal formulir.
+// Jenis node: nama tampilan, kategori, ikon, deskripsi singkat, dan nilai awal formulir.
+// Kategori menentukan warna di UI: trigger/action = biru (interaksi), logic = kuning.
 
 export const KINDS = {
-  TriggerManual: { title: "Manual", group: "trigger", blank: () => ({}) },
+  TriggerManual: {
+    title: "Manual",
+    group: "trigger",
+    icon: "bolt",
+    desc: "Jalan saat kamu menekan Jalankan",
+    blank: () => ({}),
+  },
   TriggerSchedule: {
     title: "Jadwal",
     group: "trigger",
+    icon: "clock",
+    desc: "Jalan otomatis pada jam tertentu",
     blank: () => ({ cron_expr: "0 9 * * *" }),
   },
   TriggerFileWatch: {
     title: "Pantau folder",
     group: "trigger",
+    icon: "folderEye",
+    desc: "Jalan saat ada file baru atau berubah",
     blank: () => ({ path: "", pattern: "" }),
   },
   RunShellCommand: {
     title: "Jalankan program",
     group: "action",
+    icon: "terminal",
+    desc: "Menjalankan program di komputermu",
     blank: () => ({ command: "", argsText: "", working_dir: "" }),
   },
-  ReadFile: { title: "Baca file", group: "action", blank: () => ({ path: "" }) },
+  ReadFile: { title: "Baca file", group: "action", icon: "fileRead", desc: "Mengambil isi sebuah file", blank: () => ({ path: "" }) },
   WriteFile: {
     title: "Tulis file",
     group: "action",
+    icon: "fileWrite",
+    desc: "Menulis teks ke sebuah file",
     blank: () => ({ path: "", content: "{{prev.output}}" }),
   },
   ListFiles: {
     title: "Daftar file",
     group: "action",
+    icon: "list",
+    desc: "Mendaftar file di dalam folder",
     blank: () => ({ path: "", pattern: "" }),
   },
   HttpRequest: {
     title: "Permintaan HTTP",
     group: "action",
+    icon: "globe",
+    desc: "Memanggil alamat web",
     blank: () => ({ url: "https://", method: "GET", headersText: "", body: "" }),
   },
   Condition: {
     title: "Kondisi",
     group: "logic",
+    icon: "branch",
+    desc: "Bercabang ke jalur ya atau tidak",
     blank: () => ({ expression: "prev.length > 0" }),
   },
   Transform: {
     title: "Olah data",
     group: "logic",
+    icon: "braces",
+    desc: "Mengubah data dengan JavaScript",
     blank: () => ({ expression: "prev.trim()" }),
   },
 };

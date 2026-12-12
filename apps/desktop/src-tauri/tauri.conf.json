@@ -16,14 +16,23 @@
         "width": 1320,
         "height": 820,
         "minWidth": 980,
-        "minHeight": 600
+        "minHeight": 600,
+        "decorations": false,
+        "dragDropEnabled": false,
+        "center": true
       }
     ],
-    "security": { "csp": null }
+    "security": {
+      "csp": null
+    }
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "nsis", "dmg"],
+    "targets": [
+      "deb",
+      "nsis",
+      "dmg"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

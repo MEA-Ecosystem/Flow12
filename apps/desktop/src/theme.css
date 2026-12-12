@@ -1,0 +1,165 @@
+/*
+  Flow12 — PALET WARNA APLIKASI
+  Nilai hex diambil dari token MEA Ecosystem, tetapi file ini milik aplikasi desktop
+  (tidak dibagi dengan produk web), jadi boleh diubah di sini tanpa menyentuh yang lain.
+  Dark adalah default; light aktif lewat data-theme="light" pada <html>.
+  Di CSS dan JSX pakai var(--c-...) supaya ganti tema tetap satu tempat.
+*/
+
+:root {
+
+  /* ============================================
+     1. BASE — Netral / Struktural
+     Dipakai untuk latar, permukaan, border, teks.
+     Ini adalah 90% dari seluruh warna di UI.
+     ============================================ */
+
+  --c-bg:              #010615;  /* Latar belakang utama halaman (body) — samakan dengan bg logo */
+  --c-surface:         #0A0A0A;  /* Card, panel, navbar, sidebar, modal — hitam netral, sengaja dipisah dari undertone navy di --c-bg biar nggak kebanyakan biru */
+  --c-surface-raised:  #121212;  /* Elemen di atas surface (dropdown, popover, tooltip) */
+  --c-border:          #2A2A2A;  /* Garis pemisah, outline card, divider */
+  --c-border-strong:   #3A3A3A;  /* Border saat hover / focus / lebih tegas */
+
+  --c-text-primary:    #FAFAFA;  /* Heading, isi penting, label utama */
+  --c-text-secondary:  #A1A1A1;  /* Subtitle, deskripsi, teks pendukung */
+  --c-text-muted:      #6B6B6B;  /* Placeholder, teks nonaktif, caption kecil */
+  --c-text-disabled:   #4A4A4A;  /* Teks pada elemen disabled */
+
+
+  /* ============================================
+     2. AKSEN BRAND — Interaktif
+     HANYA untuk elemen yang bisa diklik / aktif:
+     tombol utama, link, item terpilih, focus ring.
+     Jangan dipakai untuk dekorasi atau background besar.
+     ============================================ */
+
+  --c-accent:          #3B82F6;  /* Tombol utama, link, item aktif */
+  --c-accent-hover:    #2563EB;  /* State hover dari accent */
+  --c-accent-muted:    rgba(59, 130, 246, 0.12);  /* Background tipis untuk highlight aksen (mis. badge terpilih) */
+  --c-accent-text:     #81D4FA;  /* Teks di atas background gelap yang perlu terasa "aktif" — ujung gradient logo */
+
+  /* Gradient brand (sama persis kayak logo). Dipakai di elemen dekoratif:
+     teks ber-gradient (background-clip:text), tombol CTA besar, glow.
+     Didefinisikan dari --c-accent & --c-accent-text, jadi otomatis
+     ikut ganti kalau salah satu dari keduanya di-override per tema.
+     CATATAN TEKNIS: stroke SVG (icon) TIDAK bisa pakai variable ini
+     langsung — SVG butuh <linearGradient> sendiri lewat url(#id), lihat
+     shared/ecosystem-grid.js untuk contohnya (id: meaIconGradient).
+
+     ATURAN PEMAKAIAN — PENTING:
+     Gradient ini nandain "ini icon produk utama ekosistem" (Forgelyx,
+     Synoltra, Scholavi, dst). Yang nentuin gradient vs solid BUKAN
+     section/level/komentar kode, tapi ICON KEY-nya cocok atau nggak
+     sama salah satu icon produk utama (lihat fungsi isProductIcon()
+     di landing.js, dibangun dari daftar PRODUCTS). Kalau sebuah
+     entry — di mana pun dia dirender (grid produk, modal, search,
+     tool-card, mini-app) — icon-nya kebetulan sama persis kayak
+     icon salah satu produk utama, dia IKUT dapet gradient, walau
+     dia sendiri bukan produk (contoh saat ini: semua card di "Alat
+     Populer" makenya icon: 'forgelyx' yang notabene = icon Forgelyx,
+     jadi ikut gradient). Begitu sebuah tool dikasih icon unik sendiri
+     yang beda dari semua icon produk utama, dia otomatis jadi solid
+     tanpa perlu ubah kode lagi. Entry yang icon-nya nggak match sama
+     produk manapun pakai warna solid tunggal (var(--c-accent)). */
+  --c-brand-gradient:  linear-gradient(135deg, var(--c-accent), var(--c-accent-text));
+
+
+  /* ============================================
+     3. STATUS / SEMANTIK — Fungsional
+     Warna ini BUKAN pilihan estetika, tapi menyampaikan
+     makna: berhasil, gagal, menunggu, informasi.
+     Selalu gunakan pasangan {warna}-text dan {warna}-bg
+     yang sudah disediakan, jangan mencampur sendiri.
+     ============================================ */
+
+  /* Error / gagal / destruktif */
+  --c-danger:          #EF4444;
+  --c-danger-text:     #F87171;
+  --c-danger-bg:       rgba(239, 68, 68, 0.12);  /* Background tipis untuk banner/alert error */
+  --c-danger-border:   #7F1D1D;
+
+  /* Sukses / berhasil / selesai */
+  --c-success:         #22C55E;
+  --c-success-text:    #4ADE80;
+  --c-success-bg:      rgba(34, 197, 94, 0.12);
+  --c-success-border:  #14532D;
+
+  /* Peringatan / menunggu / perlu perhatian */
+  --c-warning:         #EAB308;
+  --c-warning-text:    #FACC15;
+  --c-warning-bg:      rgba(234, 179, 8, 0.12);
+  --c-warning-border:  #713F12;
+
+  /* Informasi netral (bukan brand, bukan error) */
+  --c-info:            #60A5FA;
+  --c-info-text:       #93C5FD;
+  --c-info-bg:         rgba(96, 165, 250, 0.12);
+  --c-info-border:     #1E3A5F;
+
+
+  /* ============================================
+     4. RADIUS & SHADOW (opsional, bukan warna,
+     tapi disatukan di sini biar 1 sumber kebenaran)
+     ============================================ */
+
+  --c-radius-sm:  6px;
+  --c-radius-md:  8px;
+  --c-radius-lg:  12px;
+
+}
+
+
+/*
+  ============================================
+  LIGHT MODE (opsional)
+  ============================================
+  Diaktifkan dengan menambahkan data-theme="light" pada <html>.
+  Hanya override token BASE dan AKSEN yang perlu berubah tampilan.
+  Struktur nama token tetap sama — kode produk tidak perlu diubah
+  sama sekali saat berpindah tema, karena tetap memanggil
+  var(--c-bg), var(--c-surface), dst.
+
+  Status/semantik (danger, success, warning, info) sengaja TIDAK
+  diubah drastis — hanya bg dan border-nya disesuaikan supaya tetap
+  kontras di atas latar terang. Warna solid-nya tetap sama agar makna
+  tetap konsisten dilihat dari tema mana pun.
+*/
+
+[data-theme="light"] {
+
+  /* 1. BASE */
+  --c-bg:              #FFFFFF;
+  --c-surface:         #F5F5F5;
+  --c-surface-raised:  #FFFFFF;
+  --c-border:          #E2E2E2;
+  --c-border-strong:   #CACACA;
+
+  --c-text-primary:    #171717;
+  --c-text-secondary:  #5A5A5A;
+  --c-text-muted:      #8C8C8C;
+  --c-text-disabled:   #B5B5B5;
+
+  /* 2. AKSEN BRAND — disamakan dengan warna logo (#3B82F6) */
+  --c-accent:          #3B82F6;
+  --c-accent-hover:    #2563EB;
+  --c-accent-muted:    #DBEAFE;
+  --c-accent-text:     #1D4ED8;
+
+  /* 3. STATUS / SEMANTIK — bg dan border disesuaikan untuk latar terang */
+  --c-danger-bg:       #FEF2F2;
+  --c-danger-border:   #FECACA;
+  --c-danger-text:     #B91C1C;
+
+  --c-success-bg:      #F0FDF4;
+  --c-success-border:  #BBF7D0;
+  --c-success-text:    #15803D;
+
+  --c-warning-bg:      #FEFCE8;
+  --c-warning-border:  #FEF08A;
+  --c-warning-text:    #A16207;
+
+  --c-info-bg:         #EFF6FF;
+  --c-info-border:     #BFDBFE;
+  --c-info-text:       #1D4ED8;
+
+}

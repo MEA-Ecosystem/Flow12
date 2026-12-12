@@ -18,8 +18,8 @@ export const TEMPLATES = [
     entry: "n1",
     nodes: [
       n("n1", "Manual", { type: "TriggerManual" }, "n2", 40),
-      n("n2", "Buat sapaan", { type: "Transform", expression: "'Halo dari Flow12!'" }, "n3", 280),
-      n("n3", "Simpan ke file", { type: "WriteFile", path: "~/flow12-halo.txt", content: "{{prev.output}}" }, null, 520),
+      n("n2", "Buat sapaan", { type: "Transform", expression: "'Halo dari Flow12!'" }, "n3", 320),
+      n("n3", "Simpan ke file", { type: "WriteFile", path: "~/flow12-halo.txt", content: "{{prev.output}}" }, null, 600),
     ],
   },
   {
@@ -30,10 +30,10 @@ export const TEMPLATES = [
     entry: "n1",
     nodes: [
       n("n1", "Manual", { type: "TriggerManual" }, "n2", 40, 160),
-      n("n2", "Ambil situs", { type: "HttpRequest", url: "https://example.com", method: "GET", headers: {}, body: null }, "n3", 300, 160),
-      n("n3", "Ada isinya?", { type: "Condition", expression: "prev.includes('Example Domain')", on_true: "n4", on_false: "n5" }, null, 560, 160),
-      n("n4", "Catat hidup", { type: "WriteFile", path: "~/situs-hidup.txt", content: "Situs hidup" }, null, 760, 60),
-      n("n5", "Catat mati", { type: "WriteFile", path: "~/situs-mati.txt", content: "Situs bermasalah" }, null, 760, 260),
+      n("n2", "Ambil situs", { type: "HttpRequest", url: "https://example.com", method: "GET", headers: {}, body: null }, "n3", 320, 160),
+      n("n3", "Ada isinya?", { type: "Condition", expression: "prev.includes('Example Domain')", on_true: "n4", on_false: "n5" }, null, 600, 160),
+      n("n4", "Catat hidup", { type: "WriteFile", path: "~/situs-hidup.txt", content: "Situs hidup" }, null, 900, 60),
+      n("n5", "Catat mati", { type: "WriteFile", path: "~/situs-mati.txt", content: "Situs bermasalah" }, null, 900, 260),
     ],
   },
   {
@@ -44,8 +44,8 @@ export const TEMPLATES = [
     entry: "n1",
     nodes: [
       n("n1", "Jadwal", { type: "TriggerSchedule", cron_expr: "0 9 * * 1-5" }, "n2", 40),
-      n("n2", "Daftar Downloads", { type: "ListFiles", path: "~/Downloads", pattern: null }, "n3", 280),
-      n("n3", "Simpan daftar", { type: "WriteFile", path: "~/daftar-unduhan.txt", content: "{{prev.output}}" }, null, 520),
+      n("n2", "Daftar Downloads", { type: "ListFiles", path: "~/Downloads", pattern: null }, "n3", 320),
+      n("n3", "Simpan daftar", { type: "WriteFile", path: "~/daftar-unduhan.txt", content: "{{prev.output}}" }, null, 600),
     ],
   },
   {
@@ -56,8 +56,8 @@ export const TEMPLATES = [
     entry: "n1",
     nodes: [
       n("n1", "Pantau Downloads", { type: "TriggerFileWatch", path: "~/Downloads", pattern: null }, "n2", 40),
-      n("n2", "Susun catatan", { type: "Transform", expression: "'File baru atau berubah:\\n' + prev" }, "n3", 280),
-      n("n3", "Simpan catatan", { type: "WriteFile", path: "~/file-baru.txt", content: "{{prev.output}}" }, null, 520),
+      n("n2", "Susun catatan", { type: "Transform", expression: "'File baru atau berubah:\\n' + prev" }, "n3", 320),
+      n("n3", "Simpan catatan", { type: "WriteFile", path: "~/file-baru.txt", content: "{{prev.output}}" }, null, 600),
     ],
   },
 ];

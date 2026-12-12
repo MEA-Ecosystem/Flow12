@@ -1,189 +1,318 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import Icon from "./icons";
 
-const SNAP_MARGIN = 28; // jarak dari tepi kanvas yang memicu snap
-const EDGE_GAP = 14;
+const GAP = 14; // jarak panel dari tepi kanvas
+const SNAP = 24; // jarak magnet yang memicu snap ke tepi
+const HEAD = 48; // tinggi header (tinggi panel saat dilipat)
+const KEY = "flow12.panel.";
+
+const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
+
+function load(id) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY + id));
+    if (raw && typeof raw === "object") return raw;
+  } catch {
+    /* abaikan: penyimpanan tidak tersedia */
+  }
+  return null;
+}
 
 /**
- * Panel mengambang yang bisa di-drag lewat header, di-resize dari sudut kanan-bawah,
- * dan nge-snap ke sisi kiri/kanan kanvas supaya tidak pernah menutupi node yang
- * sedang diedit di tengah. Posisi & ukuran disimpan per-panel lewat storageKey
- * sehingga tetap konsisten antar sesi dalam satu render App.
+ * Status satu panel mengambang: posisi, ukuran, sisi yang ditempeli, dan lipatan.
+ * Disimpan di localStorage supaya panel kembali ke tempat terakhir saat aplikasi dibuka lagi.
+ * Dipegang oleh pemanggil agar bisa diperintah dari luar (command palette, shortcut).
+ */
+export function usePanel(id, def) {
+  const [st, setSt] = useState(() => {
+    const saved = load(id);
+    return {
+      placed: Boolean(saved),
+      x: GAP,
+      y: def.y ?? GAP,
+      w: def.w,
+      h: def.h,
+      dock: def.dock ?? null,
+      collapsed: false,
+      ...saved,
+    };
+  });
+
+  useEffect(() => {
+    if (!st.placed) return;
+    try {
+      const { placed, ...rest } = st; // eslint-disable-line no-unused-vars
+      localStorage.setItem(KEY + id, JSON.stringify(rest));
+    } catch {
+      /* abaikan */
+    }
+  }, [id, st]);
+
+  const patch = useCallback((p) => setSt((s) => ({ ...s, ...p })), []);
+  const dockTo = useCallback((side) => setSt((s) => ({ ...s, placed: true, dock: side, collapsed: false })), []);
+  const reset = useCallback(
+    () =>
+      setSt({
+        placed: false,
+        x: GAP,
+        y: def.y ?? GAP,
+        w: def.w,
+        h: def.h,
+        dock: def.dock ?? null,
+        collapsed: false,
+      }),
+    [def.dock, def.h, def.w, def.y],
+  );
+  return { st, patch, dockTo, reset };
+}
+
+const HANDLES = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
+
+/**
+ * Panel mengambang: seret lewat header, ubah ukuran dari semua sisi, nge-snap ke tepi
+ * kanvas (dengan garis pemandu), dan bisa dilipat. `bounds` adalah elemen kanvas.
  */
 export default function FloatingPanel({
   id,
+  panel,
+  bounds,
   title,
+  subtitle,
   icon,
-  defaultSide = "left",
-  defaultWidth = 230,
-  defaultHeight = 420,
-  minWidth = 200,
-  minHeight = 160,
-  bounds, // ref ke elemen kanvas, dipakai untuk membatasi gerak & snap
+  tone = "accent",
   onClose,
-  headerExtra,
-  children,
-  zIndex = 5,
+  onSettle,
   onFocus,
+  zIndex = 5,
+  minWidth = 240,
+  minHeight = 180,
+  children,
+  footer,
 }) {
-  const panelRef = useRef(null);
-  const [side, setSide] = useState(defaultSide); // "left" | "right" | "free"
-  const [pos, setPos] = useState(null); // {x,y} hanya dipakai saat side === "free"
-  const [size, setSize] = useState({ w: defaultWidth, h: defaultHeight });
+  const { st, patch } = panel;
+  const [B, setB] = useState(null);
+  const [live, setLive] = useState(null); // geometri sementara saat drag/resize
+  const [guides, setGuides] = useState(null);
   const drag = useRef(null);
-  const resize = useRef(null);
+  const geoRef = useRef(null);
 
-  const getBoundsRect = () => bounds?.current?.getBoundingClientRect();
-
-  const startDrag = (e) => {
-    onFocus?.(id);
-    const rect = panelRef.current.getBoundingClientRect();
-    drag.current = {
-      offX: e.clientX - rect.left,
-      offY: e.clientY - rect.top,
-    };
-    window.addEventListener("pointermove", onDragMove);
-    window.addEventListener("pointerup", stopDrag);
-  };
-
-  const onDragMove = (e) => {
-    const b = getBoundsRect();
-    if (!b || !drag.current) return;
-    const relX = e.clientX - b.left - drag.current.offX;
-    const relY = e.clientY - b.top - drag.current.offY;
-    const w = size.w;
-    const h = size.h;
-    const clampedY = Math.min(Math.max(relY, EDGE_GAP), Math.max(EDGE_GAP, b.height - h - EDGE_GAP));
-
-    // Preview snap saat masih drag
-    if (relX < SNAP_MARGIN) {
-      setSide("left");
-      setPos({ y: clampedY });
-    } else if (relX + w > b.width - SNAP_MARGIN) {
-      setSide("right");
-      setPos({ y: clampedY });
-    } else {
-      setSide("free");
-      const clampedX = Math.min(Math.max(relX, EDGE_GAP), Math.max(EDGE_GAP, b.width - w - EDGE_GAP));
-      setPos({ x: clampedX, y: clampedY });
-    }
-  };
-
-  const stopDrag = () => {
-    drag.current = null;
-    window.removeEventListener("pointermove", onDragMove);
-    window.removeEventListener("pointerup", stopDrag);
-  };
-
-  const startResize = (e) => {
-    e.stopPropagation();
-    onFocus?.(id);
-    const rect = panelRef.current.getBoundingClientRect();
-    resize.current = { startX: e.clientX, startY: e.clientY, startW: rect.width, startH: rect.height };
-    window.addEventListener("pointermove", onResizeMove);
-    window.addEventListener("pointerup", stopResize);
-  };
-
-  const onResizeMove = (e) => {
-    if (!resize.current) return;
-    const b = getBoundsRect();
-    const maxW = b ? b.width - EDGE_GAP * 2 : 2000;
-    const maxH = b ? b.height - EDGE_GAP * 2 : 2000;
-    const w = Math.min(Math.max(resize.current.startW + (e.clientX - resize.current.startX), minWidth), maxW);
-    const h = Math.min(Math.max(resize.current.startH + (e.clientY - resize.current.startY), minHeight), maxH);
-    setSize({ w, h });
-  };
-
-  const stopResize = () => {
-    resize.current = null;
-    window.removeEventListener("pointermove", onResizeMove);
-    window.removeEventListener("pointerup", stopResize);
-  };
-
-  useEffect(() => () => {
-    window.removeEventListener("pointermove", onDragMove);
-    window.removeEventListener("pointerup", stopDrag);
-    window.removeEventListener("pointermove", onResizeMove);
-    window.removeEventListener("pointerup", stopResize);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Panel tidak boleh pernah melebihi ruang kanvas yang sebenarnya tersedia —
-  // termasuk saat Execution Console diperbesar/diperkecil atau jendela di-resize,
-  // bukan cuma saat sedang di-drag/resize secara aktif.
-  const clampToBounds = () => {
-    const b = getBoundsRect();
-    if (!b) return;
-    setSize((s) => ({
-      w: Math.min(s.w, Math.max(minWidth, b.width - EDGE_GAP * 2)),
-      h: Math.min(s.h, Math.max(minHeight, b.height - EDGE_GAP * 2)),
-    }));
-    setPos((p) => {
-      if (!p) return p;
-      const maxX = Math.max(EDGE_GAP, b.width - size.w - EDGE_GAP);
-      const maxY = Math.max(EDGE_GAP, b.height - size.h - EDGE_GAP);
-      const next = { ...p };
-      if (next.x != null) next.x = Math.min(Math.max(next.x, EDGE_GAP), maxX);
-      next.y = Math.min(Math.max(next.y, EDGE_GAP), maxY);
-      return next;
-    });
-  };
-
-  useEffect(() => {
-    const el = bounds?.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => clampToBounds());
-    ro.observe(el);
+  useLayoutEffect(() => {
+    if (!bounds) return undefined;
+    const measure = () => setB({ w: bounds.clientWidth, h: bounds.clientHeight });
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(bounds);
     return () => ro.disconnect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bounds]);
 
-  // Batas efektif untuk tinggi saat ini (dipakai di style, bukan cuma saat resize aktif)
-  const liveBoundsRect = getBoundsRect();
-  const maxH = liveBoundsRect ? Math.max(minHeight, liveBoundsRect.height - EDGE_GAP * 2) : size.h;
-  const maxW = liveBoundsRect ? Math.max(minWidth, liveBoundsRect.width - EDGE_GAP * 2) : size.w;
-  const effectiveW = Math.min(size.w, maxW);
-  const effectiveH = Math.min(size.h, maxH);
+  // Penempatan awal (atau setelah reset), baru bisa dihitung kalau ukuran kanvas sudah diketahui.
+  useEffect(() => {
+    if (!B || st.placed) return;
+    const w = clamp(st.w, minWidth, B.w - GAP * 2);
+    const h = clamp(st.h, minHeight, B.h - GAP * 2);
+    patch({ placed: true, w, h, x: st.dock === "right" ? B.w - GAP - w : GAP, y: clamp(st.y, GAP, B.h - h - GAP) });
+  }, [B, st.placed]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const style = { width: effectiveW, height: effectiveH, zIndex };
-  const maxTop = liveBoundsRect ? Math.max(EDGE_GAP, liveBoundsRect.height - effectiveH - EDGE_GAP) : undefined;
-  const clampTop = (y) => (maxTop != null ? Math.min(Math.max(y ?? EDGE_GAP, EDGE_GAP), maxTop) : y ?? EDGE_GAP);
-  if (side === "left") {
-    style.left = EDGE_GAP;
-    style.top = clampTop(pos?.y);
-  } else if (side === "right") {
-    style.right = EDGE_GAP;
-    style.top = clampTop(pos?.y);
-  } else {
-    const maxLeft = liveBoundsRect ? Math.max(EDGE_GAP, liveBoundsRect.width - effectiveW - EDGE_GAP) : undefined;
-    style.left = maxLeft != null ? Math.min(Math.max(pos?.x ?? EDGE_GAP, EDGE_GAP), maxLeft) : pos?.x ?? EDGE_GAP;
-    style.top = clampTop(pos?.y);
-  }
+  // Pemberitahuan ke induk setiap kali panel selesai berpindah/berubah ukuran.
+  const settleKey = `${st.x}|${st.y}|${st.w}|${st.h}|${st.dock}|${st.collapsed}|${st.placed}`;
+  useEffect(() => {
+    if (st.placed) onSettle?.(id);
+  }, [settleKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!B || !st.placed) return null;
+
+  const w = clamp(live?.w ?? st.w, minWidth, B.w - GAP * 2);
+  const h = st.collapsed ? HEAD : clamp(live?.h ?? st.h, minHeight, B.h - GAP * 2);
+  let x = live ? live.x : st.dock === "left" ? GAP : st.dock === "right" ? B.w - w - GAP : st.x;
+  let y = live ? live.y : st.y;
+  x = clamp(x, GAP, B.w - w - GAP);
+  y = clamp(y, GAP, B.h - h - GAP);
+  geoRef.current = { x, y, w, h };
+
+  const dockOf = (gx, gw) => (gx <= GAP + 1 ? "left" : gx + gw >= B.w - GAP - 1 ? "right" : null);
+
+  /* ---------- Drag ---------- */
+  const onHeadDown = (e) => {
+    if (e.button !== 0 || e.target.closest("button")) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    onFocus?.(id);
+    drag.current = { kind: "move", sx: e.clientX, sy: e.clientY, start: { ...geoRef.current }, moved: false };
+  };
+  const onHeadMove = (e) => {
+    const d = drag.current;
+    if (!d || d.kind !== "move") return;
+    const dx = e.clientX - d.sx;
+    const dy = e.clientY - d.sy;
+    if (!d.moved && Math.hypot(dx, dy) < 4) return;
+    d.moved = true;
+    const { w: gw, h: gh } = d.start;
+    let nx = clamp(d.start.x + dx, GAP, B.w - gw - GAP);
+    let ny = clamp(d.start.y + dy, GAP, B.h - gh - GAP);
+    const g = {};
+    if (Math.abs(nx - GAP) < SNAP) {
+      nx = GAP;
+      g.l = true;
+    } else if (Math.abs(nx + gw - (B.w - GAP)) < SNAP) {
+      nx = B.w - GAP - gw;
+      g.r = true;
+    }
+    if (Math.abs(ny - GAP) < SNAP) {
+      ny = GAP;
+      g.t = true;
+    } else if (Math.abs(ny + gh - (B.h - GAP)) < SNAP) {
+      ny = B.h - GAP - gh;
+      g.b = true;
+    }
+    setGuides(g);
+    setLive({ x: nx, y: ny, w: gw, h: gh });
+  };
+  const endInteraction = (e) => {
+    const d = drag.current;
+    drag.current = null;
+    try {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+    } catch {
+      /* sudah terlepas */
+    }
+    if (d?.moved) {
+      const g = geoRef.current;
+      patch({
+        x: g.x,
+        y: g.y,
+        w: g.w,
+        ...(st.collapsed ? {} : { h: g.h }),
+        dock: dockOf(g.x, g.w),
+      });
+    }
+    setLive(null);
+    setGuides(null);
+  };
+
+  /* ---------- Resize ---------- */
+  const onHandleDown = (e) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    onFocus?.(id);
+    drag.current = {
+      kind: "resize",
+      dir: e.currentTarget.dataset.dir,
+      sx: e.clientX,
+      sy: e.clientY,
+      start: { ...geoRef.current },
+      moved: false,
+    };
+  };
+  const onHandleMove = (e) => {
+    const d = drag.current;
+    if (!d || d.kind !== "resize") return;
+    d.moved = true;
+    const dx = e.clientX - d.sx;
+    const dy = e.clientY - d.sy;
+    const s = d.start;
+    let { x: nx, y: ny, w: nw, h: nh } = s;
+    if (d.dir.includes("e")) nw = clamp(s.w + dx, minWidth, B.w - GAP - s.x);
+    if (d.dir.includes("w")) {
+      nw = clamp(s.w - dx, minWidth, s.x + s.w - GAP);
+      nx = s.x + s.w - nw;
+    }
+    if (d.dir.includes("s")) nh = clamp(s.h + dy, minHeight, B.h - GAP - s.y);
+    if (d.dir.includes("n")) {
+      nh = clamp(s.h - dy, minHeight, s.y + s.h - GAP);
+      ny = s.y + s.h - nh;
+    }
+    setLive({ x: nx, y: ny, w: nw, h: nh });
+  };
+
+  const toggleCollapse = () => patch({ collapsed: !st.collapsed });
+  const style = { left: x, top: y, width: w, height: h, zIndex };
 
   return (
-    <div
-      className={`floating-panel snap-${side}`}
-      style={style}
-      ref={panelRef}
-      onPointerDownCapture={() => onFocus?.(id)}
-      role="dialog"
-      aria-label={title}
-    >
-      <header className="fp-head" onPointerDown={startDrag}>
-        {icon && <span className="fp-icon">{icon}</span>}
-        <span className="fp-title">{title}</span>
-        <span className="fp-spacer" />
-        {headerExtra}
-        <button
-          className="fp-close"
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={onClose}
-          title="Tutup panel"
-          aria-label="Tutup panel"
+    <>
+      {guides && (
+        <div className="snap-guides" aria-hidden="true" style={{ zIndex: zIndex - 1 }}>
+          {guides.l && <i className="g g-l" />}
+          {guides.r && <i className="g g-r" />}
+          {guides.t && <i className="g g-t" />}
+          {guides.b && <i className="g g-b" />}
+        </div>
+      )}
+      <section
+        className={`fpanel tone-${tone} ${live ? "is-live" : ""} ${st.collapsed ? "is-collapsed" : ""} ${st.dock ? `is-docked-${st.dock}` : ""}`}
+        style={style}
+        data-avoid="panel"
+        data-panel={id}
+        aria-label={title}
+        tabIndex={-1}
+        onPointerDownCapture={() => onFocus?.(id)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && !e.defaultPrevented) {
+            e.stopPropagation();
+            onClose?.();
+          }
+        }}
+      >
+        <header
+          className="fp-head"
+          onPointerDown={onHeadDown}
+          onPointerMove={onHeadMove}
+          onPointerUp={endInteraction}
+          onPointerCancel={endInteraction}
+          onDoubleClick={(e) => {
+            if (!e.target.closest("button")) toggleCollapse();
+          }}
         >
-          ✕
-        </button>
-      </header>
-      <div className="fp-body">{children}</div>
-      <div className="fp-resize" onPointerDown={startResize} title="Seret untuk mengubah ukuran" />
-    </div>
+          {icon && (
+            <span className="fp-icon">
+              <Icon name={icon} size={17} />
+            </span>
+          )}
+          <div className="fp-titles">
+            <span className="fp-title">{title}</span>
+            {subtitle && <span className="fp-sub">{subtitle}</span>}
+          </div>
+          <button className="icon-btn icon-btn-sm" onClick={toggleCollapse} title={st.collapsed ? "Buka lipatan" : "Lipat panel"} aria-label={st.collapsed ? "Buka lipatan" : "Lipat panel"}>
+            <Icon name={st.collapsed ? "chevronDown" : "chevronUp"} size={15} />
+          </button>
+          <button className="icon-btn icon-btn-sm" onClick={onClose} title="Tutup panel (Esc)" aria-label="Tutup panel">
+            <Icon name="x" size={15} />
+          </button>
+        </header>
+
+        {!st.collapsed && (
+          <>
+            <div className="fp-body">{children}</div>
+            {footer && <footer className="fp-foot">{footer}</footer>}
+            {HANDLES.map((dir) => (
+              <span
+                key={dir}
+                className={`fp-handle h-${dir}`}
+                data-dir={dir}
+                onPointerDown={onHandleDown}
+                onPointerMove={onHandleMove}
+                onPointerUp={(e) => {
+                  const d = drag.current;
+                  drag.current = null;
+                  try {
+                    e.currentTarget.releasePointerCapture?.(e.pointerId);
+                  } catch {
+                    /* sudah terlepas */
+                  }
+                  if (d?.moved) {
+                    const g = geoRef.current;
+                    patch({ x: g.x, y: g.y, w: g.w, h: g.h, dock: dockOf(g.x, g.w) });
+                  }
+                  setLive(null);
+                }}
+                onPointerCancel={() => {
+                  drag.current = null;
+                  setLive(null);
+                }}
+              />
+            ))}
+          </>
+        )}
+      </section>
+    </>
   );
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import { KINDS, TRIGGERS } from "./kinds";
+import Icon from "./icons";
 
 const PRESETS = [
   ["Tiap hari jam 9", "0 9 * * *"],
@@ -69,120 +70,151 @@ function Field({ label, hint, children }) {
 const PREV = "Bisa memakai {{prev.output}} untuk output node sebelumnya.";
 const JS = "Variabel: prev (teks) dan json (hasil parse, atau null).";
 
-export default function Inspector({ node, onChange, onRetype, onRemove }) {
+export default function Inspector({ node, onChange, onRetype, step }) {
+  const [tab, setTab] = useState("settings");
   const { form } = node.data;
   const set = (patch) => onChange({ form: { ...form, ...patch } });
   const text = (key, props = {}) => (
     <input value={form[key] ?? ""} onChange={(e) => set({ [key]: e.target.value })} {...props} />
   );
-  const area = (key, rows = 3) => (
-    <textarea rows={rows} value={form[key] ?? ""} onChange={(e) => set({ [key]: e.target.value })} />
+  const area = (key, rows = 3, props = {}) => (
+    <textarea rows={rows} value={form[key] ?? ""} onChange={(e) => set({ [key]: e.target.value })} {...props} />
   );
 
   return (
     <div className="inspector">
-      <Field label="Nama node">
-        <input value={node.data.label} onChange={(e) => onChange({ label: e.target.value })} />
-      </Field>
+      <div className="tabs" role="tablist">
+        {[
+          ["settings", "Pengaturan"],
+          ["output", "Hasil"],
+        ].map(([id, label]) => (
+          <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
+            {label}
+            {id === "output" && step && <span className={`tab-dot dot-${step.status}`} />}
+          </button>
+        ))}
+      </div>
 
-      {node.data.isEntry && (
-        <Field label="Pemicu">
-          <select value={form.type} onChange={(e) => onRetype(e.target.value)}>
-            {TRIGGERS.map((t) => (
-              <option key={t} value={t}>
-                {KINDS[t].title}
-              </option>
-            ))}
-          </select>
-        </Field>
-      )}
+      {tab === "output" ? (
+        <div className="inspector-body">
+          {step ? (
+            <>
+              <div className={`result-chip chip-${step.status}`}>
+                <Icon name={step.status === "success" ? "checkCircle" : "alertCircle"} size={16} />
+                {step.status === "success" ? "Berhasil dijalankan" : "Gagal dijalankan"}
+              </div>
+              <pre className="output-box">{step.output ? step.output : "(kosong)"}</pre>
+            </>
+          ) : (
+            <div className="empty-state">
+              <Icon name="terminalSquare" size={22} />
+              <strong>Belum ada hasil</strong>
+              <span>Jalankan workflow untuk melihat output node ini.</span>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="inspector-body">
+          <Field label="Nama node">
+            <input value={node.data.label} onChange={(e) => onChange({ label: e.target.value })} />
+          </Field>
 
-      {form.type === "TriggerSchedule" && (
-        <CronField value={form.cron_expr} onChange={(cron_expr) => set({ cron_expr })} />
-      )}
-      {form.type === "TriggerFileWatch" && (
-        <>
-          <Field label="Folder" hint="Output node ini: path file yang baru, berubah, atau terhapus.">
-            {text("path", { placeholder: "~/Downloads" })}
-          </Field>
-          <Field label="Pola nama file" hint="Opsional, contoh: *.jpg">
-            {text("pattern")}
-          </Field>
-        </>
-      )}
-      {form.type === "TriggerManual" && (
-        <p className="note">Workflow berjalan saat kamu menekan tombol Jalankan.</p>
-      )}
+          {node.data.isEntry && (
+            <Field label="Pemicu">
+              <select value={form.type} onChange={(e) => onRetype(e.target.value)}>
+                {TRIGGERS.map((t) => (
+                  <option key={t} value={t}>
+                    {KINDS[t].title}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
 
-      {form.type === "RunShellCommand" && (
-        <>
-          <Field label="Program" hint="Dijalankan langsung, bukan lewat shell. Untuk pipe pakai sh -c (Linux/macOS) atau cmd /C (Windows).">
-            {text("command", { className: "mono", placeholder: "git" })}
-          </Field>
-          <Field label="Argumen (satu per baris)" hint={PREV}>
-            {area("argsText", 4)}
-          </Field>
-          <Field label="Folder kerja" hint="Opsional.">
-            {text("working_dir")}
-          </Field>
-        </>
-      )}
-      {form.type === "ReadFile" && (
-        <Field label="Path file" hint={PREV}>
-          {text("path")}
-        </Field>
-      )}
-      {form.type === "WriteFile" && (
-        <>
-          <Field label="Path file" hint="Menimpa file lama; folder dibuat otomatis.">
-            {text("path")}
-          </Field>
-          <Field label="Isi" hint={PREV}>
-            {area("content", 5)}
-          </Field>
-        </>
-      )}
-      {form.type === "ListFiles" && (
-        <>
-          <Field label="Folder" hint={PREV}>
-            {text("path")}
-          </Field>
-          <Field label="Pola nama file" hint="Opsional, contoh: *.pdf. Output: satu path per baris.">
-            {text("pattern")}
-          </Field>
-        </>
-      )}
-      {form.type === "HttpRequest" && (
-        <>
-          <Field label="Metode">
-            <select value={form.method} onChange={(e) => set({ method: e.target.value })}>
-              {["GET", "POST", "PUT", "PATCH", "DELETE"].map((m) => (
-                <option key={m}>{m}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label="URL" hint={PREV}>
-            {text("url")}
-          </Field>
-          <Field label="Header (Nama: nilai, satu per baris)">{area("headersText", 3)}</Field>
-          <Field label="Body" hint="Opsional. Output node: isi respons. Status bukan 2xx dianggap gagal.">
-            {area("body", 4)}
-          </Field>
-        </>
-      )}
-      {(form.type === "Condition" || form.type === "Transform") && (
-        <Field
-          label={form.type === "Condition" ? "Ekspresi JavaScript (true/false)" : "Ekspresi JavaScript"}
-          hint={`${JS} ${form.type === "Condition" ? "Data diteruskan apa adanya ke cabang." : "Hasil non-teks diubah jadi JSON."}`}
-        >
-          {area("expression", 4)}
-        </Field>
-      )}
+          {form.type === "TriggerSchedule" && (
+            <CronField value={form.cron_expr} onChange={(cron_expr) => set({ cron_expr })} />
+          )}
+          {form.type === "TriggerFileWatch" && (
+            <>
+              <Field label="Folder" hint="Output node ini: path file yang baru, berubah, atau terhapus.">
+                {text("path", { placeholder: "~/Downloads" })}
+              </Field>
+              <Field label="Pola nama file" hint="Opsional, contoh: *.jpg">
+                {text("pattern")}
+              </Field>
+            </>
+          )}
+          {form.type === "TriggerManual" && (
+            <p className="note">Workflow berjalan saat kamu menekan tombol Jalankan.</p>
+          )}
 
-      {!node.data.isEntry && (
-        <button className="btn btn-danger" onClick={onRemove}>
-          Hapus node
-        </button>
+          {form.type === "RunShellCommand" && (
+            <>
+              <Field label="Program" hint="Dijalankan langsung, bukan lewat shell. Untuk pipe pakai sh -c (Linux/macOS) atau cmd /C (Windows).">
+                {text("command", { className: "mono", placeholder: "git" })}
+              </Field>
+              <Field label="Argumen (satu per baris)" hint={PREV}>
+                {area("argsText", 4)}
+              </Field>
+              <Field label="Folder kerja" hint="Opsional.">
+                {text("working_dir")}
+              </Field>
+            </>
+          )}
+          {form.type === "ReadFile" && (
+            <Field label="Path file" hint={PREV}>
+              {text("path")}
+            </Field>
+          )}
+          {form.type === "WriteFile" && (
+            <>
+              <Field label="Path file" hint="Menimpa file lama; folder dibuat otomatis.">
+                {text("path")}
+              </Field>
+              <Field label="Isi" hint={PREV}>
+                {area("content", 5)}
+              </Field>
+            </>
+          )}
+          {form.type === "ListFiles" && (
+            <>
+              <Field label="Folder" hint={PREV}>
+                {text("path")}
+              </Field>
+              <Field label="Pola nama file" hint="Opsional, contoh: *.pdf. Output: satu path per baris.">
+                {text("pattern")}
+              </Field>
+            </>
+          )}
+          {form.type === "HttpRequest" && (
+            <>
+              <div className="field-row">
+                <Field label="Metode">
+                  <select value={form.method} onChange={(e) => set({ method: e.target.value })}>
+                    {["GET", "POST", "PUT", "PATCH", "DELETE"].map((m) => (
+                      <option key={m}>{m}</option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+              <Field label="URL" hint={PREV}>
+                {text("url")}
+              </Field>
+              <Field label="Header (Nama: nilai, satu per baris)">{area("headersText", 3)}</Field>
+              <Field label="Body" hint="Opsional. Output node: isi respons. Status bukan 2xx dianggap gagal.">
+                {area("body", 4)}
+              </Field>
+            </>
+          )}
+          {(form.type === "Condition" || form.type === "Transform") && (
+            <Field
+              label={form.type === "Condition" ? "Ekspresi JavaScript (true/false)" : "Ekspresi JavaScript"}
+              hint={`${JS} ${form.type === "Condition" ? "Data diteruskan apa adanya ke cabang." : "Hasil non-teks diubah jadi JSON."}`}
+            >
+              {area("expression", 4, { spellCheck: false })}
+            </Field>
+          )}
+        </div>
       )}
     </div>
   );

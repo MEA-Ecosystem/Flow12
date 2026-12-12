@@ -5,6 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <title>Flow12</title>
+    <script>
+      // Pasang tema sebelum render pertama supaya tidak berkedip.
+      try {
+        if (localStorage.getItem("flow12.theme") === "light") document.documentElement.dataset.theme = "light";
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

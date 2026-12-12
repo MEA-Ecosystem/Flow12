@@ -2,6 +2,7 @@
 // backend tiruan di memori, untuk pengembangan UI.
 
 const inTauri = typeof window !== "undefined" && window.__TAURI_INTERNALS__;
+export const isTauri = Boolean(inTauri);
 
 let backend;
 async function load() {

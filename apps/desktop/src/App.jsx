@@ -1,30 +1,84 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Background,
-  Controls,
+  MiniMap,
   ReactFlow,
   ReactFlowProvider,
   useEdgesState,
   useNodesState,
   useReactFlow,
+  useStore,
 } from "@xyflow/react";
 import { api, canUseFiles, pickOpenPath, pickSavePath } from "./api";
 import { newNode, toFlow, toWorkflow, wouldCycle } from "./convert";
-import { KINDS, PALETTE } from "./kinds";
+import { KINDS, PALETTE, TRIGGERS } from "./kinds";
 import StepNode from "./StepNode";
 import Inspector from "./Inspector";
 import { TEMPLATES } from "./templates";
-import FloatingPanel from "./FloatingPanel";
+import FloatingPanel, { usePanel } from "./FloatingPanel";
 import CommandSearch from "./CommandSearch";
+import Shortcuts from "./Shortcuts";
+import WindowControls from "./WindowControls";
+import Icon from "./icons";
 
 const nodeTypes = { step: StepNode };
 const WAKTU = new Intl.DateTimeFormat("id-ID", { dateStyle: "short", timeStyle: "medium" });
+const JAM = new Intl.DateTimeFormat("en-GB", { timeStyle: "medium" });
+const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
 const errText = (e) => (typeof e === "string" ? e : e?.message || String(e));
-const isTypingTarget = (el) => el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
+const isTypingTarget = (el) => el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
 
-function Editor({ workflow, onSaved, onDeleted, onDirty }) {
+const CONSOLE_MIN = 52;
+const CONSOLE_OPEN = 270;
+
+/** Lama eksekusi dalam detik, dihitung dari mulai sampai langkah terakhir selesai. */
+function runSeconds(run) {
+  if (!run?.steps?.length) return null;
+  const end = Math.max(...run.steps.map((s) => new Date(s.finished_at).getTime()).filter(Number.isFinite));
+  const ms = end - new Date(run.started_at).getTime();
+  return Number.isFinite(ms) && ms >= 0 ? ms / 1000 : null;
+}
+
+/* ===================================================================
+   Menu titik tiga (dropdown kecil)
+   =================================================================== */
+function Menu({ children, label = "Menu lain" }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const off = (e) => {
+      if (e.type === "keydown" ? e.key === "Escape" : !ref.current?.contains(e.target)) setOpen(false);
+    };
+    window.addEventListener("pointerdown", off);
+    window.addEventListener("keydown", off);
+    return () => {
+      window.removeEventListener("pointerdown", off);
+      window.removeEventListener("keydown", off);
+    };
+  }, [open]);
+  return (
+    <div className="menu" ref={ref}>
+      <button className="icon-btn" onClick={() => setOpen((v) => !v)} title={label} aria-label={label} aria-expanded={open}>
+        <Icon name="more" size={18} />
+      </button>
+      {open && (
+        <div className="menu-pop" role="menu" onClick={() => setOpen(false)}>
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ===================================================================
+   Editor
+   =================================================================== */
+function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShortcuts }) {
   const flow = useReactFlow();
-  const canvasRef = useRef(null);
+  const zoom = useStore((s) => s.transform[2]);
+  const [canvasEl, setCanvasEl] = useState(null);
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState([]);
   const [name, setName] = useState("");
@@ -35,24 +89,38 @@ function Editor({ workflow, onSaved, onDeleted, onDirty }) {
   const [busy, setBusy] = useState(false);
   const [runs, setRuns] = useState([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [hist, setHist] = useState({ u: 0, r: 0 });
+  const [libQuery, setLibQuery] = useState("");
+  const [minimap, setMinimap] = useState(() => {
+    try {
+      return localStorage.getItem("flow12.minimap") === "1";
+    } catch {
+      return false;
+    }
+  });
 
-  // Floating panels
+  // Panel mengambang
   const [libraryOpen, setLibraryOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [panelOrder, setPanelOrder] = useState(["library", "inspector"]);
   const bringToFront = (id) => setPanelOrder((o) => [...o.filter((p) => p !== id), id]);
+  const lib = usePanel("library", { dock: "left", w: 272, h: 540 });
+  const insp = usePanel("inspector", { dock: "right", w: 348, h: 520 });
 
-  // Execution console (bottom, resizable height)
+  // Execution console (bawah, tinggi bisa diubah)
   const [consoleTab, setConsoleTab] = useState("overview");
-  const [consoleHeight, setConsoleHeight] = useState(150);
-  const [consoleExpanded, setConsoleExpanded] = useState(false);
+  const [consoleHeight, setConsoleHeight] = useState(CONSOLE_MIN);
+  const consoleExpanded = consoleHeight > CONSOLE_MIN + 20;
   const consoleDrag = useRef(null);
 
   const base = useRef(workflow);
   const historyStack = useRef([]);
   const futureStack = useRef([]);
   const skipHistory = useRef(false);
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
+  const fitRef = useRef(null);
 
   useEffect(() => {
     const loaded = toFlow(workflow);
@@ -67,11 +135,19 @@ function Editor({ workflow, onSaved, onDeleted, onDirty }) {
     setConfirmDelete(false);
     historyStack.current = [];
     futureStack.current = [];
+    setHist({ u: 0, r: 0 });
     api.history({ id: workflow.id }).then(setRuns).catch(() => setRuns([]));
-    setTimeout(() => flow.fitView({ padding: 0.3, maxZoom: 1 }), 50);
+    setTimeout(() => fitRef.current?.(false), 220);
   }, [workflow.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => onDirty(dirty), [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Pesan sukses hilang sendiri; pesan error menunggu ditutup.
+  useEffect(() => {
+    if (message?.kind !== "ok") return undefined;
+    const t = setTimeout(() => setMessage(null), 4500);
+    return () => clearTimeout(t);
+  }, [message]);
 
   const selected = nodes.find((n) => n.selected);
   const touch = () => {
@@ -83,11 +159,13 @@ function Editor({ workflow, onSaved, onDeleted, onDirty }) {
     nodes: nodes.map((n) => ({ ...n, data: { ...n.data } })),
     edges: edges.map((e) => ({ ...e })),
   });
+  const syncHist = () => setHist({ u: historyStack.current.length, r: futureStack.current.length });
   const pushHistory = () => {
     if (skipHistory.current) return;
     historyStack.current.push(snapshot());
     if (historyStack.current.length > 50) historyStack.current.shift();
     futureStack.current = [];
+    syncHist();
   };
   const undo = () => {
     if (!historyStack.current.length) return;
@@ -97,6 +175,7 @@ function Editor({ workflow, onSaved, onDeleted, onDirty }) {
     setNodes(prev.nodes);
     setEdges(prev.edges);
     skipHistory.current = false;
+    syncHist();
     touch();
   };
   const redo = () => {
@@ -107,6 +186,7 @@ function Editor({ workflow, onSaved, onDeleted, onDirty }) {
     setNodes(next.nodes);
     setEdges(next.edges);
     skipHistory.current = false;
+    syncHist();
     touch();
   };
 
@@ -133,19 +213,30 @@ function Editor({ workflow, onSaved, onDeleted, onDirty }) {
     [edges, setEdges], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
-  const addNode = (type) => {
+  const addNode = (type, dropAt) => {
     pushHistory();
-    const anchor = selected ?? nodes[nodes.length - 1];
-    const at = { x: (anchor?.position.x ?? 0) + 280, y: anchor?.position.y ?? 120 };
-    while (nodes.some((n) => Math.abs(n.position.x - at.x) < 200 && Math.abs(n.position.y - at.y) < 90)) {
-      at.y += 110;
+    let at = dropAt;
+    if (!at) {
+      const anchor = selected ?? nodes[nodes.length - 1];
+      at = { x: (anchor?.position.x ?? 0) + 288, y: anchor?.position.y ?? 120 };
+      while (nodes.some((n) => Math.abs(n.position.x - at.x) < 200 && Math.abs(n.position.y - at.y) < 90)) {
+        at.y += 110;
+      }
     }
     const node = newNode(type, at);
     setNodes((all) => [...all.map((n) => ({ ...n, selected: false })), { ...node, selected: true }]);
     setInspectorOpen(true);
     bringToFront("inspector");
     touch();
-    setTimeout(() => flow.fitView({ padding: 0.3, maxZoom: 1, duration: 250 }), 30);
+  };
+
+  const duplicateNode = () => {
+    if (!selected || selected.data.isEntry) return;
+    pushHistory();
+    const copy = newNode(selected.data.form.type, { x: selected.position.x + 40, y: selected.position.y + 120 });
+    copy.data = { ...copy.data, label: selected.data.label, form: { ...selected.data.form } };
+    setNodes((all) => [...all.map((n) => ({ ...n, selected: false })), { ...copy, selected: true }]);
+    touch();
   };
 
   const retype = (id, type) =>
@@ -184,6 +275,7 @@ function Editor({ workflow, onSaved, onDeleted, onDirty }) {
   };
 
   const run = async () => {
+    if (busy) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -193,7 +285,7 @@ function Editor({ workflow, onSaved, onDeleted, onDirty }) {
       setNodes((all) => all.map((n) => ({ ...n, data: { ...n.data, status: status[n.id] } })));
       setRuns(await api.history({ id: workflow.id }));
       setConsoleTab("overview");
-      setConsoleExpanded(true);
+      setConsoleHeight((h) => (h < CONSOLE_OPEN ? CONSOLE_OPEN : h));
       setMessage({
         kind: result.status === "success" ? "ok" : "error",
         text: result.status === "success" ? "Selesai tanpa error." : "Eksekusi berhenti karena ada node yang gagal.",
@@ -222,293 +314,622 @@ function Editor({ workflow, onSaved, onDeleted, onDirty }) {
   };
 
   const labels = useMemo(() => Object.fromEntries(nodes.map((n) => [n.id, n.data.label])), [nodes]);
+  const lastRun = runs[0];
+  const stepOf = (id) => lastRun?.steps.find((s) => s.node_id === id);
 
-  const commands = useMemo(() => {
-    const nodeCmds = PALETTE.flatMap(([, kinds]) =>
+  // Garis ikut hijau untuk jalur yang baru saja berhasil dilewati.
+  const shownEdges = useMemo(() => {
+    const st = Object.fromEntries(nodes.map((n) => [n.id, n.data.status]));
+    return edges.map((e) => (st[e.source] === "success" && st[e.target] ? { ...e, className: "edge-ok" } : e));
+  }, [nodes, edges]);
+
+  /* ---------- Area kanvas yang tidak tertutup panel ---------- */
+  const freeInsets = () => {
+    const c = canvasEl.getBoundingClientRect();
+    let left = 0;
+    let right = 0;
+    canvasEl.querySelectorAll('[data-avoid="panel"]').forEach((p) => {
+      const r = p.getBoundingClientRect();
+      if (!r.width) return;
+      if ((r.left + r.right) / 2 < c.left + c.width / 2) left = Math.max(left, r.right - c.left + 16);
+      else right = Math.max(right, c.right - r.left + 16);
+    });
+    return { c, left, right };
+  };
+
+  // Pas-kan seluruh workflow ke dalam area yang tidak tertutup panel.
+  const fitFree = useCallback(
+    (animate = true, attempt = 0) => {
+      const list = nodesRef.current;
+      if (!canvasEl || !list.length) return;
+      const b = flow.getNodesBounds(list);
+      if (!b.width) {
+        if (attempt < 6) setTimeout(() => fitFree(animate, attempt + 1), 120);
+        return;
+      }
+      const { c, left, right } = freeInsets();
+      const side = 32;
+      const top = 64;
+      const bottom = 96;
+      const availW = Math.max(c.width - left - right - side * 2, 160);
+      const availH = Math.max(c.height - top - bottom, 120);
+      const z = clamp(Math.min(availW / b.width, availH / b.height, 1), 0.3, 1.75);
+      flow.setViewport(
+        {
+          x: left + side + (availW - b.width * z) / 2 - b.x * z,
+          y: top + (availH - b.height * z) / 2 - b.y * z,
+          zoom: z,
+        },
+        { duration: animate ? 300 : 0 },
+      );
+    },
+    [canvasEl, flow], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  fitRef.current = fitFree;
+
+  /* ---------- Jaga agar panel tidak menutupi node yang sedang diedit ---------- */
+  const ensureVisible = useCallback(
+    (attempt = 0) => {
+      if (!canvasEl) return;
+      const sel = nodesRef.current.find((n) => n.selected);
+      if (!sel) return;
+      const nodeEl = canvasEl.querySelector(`.react-flow__node[data-id="${CSS.escape(sel.id)}"]`);
+      const nr = nodeEl?.getBoundingClientRect();
+      if (!nr || nr.width === 0) {
+        if (attempt < 4) setTimeout(() => ensureVisible(attempt + 1), 120);
+        return;
+      }
+      const { c, left, right } = freeInsets();
+      const PAD = 20;
+      const obstacles = [...canvasEl.querySelectorAll("[data-avoid]")].map((o) => o.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+      const hits = (r, o) => r.left < o.right + PAD && r.right > o.left - PAD && r.top < o.bottom + PAD && r.bottom > o.top - PAD;
+      const inside = (r) => r.left >= c.left + PAD && r.right <= c.right - PAD && r.top >= c.top + PAD && r.bottom <= c.bottom - PAD;
+      const ok = (r) => inside(r) && !obstacles.some((o) => hits(r, o));
+      if (ok(nr)) return;
+
+      const covered = obstacles.reduce((sum, o) => {
+        const w = Math.min(nr.right, o.right) - Math.max(nr.left, o.left);
+        const h = Math.min(nr.bottom, o.bottom) - Math.max(nr.top, o.top);
+        return w > 0 && h > 0 ? sum + w * h : sum;
+      }, 0);
+      const mostlyHidden = covered > nr.width * nr.height * 0.35;
+
+      const dxs = new Set([0]);
+      const dys = new Set([0]);
+      for (const o of obstacles) {
+        dxs.add(o.left - PAD - nr.right);
+        dxs.add(o.right + PAD - nr.left);
+        dys.add(o.top - PAD - nr.bottom);
+        dys.add(o.bottom + PAD - nr.top);
+      }
+      dxs.add(c.left + PAD - nr.left);
+      dxs.add(c.right - PAD - nr.right);
+      dys.add(c.top + PAD - nr.top);
+      dys.add(c.bottom - PAD - nr.bottom);
+      // Kalau node hampir tertutup, taruh di tengah area yang bebas.
+      const centerDx = (c.left + left + (c.right - right)) / 2 - (nr.left + nr.right) / 2;
+      if (mostlyHidden) {
+        dxs.clear();
+        dxs.add(centerDx);
+      }
+
+      let best = null;
+      for (const dx of dxs) {
+        for (const dy of dys) {
+          const moved = { left: nr.left + dx, right: nr.right + dx, top: nr.top + dy, bottom: nr.bottom + dy };
+          if (!ok(moved)) continue;
+          const cost = Math.hypot(dx, dy);
+          if (!best || cost < best.cost) best = { dx, dy, cost };
+        }
+      }
+      if (!best && mostlyHidden) {
+        // Cadangan: geser sesedikit mungkin.
+        for (const dx of [0, ...[...obstacles].flatMap((o) => [o.left - PAD - nr.right, o.right + PAD - nr.left])]) {
+          for (const dy of dys) {
+            const moved = { left: nr.left + dx, right: nr.right + dx, top: nr.top + dy, bottom: nr.bottom + dy };
+            if (!ok(moved)) continue;
+            const cost = Math.hypot(dx, dy);
+            if (!best || cost < best.cost) best = { dx, dy, cost };
+          }
+        }
+      }
+      if (!best || best.cost < 1) return;
+      const vp = flow.getViewport();
+      flow.setViewport({ x: vp.x + best.dx, y: vp.y + best.dy, zoom: vp.zoom }, { duration: 280 });
+    },
+    [canvasEl, flow], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
+  const settleTimer = useRef(null);
+  const scheduleEnsure = useCallback(
+    (delay = 160) => {
+      clearTimeout(settleTimer.current);
+      settleTimer.current = setTimeout(() => ensureVisible(), delay);
+    },
+    [ensureVisible],
+  );
+  useEffect(() => () => clearTimeout(settleTimer.current), []);
+  useEffect(() => {
+    scheduleEnsure(180);
+  }, [selected?.id, libraryOpen, inspectorOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* ---------- Perintah (Ctrl+K) ---------- */
+  const toggleLibrary = () => setLibraryOpen((v) => !v);
+  const toggleInspector = () => {
+    if (!selected) return;
+    setInspectorOpen((v) => !v);
+  };
+  const toggleConsole = () => setConsoleHeight((h) => (h > CONSOLE_MIN + 20 ? CONSOLE_MIN : CONSOLE_OPEN));
+  const toggleMinimap = () =>
+    setMinimap((v) => {
+      try {
+        localStorage.setItem("flow12.minimap", v ? "0" : "1");
+      } catch {
+        /* abaikan */
+      }
+      return !v;
+    });
+  const fit = () => fitFree(true);
+  const resetPanels = () => {
+    lib.reset();
+    insp.reset();
+    setLibraryOpen(true);
+  };
+
+  const commands = [
+    ...PALETTE.flatMap(([, kinds]) =>
       kinds.map((k) => ({
         id: `add-${k}`,
         label: `Tambah node: ${KINDS[k].title}`,
         group: KINDS[k].group,
+        icon: KINDS[k].icon,
         hint: "Node",
         action: () => addNode(k),
       })),
-    );
-    return [
-      ...nodeCmds,
-      { id: "run", label: "Jalankan workflow", group: "action", hint: "Ctrl+Enter", action: run },
-      { id: "save", label: "Simpan workflow", group: "action", hint: "Ctrl+S", action: save },
-      {
-        id: "toggle-library",
-        label: libraryOpen ? "Tutup Node Library" : "Buka Node Library",
-        group: "default",
-        hint: "Ctrl+Space",
-        action: () => setLibraryOpen((v) => !v),
-      },
-      {
-        id: "toggle-console",
-        label: consoleExpanded ? "Perkecil Execution Console" : "Perbesar Execution Console",
-        group: "default",
-        action: () => setConsoleExpanded((v) => !v),
-      },
-      { id: "undo", label: "Undo", group: "default", hint: "Ctrl+Z", action: undo },
-      { id: "redo", label: "Redo", group: "default", hint: "Ctrl+Shift+Z", action: redo },
-    ];
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [libraryOpen, consoleExpanded, nodes, selected]);
+    ),
+    { id: "run", label: "Jalankan workflow", group: "success", icon: "play", hint: "Ctrl+Enter", action: run },
+    { id: "save", label: "Simpan workflow", group: "default", icon: "download", hint: "Ctrl+S", action: save },
+    { id: "dup", label: "Duplikat node terpilih", group: "default", icon: "copy", hint: "Ctrl+D", action: duplicateNode },
+    { id: "undo", label: "Undo", group: "default", icon: "undo", hint: "Ctrl+Z", action: undo },
+    { id: "redo", label: "Redo", group: "default", icon: "redo", hint: "Ctrl+Shift+Z", action: redo },
+    { id: "fit", label: "Pas-kan tampilan kanvas", group: "default", icon: "fit", hint: "Ctrl+0", action: fit },
+    { id: "lib", label: libraryOpen ? "Tutup Node Library" : "Buka Node Library", group: "default", icon: "library", hint: "Ctrl+Space", action: toggleLibrary },
+    { id: "insp", label: inspectorOpen ? "Tutup Inspector" : "Buka Inspector", group: "default", icon: "sliders", hint: "Ctrl+I", action: toggleInspector },
+    { id: "console", label: consoleExpanded ? "Perkecil Execution Console" : "Perbesar Execution Console", group: "default", icon: "terminalSquare", hint: "Ctrl+J", action: toggleConsole },
+    { id: "map", label: minimap ? "Sembunyikan peta mini" : "Tampilkan peta mini", group: "default", icon: "map", action: toggleMinimap },
+    { id: "lib-l", label: "Tempel Node Library ke kiri", group: "default", icon: "dockLeft", action: () => { setLibraryOpen(true); lib.dockTo("left"); } },
+    { id: "lib-r", label: "Tempel Node Library ke kanan", group: "default", icon: "dockRight", action: () => { setLibraryOpen(true); lib.dockTo("right"); } },
+    { id: "insp-l", label: "Tempel Inspector ke kiri", group: "default", icon: "dockLeft", action: () => insp.dockTo("left") },
+    { id: "insp-r", label: "Tempel Inspector ke kanan", group: "default", icon: "dockRight", action: () => insp.dockTo("right") },
+    { id: "reset", label: "Kembalikan posisi panel", group: "default", icon: "sparkle", action: resetPanels },
+    { id: "keys", label: "Pintasan keyboard", group: "default", icon: "keyboard", hint: "Ctrl+/", action: onShortcuts },
+  ];
 
   useEffect(() => {
     const onKey = (e) => {
+      if (e.key === "Escape" && !cmdOpen) {
+        if (isTypingTarget(document.activeElement)) return;
+        setNodes((all) => (all.some((n) => n.selected) ? all.map((n) => ({ ...n, selected: false })) : all));
+        return;
+      }
       const mod = e.ctrlKey || e.metaKey;
       if (!mod) return;
+      const k = e.key.toLowerCase();
       if (e.code === "Space") {
         e.preventDefault();
-        setLibraryOpen((v) => !v);
-      } else if (e.key.toLowerCase() === "k") {
+        e.stopPropagation();
+        toggleLibrary();
+      } else if (k === "k") {
         e.preventDefault();
+        e.stopPropagation();
         setCmdOpen(true);
-      } else if (e.key.toLowerCase() === "s") {
+      } else if (k === "s") {
         e.preventDefault();
+        e.stopPropagation();
         save();
       } else if (e.key === "Enter") {
         e.preventDefault();
+        e.stopPropagation();
         run();
-      } else if (e.key.toLowerCase() === "z" && e.shiftKey) {
+      } else if (k === "i") {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleInspector();
+      } else if (k === "j") {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleConsole();
+      } else if (k === "0") {
+        e.preventDefault();
+        e.stopPropagation();
+        fit();
+      } else if (k === "d") {
         if (isTypingTarget(document.activeElement)) return;
         e.preventDefault();
+        e.stopPropagation();
+        duplicateNode();
+      } else if ((k === "z" && e.shiftKey) || k === "y") {
+        if (isTypingTarget(document.activeElement)) return;
+        e.preventDefault();
+        e.stopPropagation();
         redo();
-      } else if (e.key.toLowerCase() === "z") {
+      } else if (k === "z") {
         if (isTypingTarget(document.activeElement)) return;
         e.preventDefault();
+        e.stopPropagation();
         undo();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dirty, nodes, edges, name, enabled]);
+  }, [dirty, nodes, edges, name, enabled, cmdOpen, consoleHeight, libraryOpen, inspectorOpen]);
 
   const startConsoleResize = (e) => {
+    e.preventDefault();
+    document.body.classList.add("resizing");
     consoleDrag.current = { startY: e.clientY, startH: consoleHeight };
     const onMove = (ev) => {
       if (!consoleDrag.current) return;
       const delta = consoleDrag.current.startY - ev.clientY;
-      const h = Math.min(Math.max(consoleDrag.current.startH + delta, 46), 520);
-      setConsoleHeight(h);
-      setConsoleExpanded(h > 100);
+      const max = Math.round(window.innerHeight * 0.6);
+      setConsoleHeight(Math.min(Math.max(consoleDrag.current.startH + delta, CONSOLE_MIN), max));
     };
     const onUp = () => {
       consoleDrag.current = null;
+      document.body.classList.remove("resizing");
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      scheduleEnsure(120);
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
   };
 
-  const lastRun = runs[0];
+  const onDrop = (e) => {
+    const type = e.dataTransfer.getData("application/flow12-node");
+    if (!type || !KINDS[type]) return;
+    e.preventDefault();
+    const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+    addNode(type, { x: Math.round(p.x - 116), y: Math.round(p.y - 36) });
+  };
 
-  return (
-    <div className="editor">
-      <header className="topbar">
-        <div className="title-group">
-          <button
-            type="button"
-            className={`status-pill ${enabled ? "is-on" : ""}`}
-            title="Jadwal dan pantau folder hanya berjalan saat aktif"
-            onClick={() => {
-              setEnabled((v) => !v);
-              touch();
-            }}
-          >
-            <span className="status-dot" />
-            {enabled ? "Aktif" : "Nonaktif"}
-          </button>
+  const q = libQuery.trim().toLowerCase();
+  const filteredPalette = PALETTE.map(([title, kinds]) => [
+    title,
+    kinds.filter((k) => !q || KINDS[k].title.toLowerCase().includes(q) || KINDS[k].desc.toLowerCase().includes(q)),
+  ]).filter(([, kinds]) => kinds.length);
+
+  const saveMap = {
+    saved: { label: "Tersimpan lokal", icon: "checkCircle", cls: "save-saved" },
+    saving: { label: "Menyimpan…", icon: "loader", cls: "save-saving" },
+    unsaved: { label: "Belum disimpan", icon: "alertCircle", cls: "save-unsaved" },
+  };
+  const sv = saveMap[saveState];
+
+  const topbar = (
+    <>
+      <div className="bar-title">
+        <button
+          className={`state-pill ${enabled ? "is-on" : ""}`}
+          role="switch"
+          aria-checked={enabled}
+          onClick={() => {
+            setEnabled((v) => !v);
+            touch();
+          }}
+          title="Jadwal dan pantau folder hanya berjalan saat workflow aktif"
+        >
+          <span className="state-dot" />
+          {enabled ? "Aktif" : "Nonaktif"}
+        </button>
+        <label className="title-field">
           <input
             className="title-input"
             aria-label="Nama workflow"
             value={name}
+            size={Math.min(Math.max(name.length, 8), 32)}
             onChange={(e) => {
               setName(e.target.value);
               touch();
             }}
           />
-        </div>
-
-        <button
-          className={`btn btn-small btn-toggle ${libraryOpen ? "is-active" : ""}`}
-          onClick={() => setLibraryOpen((v) => !v)}
-          title="Node Library (Ctrl+Space)"
-        >
-          <LibraryIcon />
-          Node Library
-        </button>
-
-        <button className="btn btn-small btn-search" onClick={() => setCmdOpen(true)} title="Cari (Ctrl+K)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-            <circle cx="11" cy="11" r="7" />
-            <path d="M21 21l-4.3-4.3" />
-          </svg>
-          <span>Cari</span>
-          <kbd>Ctrl K</kbd>
-        </button>
-
-        <span className="spacer" />
-        {message && <span className={`msg msg-${message.kind}`}>{message.text}</span>}
-
-        <SaveStatus state={saveState} />
-
-        <button className="btn" onClick={exportIt} title="Simpan salinan workflow ini sebagai file .json">
-          Ekspor
-        </button>
-        <button className="btn btn-run" onClick={run} disabled={busy} title="Jalankan workflow (Ctrl+Enter)">
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M8 5v14l11-7z" />
-          </svg>
-          {busy ? "Berjalan…" : "Jalankan"}
-        </button>
-      </header>
-
-      <div className="workspace workspace-canvasfull">
-        <main className="canvas" ref={canvasRef}>
-          <ReactFlow
-            nodes={nodes}
-            edges={edges}
-            nodeTypes={nodeTypes}
-            onNodesChange={(c) => {
-              onNodesChange(c);
-              if (c.some((x) => x.type === "position" && x.dragging === false)) {
-                pushHistory();
-                touch();
-              }
-              if (c.some((x) => x.type === "select" && x.selected)) {
-                setInspectorOpen(true);
-                bringToFront("inspector");
-              }
-              if (c.some((x) => x.type === "remove")) touch();
-            }}
-            onEdgesChange={(c) => {
-              onEdgesChange(c);
-              if (c.some((x) => x.type === "remove")) touch();
-            }}
-            onConnect={onConnect}
-            deleteKeyCode={["Delete", "Backspace"]}
-            colorMode="dark"
-            defaultEdgeOptions={{ animated: false }}
-            fitViewOptions={{ padding: 0.3 }}
-          >
-            <Background gap={22} size={1.2} color="#2A2A2A" />
-            <Controls showInteractive={false} position="bottom-left" style={{ marginBottom: consoleHeight + 16 }} />
-          </ReactFlow>
-
-          {libraryOpen && (
-            <FloatingPanel
-              id="library"
-              title="Node Library"
-              icon={<LibraryIcon />}
-              defaultSide="left"
-              defaultWidth={232}
-              defaultHeight={400}
-              bounds={canvasRef}
-              onClose={() => setLibraryOpen(false)}
-              zIndex={panelOrder.indexOf("library") + 2}
-              onFocus={bringToFront}
-            >
-              <div className="palette-float">
-                {PALETTE.map(([title, kinds]) => (
-                  <section key={title}>
-                    <h3>{title}</h3>
-                    {kinds.map((k) => (
-                      <button key={k} className={`chip chip-${KINDS[k].group}`} onClick={() => addNode(k)}>
-                        {KINDS[k].title}
-                      </button>
-                    ))}
-                  </section>
-                ))}
-                <section className="palette-foot">
-                  {confirmDelete ? (
-                    <button className="btn btn-danger" onClick={() => onDeleted(workflow.id)}>
-                      Yakin hapus?
-                    </button>
-                  ) : (
-                    <button className="btn btn-ghost" onClick={() => setConfirmDelete(true)}>
-                      Hapus workflow
-                    </button>
-                  )}
-                </section>
-              </div>
-            </FloatingPanel>
-          )}
-
-          {inspectorOpen && selected && (
-            <FloatingPanel
-              id="inspector"
-              title={`Inspector — ${selected.data.label}`}
-              icon={<InspectorIcon />}
-              defaultSide="right"
-              defaultWidth={320}
-              defaultHeight={420}
-              bounds={canvasRef}
-              onClose={() => setInspectorOpen(false)}
-              zIndex={panelOrder.indexOf("inspector") + 2}
-              onFocus={bringToFront}
-            >
-              <Inspector
-                key={selected.id}
-                node={selected}
-                onChange={(patch) => patchNode(selected.id, patch)}
-                onRetype={(type) => retype(selected.id, type)}
-                onRemove={() => removeNode(selected.id)}
-              />
-            </FloatingPanel>
-          )}
-
-          {!selected && (
-            <div className="canvas-hint">
-              Pilih node untuk membuka Inspector, atau tekan <kbd>Ctrl</kbd>+<kbd>Space</kbd> untuk Node Library.
-            </div>
-          )}
-        </main>
+          <Icon name="pencil" size={14} />
+        </label>
       </div>
 
-      <section className={`exec-console ${consoleExpanded ? "is-expanded" : ""}`} style={{ height: consoleHeight }}>
+      <span className="bar-drag" data-tauri-drag-region />
+      <button className="search-pill" onClick={() => setCmdOpen(true)} title="Cari node dan perintah (Ctrl+K)">
+        <Icon name="search" size={16} />
+        <span>Cari node atau perintah…</span>
+        <kbd>Ctrl</kbd>
+        <kbd>K</kbd>
+      </button>
+      <span className="bar-drag" data-tauri-drag-region />
+
+      <button className={`save-pill ${sv.cls}`} onClick={save} disabled={saveState === "saving" || saveState === "saved"} title="Status penyimpanan lokal (Ctrl+S)">
+        <Icon name={sv.icon} size={15} className={saveState === "saving" ? "spin" : ""} />
+        {sv.label}
+      </button>
+      <button className="btn btn-run" onClick={run} disabled={busy} title="Jalankan workflow (Ctrl+Enter)">
+        <Icon name="play" size={13} />
+        {busy ? "Berjalan…" : "Jalankan"}
+      </button>
+      <button className="btn" disabled title="Debug — segera hadir">
+        <Icon name="bug" size={15} />
+        Debug
+      </button>
+      <Menu>
+        <button role="menuitem" onClick={exportIt}>
+          <Icon name="upload" size={16} />
+          Ekspor sebagai .json
+        </button>
+        <button role="menuitem" onClick={onShortcuts}>
+          <Icon name="keyboard" size={16} />
+          Pintasan keyboard
+          <kbd>Ctrl</kbd>
+          <kbd>/</kbd>
+        </button>
+        <hr />
+        {confirmDelete ? (
+          <button role="menuitem" className="danger" onClick={(e) => { e.stopPropagation(); onDeleted(workflow.id); }}>
+            <Icon name="trash" size={16} />
+            Klik lagi untuk menghapus
+          </button>
+        ) : (
+          <button role="menuitem" className="danger" onClick={(e) => { e.stopPropagation(); setConfirmDelete(true); }}>
+            <Icon name="trash" size={16} />
+            Hapus workflow
+          </button>
+        )}
+      </Menu>
+    </>
+  );
+
+  return (
+    <div className="editor">
+      {barSlot && createPortal(topbar, barSlot)}
+
+      <main className="canvas" ref={setCanvasEl}>
+        <ReactFlow
+          nodes={nodes}
+          edges={shownEdges}
+          nodeTypes={nodeTypes}
+          onNodesChange={(c) => {
+            onNodesChange(c);
+            if (c.some((x) => x.type === "position" && x.dragging === false)) {
+              pushHistory();
+              touch();
+            }
+            if (c.some((x) => x.type === "select" && x.selected)) {
+              setInspectorOpen(true);
+              bringToFront("inspector");
+            }
+            if (c.some((x) => x.type === "remove")) touch();
+          }}
+          onEdgesChange={(c) => {
+            onEdgesChange(c);
+            if (c.some((x) => x.type === "remove")) touch();
+          }}
+          onConnect={onConnect}
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes("application/flow12-node")) {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "copy";
+            }
+          }}
+          onDrop={onDrop}
+          deleteKeyCode={["Delete", "Backspace"]}
+          colorMode={theme}
+          snapToGrid
+          snapGrid={[12, 12]}
+          minZoom={0.3}
+          maxZoom={1.75}
+          defaultEdgeOptions={{ animated: false }}
+          fitViewOptions={{ padding: 0.35 }}
+        >
+          <Background variant="dots" gap={24} size={1.4} />
+          {minimap && (
+            <MiniMap
+              pannable
+              zoomable
+              nodeBorderRadius={4}
+              nodeColor={(n) => (KINDS[n.data?.form?.type]?.group === "logic" ? "var(--c-warning)" : "var(--c-accent)")}
+            />
+          )}
+        </ReactFlow>
+
+        {/* Toolbar kanvas: undo/redo, zoom, panel */}
+        <div className="dock" data-avoid="toolbar">
+          <button className="icon-btn" onClick={undo} disabled={!hist.u} title="Undo (Ctrl+Z)" aria-label="Undo">
+            <Icon name="undo" size={17} />
+          </button>
+          <button className="icon-btn" onClick={redo} disabled={!hist.r} title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
+            <Icon name="redo" size={17} />
+          </button>
+          <i className="dock-sep" />
+          <button className="icon-btn" onClick={() => flow.zoomOut({ duration: 160 })} title="Perkecil" aria-label="Perkecil">
+            <Icon name="minus" size={16} />
+          </button>
+          <button className="zoom-read" onClick={() => flow.zoomTo(1, { duration: 200 })} title="Kembali ke 100%">
+            {Math.round(zoom * 100)}%
+          </button>
+          <button className="icon-btn" onClick={() => flow.zoomIn({ duration: 160 })} title="Perbesar" aria-label="Perbesar">
+            <Icon name="plus" size={16} />
+          </button>
+          <button className="icon-btn" onClick={fit} title="Pas-kan tampilan (Ctrl+0)" aria-label="Pas-kan tampilan">
+            <Icon name="fit" size={17} />
+          </button>
+          <i className="dock-sep" />
+          <button className={`icon-btn ${libraryOpen ? "is-on" : ""}`} onClick={toggleLibrary} title="Node Library (Ctrl+Space)" aria-pressed={libraryOpen} aria-label="Node Library">
+            <Icon name="library" size={17} />
+          </button>
+          <button className={`icon-btn ${inspectorOpen && selected ? "is-on" : ""}`} onClick={toggleInspector} disabled={!selected} title="Inspector (Ctrl+I)" aria-pressed={Boolean(inspectorOpen && selected)} aria-label="Inspector">
+            <Icon name="sliders" size={17} />
+          </button>
+          <button className={`icon-btn ${minimap ? "is-on" : ""}`} onClick={toggleMinimap} title="Peta mini" aria-pressed={minimap} aria-label="Peta mini">
+            <Icon name="map" size={17} />
+          </button>
+        </div>
+
+        {message && (
+          <div className={`snack snack-${message.kind}`} role="status">
+            <Icon name={message.kind === "ok" ? "checkCircle" : "alertCircle"} size={17} />
+            <span>{message.text}</span>
+            <button className="icon-btn icon-btn-sm" onClick={() => setMessage(null)} aria-label="Tutup pesan">
+              <Icon name="x" size={14} />
+            </button>
+          </div>
+        )}
+
+        {!selected && !libraryOpen && (
+          <div className="canvas-hint">
+            Pilih node untuk membuka Inspector, atau tekan <kbd>Ctrl</kbd>
+            <kbd>Space</kbd> untuk Node Library.
+          </div>
+        )}
+
+        {libraryOpen && (
+          <FloatingPanel
+            id="library"
+            panel={lib}
+            title="Node Library"
+            subtitle="Klik atau seret ke kanvas"
+            icon="library"
+            bounds={canvasEl}
+            onClose={() => setLibraryOpen(false)}
+            onSettle={() => scheduleEnsure(140)}
+            zIndex={panelOrder.indexOf("library") + 4}
+            onFocus={bringToFront}
+          >
+            <div className="lib">
+              <label className="lib-search">
+                <Icon name="search" size={15} />
+                <input value={libQuery} onChange={(e) => setLibQuery(e.target.value)} placeholder="Cari node…" spellCheck={false} />
+              </label>
+              {(!q || TRIGGERS.some((k) => KINDS[k].title.toLowerCase().includes(q))) && (
+                <section>
+                  <h3>
+                    Pemicu <em className="soon">segera hadir</em>
+                  </h3>
+                  {TRIGGERS.filter((k) => !q || KINDS[k].title.toLowerCase().includes(q)).map((k) => (
+                    <button key={k} className="lib-item" disabled title="Menambah pemicu lewat Library belum tersedia. Ganti jenis pemicu lewat Inspector.">
+                      <span className="chip">
+                        <Icon name={KINDS[k].icon} size={17} />
+                      </span>
+                      <span className="lib-text">
+                        <strong>{KINDS[k].title}</strong>
+                        <small>{KINDS[k].desc}</small>
+                      </span>
+                    </button>
+                  ))}
+                </section>
+              )}
+              {filteredPalette.map(([title, kinds]) => (
+                <section key={title}>
+                  <h3>{title}</h3>
+                  {kinds.map((k) => (
+                    <button
+                      key={k}
+                      className={`lib-item tone-${KINDS[k].group}`}
+                      onClick={() => addNode(k)}
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData("application/flow12-node", k);
+                        e.dataTransfer.effectAllowed = "copy";
+                      }}
+                    >
+                      <span className="chip">
+                        <Icon name={KINDS[k].icon} size={17} />
+                      </span>
+                      <span className="lib-text">
+                        <strong>{KINDS[k].title}</strong>
+                        <small>{KINDS[k].desc}</small>
+                      </span>
+                    </button>
+                  ))}
+                </section>
+              ))}
+              {!filteredPalette.length && q && !TRIGGERS.some((k) => KINDS[k].title.toLowerCase().includes(q)) && <p className="note">Tidak ada node yang cocok.</p>}
+            </div>
+          </FloatingPanel>
+        )}
+
+        {inspectorOpen && selected && (
+          <FloatingPanel
+            id="inspector"
+            panel={insp}
+            title={selected.data.label}
+            subtitle={KINDS[selected.data.form.type].title}
+            icon={KINDS[selected.data.form.type].icon}
+            tone={KINDS[selected.data.form.type].group === "logic" ? "logic" : "accent"}
+            bounds={canvasEl}
+            onClose={() => setInspectorOpen(false)}
+            onSettle={() => scheduleEnsure(140)}
+            zIndex={panelOrder.indexOf("inspector") + 4}
+            onFocus={bringToFront}
+            footer={
+              <>
+                <button className="btn btn-small" onClick={duplicateNode} disabled={selected.data.isEntry} title="Duplikat (Ctrl+D)">
+                  <Icon name="copy" size={15} />
+                  Duplikat
+                </button>
+                <button className="btn btn-small btn-danger" onClick={() => removeNode(selected.id)} disabled={selected.data.isEntry} title={selected.data.isEntry ? "Node pemicu tidak bisa dihapus" : "Hapus node (Delete)"}>
+                  <Icon name="trash" size={15} />
+                  Hapus
+                </button>
+              </>
+            }
+          >
+            <Inspector
+              key={selected.id}
+              node={selected}
+              step={stepOf(selected.id)}
+              onChange={(patch) => patchNode(selected.id, patch)}
+              onRetype={(type) => retype(selected.id, type)}
+            />
+          </FloatingPanel>
+        )}
+      </main>
+
+      <section className={`console ${consoleExpanded ? "is-expanded" : ""}`} style={{ height: consoleHeight }}>
         <div className="console-grip" onPointerDown={startConsoleResize} title="Seret untuk mengubah tinggi" />
         <header className="console-head">
-          <button
-            className="console-expand"
-            onClick={() => {
-              const next = !consoleExpanded;
-              setConsoleExpanded(next);
-              setConsoleHeight(next ? 320 : 46);
-            }}
-            title={consoleExpanded ? "Perkecil" : "Perbesar"}
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true" className={consoleExpanded ? "flip" : ""}>
-              <path d="M18 15l-6-6-6 6" />
-            </svg>
+          <button className="console-toggle" onClick={toggleConsole} title="Execution Console (Ctrl+J)" aria-expanded={consoleExpanded}>
+            <span className={`status-orb ${lastRun ? `orb-${lastRun.status}` : ""}`}>
+              <Icon name={lastRun?.status === "failed" ? "x" : lastRun ? "check" : "terminalSquare"} size={lastRun ? 13 : 15} strokeWidth={lastRun ? 3 : 1.8} />
+            </span>
+            <strong>Execution Console</strong>
+            <Icon name={consoleExpanded ? "chevronDown" : "chevronUp"} size={16} />
           </button>
-          <strong>Execution Console</strong>
           {lastRun && (
-            <span className={`console-status dot-${lastRun.status}`}>
-              {lastRun.status === "success" ? "Berhasil" : "Gagal"} · {WAKTU.format(new Date(lastRun.started_at))}
+            <span className={`console-status st-${lastRun.status}`}>
+              {lastRun.status === "success" ? "Berhasil" : "Gagal"}
+              <i>·</i>
+              {JAM.format(new Date(lastRun.started_at))}
             </span>
           )}
-          <div className="console-tabs" role="tablist">
-            {["overview", "history"].map((t) => (
+          <div className="tabs tabs-inline" role="tablist">
+            {[
+              ["overview", "Ringkasan"],
+              ["history", "Riwayat"],
+            ].map(([id, label]) => (
               <button
-                key={t}
+                key={id}
                 role="tab"
-                aria-selected={consoleTab === t}
+                aria-selected={consoleTab === id}
                 onClick={() => {
-                  setConsoleTab(t);
-                  setConsoleExpanded(true);
-                  setConsoleHeight((h) => (h < 100 ? 320 : h));
+                  setConsoleTab(id);
+                  setConsoleHeight((h) => (h < CONSOLE_OPEN ? CONSOLE_OPEN : h));
                 }}
               >
-                {t === "overview" ? "Overview" : "Riwayat"}
+                {label}
               </button>
             ))}
           </div>
           <span className="spacer" />
+          <kbd>Ctrl</kbd>
+          <kbd>J</kbd>
         </header>
         {consoleExpanded && (
           <div className="console-body">
@@ -522,93 +943,57 @@ function Editor({ workflow, onSaved, onDeleted, onDirty }) {
   );
 }
 
-function SaveStatus({ state }) {
-  const map = {
-    saved: { label: "Tersimpan", cls: "save-saved" },
-    saving: { label: "Menyimpan…", cls: "save-saving" },
-    unsaved: { label: "Belum disimpan", cls: "save-unsaved" },
-  };
-  const s = map[state] || map.saved;
-  return (
-    <span className={`save-status ${s.cls}`} title="Status penyimpanan lokal">
-      <span className="save-dot" />
-      {s.label}
-    </span>
-  );
-}
-
 function ConsoleOverview({ run, labels }) {
-  if (!run) return <p className="note pad">Belum ada eksekusi. Tekan Jalankan untuk melihat hasil di sini.</p>;
+  if (!run) {
+    return (
+      <div className="empty-state wide">
+        <Icon name="play" size={20} />
+        <strong>Belum ada eksekusi</strong>
+        <span>Tekan Jalankan, hasil tiap node muncul di sini.</span>
+      </div>
+    );
+  }
+  const secs = runSeconds(run);
+  const ok = run.status === "success";
   return (
-    <div className="console-overview">
-      <div className={`overview-banner banner-${run.status}`}>
-        <span className="dot" />
+    <div className="overview">
+      <div className={`overview-hero ${ok ? "is-ok" : "is-bad"}`}>
+        <span className="big-orb">
+          <Icon name={ok ? "check" : "x"} size={30} strokeWidth={2.6} />
+        </span>
         <div>
-          <strong>{run.status === "success" ? "Workflow selesai dengan sukses!" : "Workflow berhenti karena ada node yang gagal."}</strong>
+          <strong>{ok ? "Workflow selesai dengan sukses" : "Workflow berhenti karena ada node yang gagal"}</strong>
           <small>
-            {run.steps.length} node dieksekusi · {WAKTU.format(new Date(run.started_at))}
+            {secs !== null && <>Waktu eksekusi {secs.toFixed(2)} dtk · </>}
+            {run.steps.length} node dieksekusi
           </small>
         </div>
       </div>
-      <ul className="overview-steps">
+      <ol className="timeline">
         {run.steps.map((s, i) => (
-          <li key={i} className={`step-row row-${s.status}`}>
+          <li key={i} className={`row-${s.status}`}>
+            <span className="t-time">{JAM.format(new Date(s.finished_at))}</span>
             <span className={`dot dot-${s.status}`} />
             <strong>{labels[s.node_id] ?? s.label}</strong>
-            <em>{s.status === "success" ? "Success" : "Failed"}</em>
+            <em>{s.status === "success" ? "Berhasil" : "Gagal"}</em>
+            {s.output && <span className="t-out">{s.output.split("\n")[0].slice(0, 90)}</span>}
           </li>
         ))}
-      </ul>
+      </ol>
     </div>
   );
 }
 
-function LibraryIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <rect x="3" y="3" width="7" height="7" rx="1.5" />
-      <rect x="14" y="3" width="7" height="7" rx="1.5" />
-      <rect x="3" y="14" width="7" height="7" rx="1.5" />
-      <rect x="14" y="14" width="7" height="7" rx="1.5" />
-    </svg>
-  );
-}
-function InspectorIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <path d="M4 4h16v16H4z" />
-      <path d="M4 9h16" />
-    </svg>
-  );
-}
-function ImportIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <path d="M12 3v12" />
-      <path d="M7 10l5 5 5-5" />
-      <path d="M4 20h16" />
-    </svg>
-  );
-}
-function PlusIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <path d="M12 5v14M5 12h14" />
-    </svg>
-  );
-}
-function HelpIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <circle cx="12" cy="12" r="9" />
-      <path d="M9.5 9a2.5 2.5 0 0 1 4.6 1.4c0 1.6-2.1 1.9-2.1 3.3" />
-      <path d="M12 17.2h.01" />
-    </svg>
-  );
-}
-
 function History({ runs, labels }) {
-  if (!runs.length) return <p className="note pad">Belum ada eksekusi.</p>;
+  if (!runs.length) {
+    return (
+      <div className="empty-state wide">
+        <Icon name="clock" size={20} />
+        <strong>Belum ada riwayat</strong>
+        <span>Setiap eksekusi tercatat di sini.</span>
+      </div>
+    );
+  }
   return (
     <ol className="history">
       {runs.map((run) => (
@@ -617,11 +1002,11 @@ function History({ runs, labels }) {
             <summary>
               <span className={`dot dot-${run.status}`} />
               {WAKTU.format(new Date(run.started_at))}
-              <em>{run.status === "success" ? "berhasil" : "gagal"}</em>
+              <em className={`st-${run.status}`}>{run.status === "success" ? "berhasil" : "gagal"}</em>
             </summary>
             <ul>
               {run.steps.map((s, i) => (
-                <li key={i} className={`step-row row-${s.status}`}>
+                <li key={i} className={`row-${s.status}`}>
                   <strong>{labels[s.node_id] ?? s.label}</strong>
                   <pre>{s.output.length > 600 ? `${s.output.slice(0, 600)}…` : s.output || "(kosong)"}</pre>
                 </li>
@@ -634,50 +1019,129 @@ function History({ runs, labels }) {
   );
 }
 
-function Welcome({ onTemplate, onNew, onImport }) {
+/* ===================================================================
+   Beranda (pengganti halaman Welcome)
+   =================================================================== */
+function Home({ list, onOpen, onTemplate, onNew, onImport }) {
   return (
-    <div className="welcome">
-      <h1>Otomatisasi yang jalan di komputermu sendiri</h1>
-      <p>Susun langkah-langkah di kanvas, sambungkan, lalu jalankan. Semua data tetap di perangkat ini.</p>
+    <div className="home">
+      <section className="hero">
+        <div className="hero-copy">
+          <h1>Otomatisasi yang jalan di komputermu sendiri</h1>
+          <p>Susun langkah di kanvas, sambungkan, lalu jalankan. Semua data tetap di perangkat ini.</p>
+          <div className="hero-actions">
+            <button className="btn btn-run btn-lg" onClick={onNew}>
+              <Icon name="plus" size={16} strokeWidth={2.4} />
+              Workflow baru
+            </button>
+            <button className="btn btn-lg" onClick={onImport}>
+              <Icon name="download" size={16} />
+              Impor dari file
+            </button>
+          </div>
+          <p className="hero-tip">
+            Tekan <kbd>Ctrl</kbd>
+            <kbd>K</kbd> di dalam workflow untuk mencari node, atau <kbd>Ctrl</kbd>
+            <kbd>/</kbd> untuk semua pintasan.
+          </p>
+        </div>
 
-      <ol className="guide">
-        <li>
-          <strong>Buat workflow</strong>
-          Mulai dari kosong atau dari contoh di bawah.
-        </li>
-        <li>
-          <strong>Tambah node</strong>
-          Buka Node Library (Ctrl+Space) atau tekan Ctrl+K untuk mencari.
-        </li>
-        <li>
-          <strong>Sambungkan</strong>
-          Tarik dari titik kanan sebuah node ke titik kiri node lain.
-        </li>
-        <li>
-          <strong>Simpan &amp; jalankan</strong>
-          Hasil tiap node muncul di Execution Console.
-        </li>
-      </ol>
+        <div className="hero-stage" aria-hidden="true">
+          <svg className="wires" viewBox="0 0 540 290" preserveAspectRatio="none">
+            <path className="w-base" d="M164 81 C184 81 180 179 200 179" />
+            <path className="w-base" d="M340 179 C360 179 356 93 376 93" />
+            <path className="w-run r1" pathLength="1" d="M164 81 C184 81 180 179 200 179" />
+            <path className="w-run r2" pathLength="1" d="M340 179 C360 179 356 93 376 93" />
+          </svg>
+          <div className="mini step-trigger">
+            <span className="chip">
+              <Icon name="bolt" size={16} />
+            </span>
+            <div>
+              <b>Manual</b>
+              <small>Pemicu</small>
+            </div>
+            <span className="mini-ok m1">
+              <Icon name="check" size={11} strokeWidth={3.2} />
+            </span>
+          </div>
+          <div className="mini step-logic">
+            <span className="chip">
+              <Icon name="braces" size={16} />
+            </span>
+            <div>
+              <b>Olah data</b>
+              <small>Logika</small>
+            </div>
+            <span className="mini-ok m2">
+              <Icon name="check" size={11} strokeWidth={3.2} />
+            </span>
+          </div>
+          <div className="mini step-action">
+            <span className="chip">
+              <Icon name="fileWrite" size={16} />
+            </span>
+            <div>
+              <b>Tulis file</b>
+              <small>Aksi</small>
+            </div>
+            <span className="mini-ok m3">
+              <Icon name="check" size={11} strokeWidth={3.2} />
+            </span>
+          </div>
+        </div>
+      </section>
 
-      <h2>Mulai dari contoh</h2>
-      <div className="templates">
-        {TEMPLATES.map((t) => (
-          <button key={t.title} className="tpl" onClick={() => onTemplate(t)}>
-            <span className="badge">{t.badge}</span>
-            <strong>{t.title}</strong>
-            <span>{t.desc}</span>
-          </button>
-        ))}
-      </div>
+      {list.length > 0 && (
+        <section className="home-section">
+          <h2>Workflow kamu</h2>
+          <div className="wf-grid">
+            {list.map((w) => {
+              const trig = KINDS[w.nodes[w.entry_node]?.kind.type];
+              return (
+                <button key={w.id} className="wf-card" onClick={() => onOpen(w.id)}>
+                  <span className={`chip ${w.enabled ? "" : "is-off"}`}>
+                    <Icon name={trig?.icon ?? "workflows"} size={18} />
+                  </span>
+                  <span className="wf-card-text">
+                    <strong>{w.name}</strong>
+                    <small>
+                      {trig?.title ?? "Workflow"} · {Object.keys(w.nodes).length} node
+                    </small>
+                  </span>
+                  <span className={`state-tag ${w.enabled ? "on" : ""}`}>{w.enabled ? "Aktif" : "Nonaktif"}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
-      <div className="welcome-actions">
-        <button className="btn btn-primary" onClick={onNew}>
-          Workflow kosong
-        </button>
-        <button className="btn" onClick={onImport}>
-          Impor dari file
-        </button>
-      </div>
+      <section className="home-section">
+        <h2>Mulai dari contoh</h2>
+        <div className="tpl-grid">
+          {TEMPLATES.map((t) => (
+            <button key={t.title} className="tpl" onClick={() => onTemplate(t)}>
+              <span className="tpl-chain" aria-hidden="true">
+                {t.nodes.slice(0, 4).map((node, i) => {
+                  const k = KINDS[node.kind.type];
+                  return (
+                    <span key={node.id} className="tpl-step">
+                      {i > 0 && <i className="tpl-link" />}
+                      <span className={`chip tone-${k.group}`}>
+                        <Icon name={k.icon} size={15} />
+                      </span>
+                    </span>
+                  );
+                })}
+              </span>
+              <strong>{t.title}</strong>
+              <span className="tpl-desc">{t.desc}</span>
+              <span className="tpl-badge">{t.badge}</span>
+            </button>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }
@@ -691,6 +1155,27 @@ export default function App() {
   const [notice, setNotice] = useState(null);
   const [dirty, setDirty] = useState(false);
   const [pendingId, setPendingId] = useState(undefined);
+  const [drawer, setDrawer] = useState(false);
+  const [daemonPop, setDaemonPop] = useState(false);
+  const [shortcuts, setShortcuts] = useState(false);
+  const [filter, setFilter] = useState("");
+  const [barSlot, setBarSlot] = useState(null);
+  const [theme, setTheme] = useState(() => {
+    try {
+      return localStorage.getItem("flow12.theme") === "light" ? "light" : "dark";
+    } catch {
+      return "dark";
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem("flow12.theme", theme);
+    } catch {
+      /* abaikan */
+    }
+  }, [theme]);
 
   const fail = (e) => setNotice({ kind: "error", text: errText(e) });
 
@@ -724,10 +1209,19 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!notice || notice.kind !== "info") return undefined;
+    const t = setTimeout(() => setNotice(null), 7000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
   const current = list.find((w) => w.id === currentId);
 
   const go = (id) => {
-    if (id === currentId) return;
+    if (id === currentId) {
+      setDrawer(false);
+      return;
+    }
     if (dirty && pendingId !== id) {
       setPendingId(id);
       setNotice({ kind: "info", text: "Ada perubahan yang belum disimpan. Klik sekali lagi untuk membuangnya." });
@@ -737,6 +1231,7 @@ export default function App() {
     setNotice(null);
     setDirty(false);
     setCurrentId(id);
+    setDrawer(false);
   };
 
   const create = async (e) => {
@@ -750,6 +1245,11 @@ export default function App() {
     } catch (err) {
       fail(err);
     }
+  };
+
+  const startNew = () => {
+    setDrawer(true);
+    setAdding(true);
   };
 
   const fromTemplate = async (t) => {
@@ -786,6 +1286,7 @@ export default function App() {
       await refresh();
       setDirty(false);
       setCurrentId(wf.id);
+      setDrawer(false);
       setNotice({
         kind: "info",
         text: "Workflow diimpor dalam keadaan nonaktif. Periksa perintah dan jadwalnya sebelum mengaktifkan.",
@@ -804,95 +1305,194 @@ export default function App() {
     }
   };
 
+  // Pintasan tingkat aplikasi
+  const keyState = useRef({});
+  keyState.current = { importFile, startNew };
+  useEffect(() => {
+    const onKey = (e) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (e.key === "Escape") {
+        setDrawer(false);
+        setDaemonPop(false);
+        return;
+      }
+      if (!mod) return;
+      const k = e.key.toLowerCase();
+      if (k === "b") {
+        e.preventDefault();
+        setDrawer((v) => !v);
+      } else if (k === "n") {
+        e.preventDefault();
+        keyState.current.startNew();
+      } else if (k === "o") {
+        e.preventDefault();
+        keyState.current.importFile();
+      } else if (e.key === "/" || e.key === "?") {
+        e.preventDefault();
+        setShortcuts((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const shown = list.filter((w) => w.name.toLowerCase().includes(filter.trim().toLowerCase()));
+
   return (
     <div className="app">
-      <nav className="sidebar">
-        <div className="brand">
-          <span className="logo-wrap">
-            <img className="logo" src="/icon.svg" alt="" aria-hidden="true" />
-          </span>
-          <span className="brand-text">
-            Flow12
-            <span className="brand-sub">Otomatisasi lokal</span>
-          </span>
+      <nav className="rail" aria-label="Navigasi utama">
+        <div className="rail-logo" data-tauri-drag-region>
+          <img src="/icon.svg" alt="Flow12" draggable="false" />
         </div>
-
-        <div className="side-head">
-          <h2>Workflow</h2>
-          <div className="side-actions">
-            <button className="btn btn-icon" onClick={importFile} title="Impor workflow dari file .json">
-              <ImportIcon />
-            </button>
-            <button className="btn btn-icon btn-icon-primary" onClick={() => setAdding(true)} title="Workflow baru">
-              <PlusIcon />
-            </button>
-          </div>
-        </div>
-        {adding && (
-          <form className="new-form" onSubmit={create}>
-            <input autoFocus placeholder="Nama workflow" value={newName} onChange={(e) => setNewName(e.target.value)} />
-            <button className="btn btn-primary btn-small">Buat</button>
-          </form>
-        )}
-        <ul className="wf-list">
-          {list.map((w) => (
-            <li key={w.id}>
-              <button className={w.id === currentId ? "is-current" : ""} onClick={() => go(w.id)}>
-                <span className={`wf-status ${w.enabled ? "is-on" : ""}`} />
-                <span className="wf-main">
-                  <span className="wf-name">{w.name}</span>
-                  <span className="wf-meta">
-                    {w.enabled ? KINDS[w.nodes[w.entry_node]?.kind.type]?.title : "nonaktif"}
-                    {w.id === currentId && dirty && <span className="unsaved"> · belum disimpan</span>}
-                  </span>
-                </span>
-              </button>
-            </li>
-          ))}
-          {!list.length && <li className="empty">Belum ada workflow.</li>}
-        </ul>
-
-        <button className="btn btn-ghost help-link" onClick={() => go(null)}>
-          <HelpIcon />
-          Contoh &amp; cara pakai
+        <button className={`rail-btn ${!current && !drawer ? "is-active" : ""}`} onClick={() => go(null)} title="Beranda, contoh, dan cara pakai">
+          <Icon name="home" size={21} />
+          <span>Beranda</span>
+        </button>
+        <button className={`rail-btn ${drawer ? "is-active" : ""}`} onClick={() => setDrawer((v) => !v)} title="Daftar workflow (Ctrl+B)" aria-expanded={drawer}>
+          <Icon name="workflows" size={21} />
+          <span>Workflow</span>
         </button>
 
-        <div className="daemon">
-          <span className={`dot ${daemon ? "dot-success" : "dot-failed"}`} />
-          <div>
-            <strong>{daemon === null ? "Memeriksa…" : daemon ? "Daemon aktif" : "Daemon mati"}</strong>
-            <small>{daemon ? "Jadwal & pantau folder jalan" : "Jadwal & pantau folder berhenti"}</small>
-          </div>
-          <button className="btn btn-small" onClick={toggleDaemon}>
-            {daemon ? "Hentikan" : "Mulai"}
-          </button>
-        </div>
+        <button className="rail-btn" disabled title="Pengaturan — segera hadir">
+          <Icon name="settings" size={21} />
+          <span>Pengaturan</span>
+        </button>
+        <button className="rail-btn" disabled title="Tentang — segera hadir">
+          <Icon name="about" size={21} />
+          <span>Tentang</span>
+        </button>
+
+        <span className="rail-spacer" />
+
+        <button className="rail-btn" onClick={() => setShortcuts(true)} title="Pintasan keyboard (Ctrl+/)">
+          <Icon name="keyboard" size={21} />
+          <span>Pintasan</span>
+        </button>
+        <button className="rail-btn" onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))} title={theme === "dark" ? "Pakai tema terang" : "Pakai tema gelap"}>
+          <Icon name={theme === "dark" ? "sun" : "moon"} size={21} />
+          <span>{theme === "dark" ? "Terang" : "Gelap"}</span>
+        </button>
+        <button className={`rail-btn rail-daemon ${daemon ? "is-up" : daemon === false ? "is-down" : ""}`} onClick={() => setDaemonPop((v) => !v)} title="Status daemon" aria-expanded={daemonPop}>
+          <span className="rail-daemon-ico">
+            <Icon name="power" size={20} />
+            <i className="daemon-dot" />
+          </span>
+          <span>Daemon</span>
+        </button>
       </nav>
 
+      <div className="main">
+        <header className="titlebar" data-tauri-drag-region>
+          <div className="bar-slot" ref={setBarSlot} data-tauri-drag-region />
+          {!current && <span className="bar-drag" data-tauri-drag-region />}
+          <WindowControls />
+        </header>
+        <div className="stage">
+          {current ? (
+            <ReactFlowProvider>
+              <Editor
+                workflow={current}
+                theme={theme}
+                barSlot={barSlot}
+                onDirty={setDirty}
+                onShortcuts={() => setShortcuts(true)}
+                onSaved={(saved) => setList((all) => all.map((w) => (w.id === saved.id ? saved : w)))}
+                onDeleted={async (id) => {
+                  await api.delete_workflow({ id });
+                  setDirty(false);
+                  setCurrentId(null);
+                  refresh();
+                }}
+              />
+            </ReactFlowProvider>
+          ) : (
+            <Home list={list} onOpen={go} onTemplate={fromTemplate} onNew={startNew} onImport={importFile} />
+          )}
+        </div>
+      </div>
+
+      {drawer && (
+        <>
+          <div className="scrim" onClick={() => setDrawer(false)} />
+          <aside className="drawer" aria-label="Daftar workflow">
+            <header>
+              <h2>Workflow</h2>
+              <span className="spacer" />
+              <button className="icon-btn icon-btn-sm" onClick={importFile} title="Impor dari file .json (Ctrl+O)" aria-label="Impor">
+                <Icon name="download" size={16} />
+              </button>
+              <button className="btn btn-small btn-primary" onClick={() => setAdding(true)} title="Workflow baru (Ctrl+N)">
+                <Icon name="plus" size={14} strokeWidth={2.4} />
+                Baru
+              </button>
+            </header>
+            {adding && (
+              <form className="new-form" onSubmit={create}>
+                <input autoFocus placeholder="Nama workflow" value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setAdding(false))} />
+                <button className="btn btn-run btn-small">Buat</button>
+              </form>
+            )}
+            {list.length > 5 && (
+              <label className="lib-search drawer-search">
+                <Icon name="search" size={15} />
+                <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Cari workflow…" spellCheck={false} />
+              </label>
+            )}
+            <ul className="wf-list">
+              {shown.map((w) => {
+                const trig = KINDS[w.nodes[w.entry_node]?.kind.type];
+                return (
+                  <li key={w.id}>
+                    <button className={w.id === currentId ? "is-current" : ""} onClick={() => go(w.id)}>
+                      <span className={`chip ${w.enabled ? "" : "is-off"}`}>
+                        <Icon name={trig?.icon ?? "workflows"} size={16} />
+                      </span>
+                      <span className="wf-text">
+                        <span className="wf-name">{w.name}</span>
+                        <span className="wf-meta">
+                          {w.enabled ? trig?.title : "Nonaktif"}
+                          {w.id === currentId && dirty && <span className="unsaved"> · belum disimpan</span>}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+              {!shown.length && <li className="empty">{list.length ? "Tidak ada yang cocok." : "Belum ada workflow. Mulai dari contoh di Beranda."}</li>}
+            </ul>
+          </aside>
+        </>
+      )}
+
+      {daemonPop && (
+        <>
+          <div className="scrim scrim-clear" onClick={() => setDaemonPop(false)} />
+          <div className="pop daemon-pop" role="dialog" aria-label="Status daemon">
+            <span className={`status-orb ${daemon ? "orb-success" : "orb-failed"}`}>
+              <Icon name={daemon ? "check" : "x"} size={13} strokeWidth={3} />
+            </span>
+            <div>
+              <strong>{daemon === null ? "Memeriksa…" : daemon ? "Daemon aktif" : "Daemon mati"}</strong>
+              <small>{daemon ? "Jadwal & pantau folder berjalan." : "Jadwal & pantau folder berhenti."}</small>
+            </div>
+            <button className="btn btn-small" onClick={toggleDaemon}>
+              {daemon ? "Hentikan" : "Mulai"}
+            </button>
+          </div>
+        </>
+      )}
+
       {notice && (
-        <div className={`toast ${notice.kind === "info" ? "toast-info" : ""}`} role="alert">
-          {notice.text}
-          <button onClick={() => setNotice(null)}>Tutup</button>
+        <div className={`toast ${notice.kind === "info" ? "toast-info" : "toast-error"}`} role="alert">
+          <Icon name={notice.kind === "info" ? "info" : "alertCircle"} size={18} />
+          <span>{notice.text}</span>
+          <button className="icon-btn icon-btn-sm" onClick={() => setNotice(null)} aria-label="Tutup">
+            <Icon name="x" size={14} />
+          </button>
         </div>
       )}
 
-      {current ? (
-        <ReactFlowProvider>
-          <Editor
-            workflow={current}
-            onDirty={setDirty}
-            onSaved={(saved) => setList((all) => all.map((w) => (w.id === saved.id ? saved : w)))}
-            onDeleted={async (id) => {
-              await api.delete_workflow({ id });
-              setDirty(false);
-              setCurrentId(null);
-              refresh();
-            }}
-          />
-        </ReactFlowProvider>
-      ) : (
-        <Welcome onTemplate={fromTemplate} onNew={() => setAdding(true)} onImport={importFile} />
-      )}
+      <Shortcuts open={shortcuts} onClose={() => setShortcuts(false)} />
     </div>
   );
 }
