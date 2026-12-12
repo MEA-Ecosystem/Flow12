@@ -497,7 +497,9 @@ body.resizing { cursor: ns-resize; user-select: none; }
   background: var(--c-surface-raised); border: 1px solid var(--c-border); box-shadow: var(--f12-shadow-pop); animation: pop-in 0.16s ease-out;
 }
 .daemon-pop { left: 84px; bottom: 12px; width: 350px; }
+.daemon-pop { flex-wrap: wrap; }
 .daemon-pop div { flex: 1; min-width: 0; }
+.daemon-auto { flex-basis: 100%; display: flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer; }
 .daemon-pop strong { display: block; font-size: 13.5px; }
 .daemon-pop small { display: block; font-size: 12px; color: var(--c-text-muted); }
 

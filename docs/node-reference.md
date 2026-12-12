@@ -27,7 +27,7 @@ Node yang memulai eksekusi sebuah workflow. Setiap workflow harus diawali dengan
 | Node | Deskripsi |
 |---|---|
 | **Condition** | Mengevaluasi kondisi (if/else) berdasarkan output node sebelumnya, menentukan cabang mana yang dijalankan selanjutnya |
-| **Transform** | Mengolah data memakai expression JavaScript kecil (misal: mengubah format JSON hasil HTTP Request) |
+| **Transform** | Mengolah data memakai expression JavaScript atau skrip Python kecil (misal: mengubah format JSON hasil HTTP Request) |
 
 ## Perilaku Node
 
@@ -37,7 +37,8 @@ Node yang memulai eksekusi sebuah workflow. Setiap workflow harus diawali dengan
 - **Shell Command** menjalankan program langsung tanpa shell. Untuk pipe atau perintah bawaan pakai `sh -c` / `cmd /C`, dan jangan sisipkan `{{prev.output}}` ke dalam skripnya. Belum ada batas waktu.
 - **Write File** menimpa file lama dan membuat folder induk.
 - **HTTP Request** punya batas waktu 30 detik.
-- **Condition** dan **Transform** menyediakan `prev` (teks) dan `json` (hasil parse, atau `null`). Condition harus menghasilkan boolean dan meneruskan data apa adanya. Hasil Transform selain string diubah jadi JSON. Putaran dibatasi 1.000.000 kali.
+- **Condition** dan **Transform** menyediakan `prev` (teks) dan `json` (hasil parse, atau `null`). Condition harus menghasilkan boolean dan meneruskan data apa adanya. Hasil Transform selain string diubah jadi JSON. Putaran JavaScript dibatasi 1.000.000 kali.
+- **Transform Python** memakai Python 3 di komputermu (`python3`; di Windows `py` atau `python`). `prev` dan `json` sama seperti JavaScript (`None` kalau bukan JSON). Baris terakhir harus expression dan menjadi hasil; `print()` tidak ikut jadi hasil. Batas waktu 60 detik. Skrip Python punya akses penuh ke komputer, jadi periksa dulu workflow hasil impor sebelum menjalankannya.
 
 ## Perilaku Trigger (`flow12d daemon`)
 

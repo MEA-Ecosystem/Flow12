@@ -63,8 +63,8 @@ export const KINDS = {
     title: "Olah data",
     group: "logic",
     icon: "braces",
-    desc: "Mengubah data dengan JavaScript",
-    blank: () => ({ expression: "prev.trim()" }),
+    desc: "Mengubah data dengan JavaScript atau Python",
+    blank: () => ({ expression: "prev.trim()", language: "javascript" }),
   },
 };
 

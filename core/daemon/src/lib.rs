@@ -10,6 +10,7 @@ pub mod http;
 pub mod ipc;
 pub mod model;
 pub mod nodes;
+pub mod python;
 pub mod run_log;
 pub mod scheduler;
 pub mod script;

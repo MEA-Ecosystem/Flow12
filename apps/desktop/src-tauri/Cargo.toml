@@ -12,6 +12,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+tauri-plugin-autostart = "2"
 chrono = "0.4"
 flow12d = { path = "../../../core/daemon" }
 serde = { version = "1", features = ["derive"] }

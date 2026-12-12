@@ -15,6 +15,7 @@ use flow12d::{daemon, run_log, scheduler, transfer};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use uuid::Uuid;
 
 type CmdResult<T> = Result<T, String>;
@@ -118,6 +119,23 @@ fn daemon_running() -> bool {
     daemon_up()
 }
 
+/// Apakah daemon terdaftar untuk menyala saat user login.
+#[tauri::command]
+fn autostart_enabled(app: tauri::AppHandle) -> CmdResult<bool> {
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_autostart(app: tauri::AppHandle, enabled: bool) -> CmdResult<()> {
+    let autolaunch = app.autolaunch();
+    let result = if enabled {
+        autolaunch.enable()
+    } else {
+        autolaunch.disable()
+    };
+    result.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn start_daemon() -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(spawn_daemon)
@@ -158,6 +176,11 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // Saat login yang dijalankan hanya daemon, tanpa jendela.
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec!["--daemon"]),
+        ))
         .setup(|_| {
             let _ = spawn_daemon();
             Ok(())
@@ -172,6 +195,8 @@ fn main() {
             check_cron,
             history,
             daemon_running,
+            autostart_enabled,
+            set_autostart,
             start_daemon,
             stop_daemon,
             run_workflow,

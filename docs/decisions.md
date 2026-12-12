@@ -90,3 +90,13 @@ Detail lebih lanjut akan ditambahkan mendekati waktu pengerjaan v2 — lihat [ro
 **Alasan:** workflow bisa menjalankan program dan menulis file. File dari orang lain yang langsung aktif dengan jadwal sama saja dengan menjalankan skrip asing tanpa sempat memeriksanya. ID baru mencegah impor menimpa workflow yang ada.
 
 **Konsekuensi:** user harus mengaktifkan sendiri setelah memeriksa. UI menampilkan pengingat setiap kali impor berhasil.
+
+---
+
+## 9. Auto-start lewat `tauri-plugin-autostart`, mati secara bawaan
+
+**Keputusan:** user bisa memilih daemon menyala saat login. Yang didaftarkan ke OS adalah program yang sama dengan argumen `--daemon`, lewat `tauri-plugin-autostart`.
+
+**Alasan:** tidak perlu jendela maupun izin admin, dan satu pustaka menangani Windows, macOS, dan Linux. Mati secara bawaan karena program yang menyala sendiri harus pilihan user.
+
+**Konsekuensi:** matikan opsi ini sebelum menghapus aplikasi, supaya tidak tertinggal entri startup.

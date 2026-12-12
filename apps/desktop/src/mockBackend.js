@@ -4,6 +4,7 @@ const now = () => new Date().toISOString();
 const db = new Map();
 const runs = new Map();
 let up = true;
+let autostart = false;
 
 function blank(name) {
   const id = crypto.randomUUID();
@@ -50,6 +51,11 @@ export default async function call(name, args) {
     }
     case "history":
       return runs.get(args.id) || [];
+    case "autostart_enabled":
+      return autostart;
+    case "set_autostart":
+      autostart = args.enabled;
+      return null;
     case "daemon_running":
       return up;
     case "start_daemon":

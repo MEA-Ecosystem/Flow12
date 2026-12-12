@@ -35,7 +35,7 @@ Flow yang biasanya butuh script custom, sekarang disusun lewat node yang tinggal
 
 ## Status
 
-Masih tahap awal (versi 0.1). Daemon sudah lengkap (semua node, jadwal cron, pantau file, log), dan aplikasi desktop versi pertama sudah ada: kanvas drag-and-drop, jalankan workflow, riwayat eksekusi. Belum ada tray icon, log real-time, maupun installer rilis resmi.
+Masih tahap awal (versi 0.1). Daemon sudah lengkap (semua node, jadwal cron, pantau file, log), dan aplikasi desktop versi pertama sudah ada: kanvas drag-and-drop, jalankan workflow, riwayat eksekusi. Daemon bisa diatur menyala saat login. Belum ada tray icon, log real-time, maupun installer rilis resmi.
 
 **Mencoba installer dari CI:** buka tab *Actions* di GitHub, pilih run terbaru, lalu unduh dari bagian *Artifacts* (`.deb` untuk Linux, `.exe` untuk Windows, `.dmg` untuk macOS). Installer belum ditandatangani, jadi Windows (SmartScreen) dan macOS (Gatekeeper) akan memberi peringatan.
 

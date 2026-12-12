@@ -43,3 +43,7 @@ Jadwal dan pantau folder hanya berjalan kalau workflow **Aktif** dan **Daemon ak
 - **Sambungan ditolak**: alur tidak boleh berputar kembali ke node sebelumnya.
 
 Detail tiap node ada di [node-reference.md](node-reference.md).
+
+## Menyala otomatis saat login
+
+Klik tombol **Daemon** di kiri bawah, lalu centang **Nyalakan otomatis saat login**. Jadwal dan pantau folder akan berjalan tanpa perlu membuka aplikasi. Matikan centang ini sebelum menghapus aplikasi.

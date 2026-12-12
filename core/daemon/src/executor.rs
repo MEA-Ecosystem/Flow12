@@ -4,8 +4,8 @@
 //! runner), dan berhenti saat tidak ada node berikutnya atau ada node gagal.
 //! Output tiap node diteruskan ke node sesudahnya.
 
-use crate::model::{Node, NodeId, NodeKind, ValidationError, Workflow};
-use crate::{http, nodes, script};
+use crate::model::{Node, NodeId, NodeKind, ValidationError, Workflow, ScriptLanguage};
+use crate::{http, nodes, python, script};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -66,7 +66,13 @@ impl NodeRunner for DefaultRunner {
                 };
                 prev_output.to_string()
             }
-            NodeKind::Transform { expression } => script::transform(expression, prev_output)?,
+            NodeKind::Transform {
+                expression,
+                language,
+            } => match language {
+                ScriptLanguage::Javascript => script::transform(expression, prev_output)?,
+                ScriptLanguage::Python => python::transform(expression, prev_output)?,
+            },
         };
         Ok(Outcome { output, next })
     }

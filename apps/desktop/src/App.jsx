@@ -1168,6 +1168,7 @@ export default function App() {
   const [pendingId, setPendingId] = useState(undefined);
   const [drawer, setDrawer] = useState(false);
   const [daemonPop, setDaemonPop] = useState(false);
+  const [autostart, setAutostart] = useState(null); // null = belum diketahui
   const [daemonBusy, setDaemonBusy] = useState(false);
   const busyRef = useRef(false);
   const [shortcuts, setShortcuts] = useState(false);
@@ -1307,6 +1308,20 @@ export default function App() {
     } catch (err) {
       fail(err);
     }
+  };
+
+  useEffect(() => {
+    if (daemonPop) api.autostart_enabled().then(setAutostart).catch(() => setAutostart(null));
+  }, [daemonPop]);
+
+  const toggleAutostart = async (enabled) => {
+    setAutostart(null);
+    try {
+      await api.set_autostart({ enabled });
+    } catch (e) {
+      fail(e);
+    }
+    api.autostart_enabled().then(setAutostart).catch(fail);
   };
 
   // Optimistis: tampilan langsung berubah, lalu dicocokkan dengan status asli (cek cepat tiap 200 ms).
@@ -1509,6 +1524,10 @@ export default function App() {
               {daemonBusy && <Icon name="loader" size={13} className="spin" />}
               {daemonBusy ? (daemon ? "Menyalakan…" : "Menghentikan…") : daemon ? "Hentikan" : "Mulai"}
             </button>
+            <label className="daemon-auto">
+              <input type="checkbox" checked={autostart === true} disabled={autostart === null} onChange={(e) => toggleAutostart(e.target.checked)} />
+              Nyalakan otomatis saat login
+            </label>
           </div>
         </>
       )}

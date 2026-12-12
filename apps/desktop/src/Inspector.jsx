@@ -206,13 +206,30 @@ export default function Inspector({ node, onChange, onRetype, step }) {
               </Field>
             </>
           )}
-          {(form.type === "Condition" || form.type === "Transform") && (
-            <Field
-              label={form.type === "Condition" ? "Ekspresi JavaScript (true/false)" : "Ekspresi JavaScript"}
-              hint={`${JS} ${form.type === "Condition" ? "Data diteruskan apa adanya ke cabang." : "Hasil non-teks diubah jadi JSON."}`}
-            >
+          {form.type === "Condition" && (
+            <Field label="Ekspresi JavaScript (true/false)" hint={`${JS} Data diteruskan apa adanya ke cabang.`}>
               {area("expression", 4, { spellCheck: false })}
             </Field>
+          )}
+          {form.type === "Transform" && (
+            <>
+              <Field label="Bahasa">
+                <select value={form.language ?? "javascript"} onChange={(e) => set({ language: e.target.value })}>
+                  <option value="javascript">JavaScript</option>
+                  <option value="python">Python 3</option>
+                </select>
+              </Field>
+              <Field
+                label={form.language === "python" ? "Skrip Python" : "Ekspresi JavaScript"}
+                hint={
+                  form.language === "python"
+                    ? "Tersedia prev (teks) dan json (hasil parse, atau None). Baris terakhir jadi hasil. Butuh Python 3 terpasang; batas waktu 60 detik."
+                    : `${JS} Hasil non-teks diubah jadi JSON.`
+                }
+              >
+                {area("expression", 4, { spellCheck: false })}
+              </Field>
+            </>
           )}
         </div>
       )}

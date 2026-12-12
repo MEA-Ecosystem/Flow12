@@ -262,8 +262,12 @@ pub enum NodeKind {
     },
 
     Transform {
-        /// Ekspresi/skrip JS kecil untuk mengolah data dari node sebelumnya.
+        /// Ekspresi/skrip kecil untuk mengolah data dari node sebelumnya.
         expression: String,
+
+        /// Bahasa expression. File lama tanpa field ini berarti JavaScript.
+        #[serde(default, skip_serializing_if = "ScriptLanguage::is_javascript")]
+        language: ScriptLanguage,
     },
 }
 
@@ -282,6 +286,22 @@ impl NodeKind {
             NodeKind::Condition { .. } => "Condition",
             NodeKind::Transform { .. } => "Transform",
         }
+    }
+}
+
+/// Bahasa yang dipakai node Transform.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ScriptLanguage {
+    #[default]
+    Javascript,
+    /// Butuh Python 3 terpasang di komputer user.
+    Python,
+}
+
+impl ScriptLanguage {
+    fn is_javascript(&self) -> bool {
+        *self == ScriptLanguage::Javascript
     }
 }
 

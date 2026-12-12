@@ -7,6 +7,8 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 ## [Unreleased]
 
 ### Ditambahkan
+- Node Transform bisa memakai Python 3 (opsional)
+- Pilihan menyalakan daemon otomatis saat login
 - Struktur awal proyek (monorepo: `apps/desktop`, `core/daemon`, `docs/`)
 - Mesin eksekusi: node dijalankan berurutan, output diteruskan, dicatat ke `logs/flow12d.log`
 - Node Shell Command, Baca/Tulis/List File, HTTP Request, Condition, dan Transform
