@@ -112,6 +112,85 @@ pub fn write_file(path: &str, content: &str, prev: &str) -> Result<String, Strin
     Ok(path.display().to_string())
 }
 
+/// Menambahkan teks ke akhir file, membuat file & folder induk bila belum ada.
+/// Output = path file.
+pub fn append_file(path: &str, content: &str, prev: &str) -> Result<String, String> {
+    use std::io::Write;
+    let path = resolve(path, prev);
+    let fail = |e| format!("gagal menambah isi {}: {e}", path.display());
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(fail)?;
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(fail)?;
+    file.write_all(render(content, prev).as_bytes())
+        .map_err(fail)?;
+    Ok(path.display().to_string())
+}
+
+/// Memindahkan/me-rename file atau folder dari `from` ke `to`.
+/// Membuat folder induk tujuan bila belum ada. Output = path tujuan.
+pub fn move_path(from: &str, to: &str, prev: &str) -> Result<String, String> {
+    let from = resolve(from, prev);
+    let to = resolve(to, prev);
+    let fail = |e| format!("gagal memindahkan {} ke {}: {e}", from.display(), to.display());
+    if let Some(parent) = to.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(fail)?;
+    }
+    std::fs::rename(&from, &to).map_err(fail)?;
+    Ok(to.display().to_string())
+}
+
+/// Menyalin file atau folder (rekursif) dari `from` ke `to`.
+/// Membuat folder induk tujuan bila belum ada. Output = path tujuan.
+pub fn copy_path(from: &str, to: &str, prev: &str) -> Result<String, String> {
+    let from = resolve(from, prev);
+    let to = resolve(to, prev);
+    let fail = |e: std::io::Error| format!("gagal menyalin {} ke {}: {e}", from.display(), to.display());
+    if let Some(parent) = to.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(fail)?;
+    }
+    if from.is_dir() {
+        copy_dir_recursive(&from, &to).map_err(fail)?;
+    } else {
+        std::fs::copy(&from, &to).map_err(fail)?;
+    }
+    Ok(to.display().to_string())
+}
+
+fn copy_dir_recursive(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let dest = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_recursive(&entry.path(), &dest)?;
+        } else {
+            std::fs::copy(entry.path(), &dest)?;
+        }
+    }
+    Ok(())
+}
+
+/// Menghapus file atau folder (rekursif). Output = path yang dihapus.
+pub fn delete_path(path: &str, recursive: bool, prev: &str) -> Result<String, String> {
+    let path = resolve(path, prev);
+    let fail = |e| format!("gagal menghapus {}: {e}", path.display());
+    if path.is_dir() {
+        if recursive {
+            std::fs::remove_dir_all(&path).map_err(fail)?;
+        } else {
+            std::fs::remove_dir(&path).map_err(fail)?;
+        }
+    } else {
+        std::fs::remove_file(&path).map_err(fail)?;
+    }
+    Ok(path.display().to_string())
+}
+
 /// Output = path file (bukan folder) di `path`, urut abjad, satu per baris.
 pub fn list_files(path: &str, pattern: Option<&str>, prev: &str) -> Result<String, String> {
     let dir = resolve(path, prev);

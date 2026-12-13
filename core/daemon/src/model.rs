@@ -269,6 +269,37 @@ pub enum NodeKind {
         pattern: Option<String>,
     },
 
+    AppendFile {
+        path: String,
+        /// Konten yang ditambahkan ke akhir file. Bisa berisi template
+        /// `{{prev.output}}`.
+        content: String,
+    },
+
+    MoveFile {
+        from: String,
+        to: String,
+    },
+
+    CopyFile {
+        from: String,
+        to: String,
+    },
+
+    DeleteFile {
+        path: String,
+        /// Hapus isi folder juga (rekursif). Diabaikan kalau `path` adalah file.
+        #[serde(default)]
+        recursive: bool,
+    },
+
+    Query {
+        /// Jalur ke nilai yang diambil. Untuk JSON: dipisah titik
+        /// (`items.0.name`). Untuk CSV: `baris.kolom` (`1.nama` atau `0.2`).
+        path: String,
+        format: QueryFormat,
+    },
+
     // ---- Logic ----
     Condition {
         /// Ekspresi JS yang dievaluasi, harus menghasilkan boolean.
@@ -299,10 +330,23 @@ impl NodeKind {
             NodeKind::ReadFile { .. } => "ReadFile",
             NodeKind::WriteFile { .. } => "WriteFile",
             NodeKind::ListFiles { .. } => "ListFiles",
+            NodeKind::AppendFile { .. } => "AppendFile",
+            NodeKind::MoveFile { .. } => "MoveFile",
+            NodeKind::CopyFile { .. } => "CopyFile",
+            NodeKind::DeleteFile { .. } => "DeleteFile",
+            NodeKind::Query { .. } => "Query",
             NodeKind::Condition { .. } => "Condition",
             NodeKind::Transform { .. } => "Transform",
         }
     }
+}
+
+/// Format data yang dibaca node Query.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum QueryFormat {
+    Json,
+    Csv,
 }
 
 /// Bahasa yang dipakai node Transform.

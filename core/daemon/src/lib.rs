@@ -13,6 +13,7 @@ pub mod mcp;
 pub mod model;
 pub mod nodes;
 pub mod python;
+pub mod query;
 pub mod run_log;
 pub mod scheduler;
 pub mod script;

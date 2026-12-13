@@ -4,8 +4,9 @@
 //! runner), dan berhenti saat tidak ada node berikutnya atau ada node gagal.
 //! Output tiap node diteruskan ke node sesudahnya.
 
-use crate::model::{Node, NodeId, NodeKind, ValidationError, Workflow, ScriptLanguage};
-use crate::{http, nodes, python, script};
+use crate::model::{Node, NodeId, NodeKind, QueryFormat as ModelQueryFormat, ValidationError, Workflow, ScriptLanguage};
+use crate::query::QueryFormat;
+use crate::{http, nodes, python, query, script};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -58,6 +59,21 @@ impl NodeRunner for DefaultRunner {
             }
             NodeKind::ListFiles { path, pattern } => {
                 nodes::list_files(path, pattern.as_deref(), prev_output)?
+            }
+            NodeKind::AppendFile { path, content } => {
+                nodes::append_file(path, content, prev_output)?
+            }
+            NodeKind::MoveFile { from, to } => nodes::move_path(from, to, prev_output)?,
+            NodeKind::CopyFile { from, to } => nodes::copy_path(from, to, prev_output)?,
+            NodeKind::DeleteFile { path, recursive } => {
+                nodes::delete_path(path, *recursive, prev_output)?
+            }
+            NodeKind::Query { path, format } => {
+                let format = match format {
+                    ModelQueryFormat::Json => QueryFormat::Json,
+                    ModelQueryFormat::Csv => QueryFormat::Csv,
+                };
+                query::query(format, path, prev_output)?
             }
             // Condition hanya memilih cabang; datanya diteruskan utuh.
             NodeKind::Condition {

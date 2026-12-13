@@ -7,6 +7,7 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 ## [Unreleased]
 
 ### Ditambahkan
+- Node Append File, Move File, Copy File, Delete File, dan Query (ambil nilai dari JSON/CSV)
 - Peringatan saat workflow otomatis gagal: notifikasi, alarm berulang, dan perintah kustom
 - Batas waktu opsional untuk node Shell Command
 - Coba ulang otomatis per node

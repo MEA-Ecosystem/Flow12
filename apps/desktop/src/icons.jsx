@@ -56,6 +56,9 @@ const P = {
   settings: (<><circle cx="12" cy="12" r="3" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" /></>),
   about: (<><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 7.5v.01" /></>),
   file: (<><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /></>),
+  filePlus: (<><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /><path d="M12 12.5v5M9.5 15h5" /></>),
+  move: (<><path d="M4 7h12M4 7l3-3M4 7l3 3" /><path d="M20 17H8M20 17l-3-3M20 17l-3 3" /></>),
+  filterSearch: (<><path d="M4 5h16l-6 8v6l-4-2v-4z" /><circle cx="18" cy="17" r="3" /><path d="m20.5 19.5 2 2" /></>),
 };
 
 export default function Icon({ name, size = 18, strokeWidth = 1.8, className = "", style }) {

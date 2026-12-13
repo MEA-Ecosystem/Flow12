@@ -45,6 +45,41 @@ export const KINDS = {
     desc: "Mendaftar file di dalam folder",
     blank: () => ({ path: "", pattern: "" }),
   },
+  AppendFile: {
+    title: "Tambah ke file",
+    group: "action",
+    icon: "filePlus",
+    desc: "Menambahkan teks ke akhir file",
+    blank: () => ({ path: "", content: "{{prev.output}}" }),
+  },
+  MoveFile: {
+    title: "Pindahkan file",
+    group: "action",
+    icon: "move",
+    desc: "Memindahkan atau mengganti nama file/folder",
+    blank: () => ({ from: "", to: "" }),
+  },
+  CopyFile: {
+    title: "Salin file",
+    group: "action",
+    icon: "copy",
+    desc: "Menyalin file atau folder ke lokasi lain",
+    blank: () => ({ from: "", to: "" }),
+  },
+  DeleteFile: {
+    title: "Hapus file",
+    group: "action",
+    icon: "trash",
+    desc: "Menghapus file atau folder",
+    blank: () => ({ path: "", recursive: false }),
+  },
+  Query: {
+    title: "Ambil nilai (JSON/CSV)",
+    group: "action",
+    icon: "filterSearch",
+    desc: "Mengambil satu nilai dari data JSON atau CSV",
+    blank: () => ({ format: "json", path: "" }),
+  },
   HttpRequest: {
     title: "Permintaan HTTP",
     group: "action",
@@ -81,6 +116,7 @@ export function summary(form) {
     form.command ||
     form.url ||
     form.path ||
+    form.from ||
     form.expression ||
     "";
   return text.split("\n")[0];

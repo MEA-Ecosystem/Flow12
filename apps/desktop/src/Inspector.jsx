@@ -198,6 +198,61 @@ export default function Inspector({ node, onChange, onRetype, step }) {
               </Field>
             </>
           )}
+          {form.type === "AppendFile" && (
+            <>
+              <Field label="Path file" hint="Dibuat kalau belum ada; folder dibuat otomatis.">
+                {text("path")}
+              </Field>
+              <Field label="Isi yang ditambahkan" hint={PREV}>
+                {area("content", 5)}
+              </Field>
+            </>
+          )}
+          {(form.type === "MoveFile" || form.type === "CopyFile") && (
+            <>
+              <Field label="Dari" hint={PREV}>
+                {text("from")}
+              </Field>
+              <Field label="Ke" hint="Folder tujuan dibuat otomatis kalau belum ada.">
+                {text("to")}
+              </Field>
+            </>
+          )}
+          {form.type === "DeleteFile" && (
+            <>
+              <Field label="Path file/folder" hint={PREV}>
+                {text("path")}
+              </Field>
+              <label className="field field-checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.recursive ?? false}
+                  onChange={(e) => set({ recursive: e.target.checked })}
+                />
+                <span className="field-label">Hapus isi folder juga (rekursif)</span>
+              </label>
+            </>
+          )}
+          {form.type === "Query" && (
+            <>
+              <Field label="Format">
+                <select value={form.format ?? "json"} onChange={(e) => set({ format: e.target.value })}>
+                  <option value="json">JSON</option>
+                  <option value="csv">CSV</option>
+                </select>
+              </Field>
+              <Field
+                label="Jalur nilai"
+                hint={
+                  form.format === "csv"
+                    ? "Format baris.kolom, dimulai dari 0 (tidak termasuk header). Contoh: 0.nama atau 0.2"
+                    : "Dipisah titik, angka berarti index array. Contoh: items.0.name. Kosongkan untuk ambil semua."
+                }
+              >
+                {text("path", { className: "mono", placeholder: form.format === "csv" ? "0.nama" : "items.0.name" })}
+              </Field>
+            </>
+          )}
           {form.type === "HttpRequest" && (
             <>
               <div className="field-row">

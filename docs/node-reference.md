@@ -21,6 +21,11 @@ Node yang memulai eksekusi sebuah workflow. Setiap workflow harus diawali dengan
 | **Read File** | Membaca isi file dari path tertentu | Path file | Isi file |
 | **Write File** | Menulis/menimpa isi file ke path tertentu | Path file, konten | Path file yang ditulis |
 | **List Files** | Mendapatkan daftar file dalam sebuah folder (opsional filter pola nama) | Path folder, pola filter | Daftar path file, urut abjad, satu per baris |
+| **Append File** | Menambahkan teks ke akhir file (tanpa menimpa isi lama) | Path file, konten | Path file |
+| **Move File** | Memindahkan atau mengganti nama file/folder | Path asal, path tujuan | Path tujuan |
+| **Copy File** | Menyalin file atau folder (rekursif untuk folder) | Path asal, path tujuan | Path tujuan |
+| **Delete File** | Menghapus file atau folder | Path, opsi rekursif (untuk folder) | Path yang dihapus |
+| **Query (JSON/CSV)** | Mengambil satu nilai dari data JSON atau CSV tanpa menulis expression | Format (json/csv), jalur nilai | Nilai yang ditemukan (string) |
 
 ## Logic Node
 
@@ -37,6 +42,10 @@ Node yang memulai eksekusi sebuah workflow. Setiap workflow harus diawali dengan
 - Awalan `~` pada path dibuka ke folder home.
 - **Shell Command** menjalankan program langsung tanpa shell. Untuk pipe atau perintah bawaan pakai `sh -c` / `cmd /C`, dan jangan sisipkan `{{prev.output}}` ke dalam skripnya. Batas waktu opsional (`timeout_secs`); kalau lewat, proses beserta anaknya dimatikan.
 - **Write File** menimpa file lama dan membuat folder induk.
+- **Append File** membuat file (dan folder induk) kalau belum ada, lalu menambahkan konten di akhir.
+- **Move File** dan **Copy File** membuat folder induk tujuan otomatis. Copy folder bersifat rekursif.
+- **Delete File** menghapus satu file langsung; untuk folder, centang "rekursif" supaya isinya ikut terhapus (tanpa itu, folder harus sudah kosong).
+- **Query** membaca `prev` sebagai JSON atau CSV sesuai format yang dipilih. Untuk JSON, jalur dipisah titik dan angka berarti index array (misal `items.0.name`); jalur kosong mengembalikan seluruh data. Untuk CSV, jalur berbentuk `baris.kolom` dengan index mulai dari 0 (baris pertama dianggap header dan dilewati otomatis), kolom boleh berupa nama header atau index angka. Field CSV boleh dikutip dengan `"..."` (tidak mendukung newline di dalam field).
 - **HTTP Request** punya batas waktu 30 detik.
 - **Condition** dan **Transform** menyediakan `prev` (teks) dan `json` (hasil parse, atau `null`). Condition harus menghasilkan boolean dan meneruskan data apa adanya. Hasil Transform selain string diubah jadi JSON. Putaran JavaScript dibatasi 1.000.000 kali.
 - **Transform Python** memakai Python 3 di komputermu (`python3`; di Windows `py` atau `python`). `prev` dan `json` sama seperti JavaScript (`None` kalau bukan JSON). Baris terakhir harus expression dan menjadi hasil; `print()` tidak ikut jadi hasil. Batas waktu 60 detik. Skrip Python punya akses penuh ke komputer, jadi periksa dulu workflow hasil impor sebelum menjalankannya.
