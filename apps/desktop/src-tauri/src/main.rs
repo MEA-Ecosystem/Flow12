@@ -258,28 +258,42 @@ fn main() {
         std::process::exit(i32::from(result.is_err()));
     }
 
+    // Dijalankan saat login: daemon dan ikon tray saja, jendela disembunyikan.
+    let tray_only = std::env::args().nth(1).as_deref() == Some("--tray");
+
     tauri::Builder::default()
         // Harus paling awal: membuka aplikasi lagi cukup memunculkan yang sudah ada.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             tray::show_window(app)
         }))
         .plugin(tauri_plugin_dialog::init())
-        // Saat login yang dijalankan hanya daemon, tanpa jendela.
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
-            Some(vec!["--daemon"]),
+            Some(vec!["--tray"]),
         ))
-        .setup(|app| {
+        .setup(move |app| {
             let _ = spawn_daemon();
             // Tanpa tray aplikasi tetap bisa dipakai.
-            if let Err(e) = tray::setup(app.handle()) {
+            let tray = tray::setup(app.handle());
+            if let Err(e) = &tray {
                 eprintln!("ikon tray tidak bisa dibuat: {e}");
+            }
+            // Jendela dibuat tersembunyi supaya tidak berkedip saat login.
+            if !tray_only || tray.is_err() {
+                tray::show_window(app.handle());
+            }
+            // Tulis ulang entri login lama yang hanya menjalankan daemon.
+            let autolaunch = app.autolaunch();
+            if autolaunch.is_enabled().unwrap_or(false) {
+                if let Err(e) = autolaunch.enable() {
+                    eprintln!("gagal memperbarui autostart: {e}");
+                }
             }
             Ok(())
         })
-        .on_window_event(|window, event| {
+        .on_window_event(move |window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if get_close_to_tray() {
+                if tray_only || get_close_to_tray() {
                     api.prevent_close();
                     let _ = window.hide();
                 }

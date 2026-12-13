@@ -46,7 +46,7 @@ Detail tiap node ada di [node-reference.md](node-reference.md).
 
 ## Menyala otomatis saat login
 
-Klik tombol **Daemon** di kiri bawah, lalu centang **Nyalakan otomatis saat login**. Jadwal dan pantau folder akan berjalan tanpa perlu membuka aplikasi. Matikan centang ini sebelum menghapus aplikasi.
+Buka **Pengaturan**, lalu centang **Nyalakan daemon dan ikon tray saat login**. Jadwal dan pantau folder akan berjalan tanpa perlu membuka aplikasi. Matikan centang ini sebelum menghapus aplikasi.
 
 ## Menghubungkan asisten AI (MCP)
 
@@ -82,4 +82,6 @@ Layanan luar akan menerima pesan error itu. Tanpa UI, atur lewat `alerts.json` d
 
 Selama aplikasi berjalan ada ikon Flow12 di tray. Titik hijau berarti daemon aktif, merah berarti mati. Dari menunya kamu bisa memulai atau menghentikan daemon, menjalankan workflow, dan mematikan alarm.
 
-Supaya ikonnya tetap ada setelah jendela ditutup, nyalakan **Tetap di tray saat jendela ditutup** di Pengaturan. Di Linux butuh dukungan AppIndicator (di GNOME polos perlu ekstensi); cek ikonnya muncul dulu sebelum menyalakan opsi itu. Kalau jendelanya tersembunyi, membuka Flow12 lagi akan memunculkannya.
+Opsi **Nyalakan daemon dan ikon tray saat login** memunculkan ikonnya tanpa membuka jendela. Sesi yang dimulai dari login selalu tetap di tray saat jendelanya ditutup; pilih **Keluar** di menu tray untuk menutup aplikasi.
+
+Supaya ikonnya tetap ada setelah jendela ditutup pada sesi biasa, nyalakan **Tetap di tray saat jendela ditutup** di Pengaturan. Di Linux butuh dukungan AppIndicator (di GNOME polos perlu ekstensi); cek ikonnya muncul dulu sebelum menyalakan opsi itu. Kalau jendelanya tersembunyi, membuka Flow12 lagi akan memunculkannya.

@@ -95,7 +95,7 @@ Detail lebih lanjut akan ditambahkan mendekati waktu pengerjaan v2 — lihat [ro
 
 ## 9. Auto-start lewat `tauri-plugin-autostart`, mati secara bawaan
 
-**Keputusan:** user bisa memilih daemon menyala saat login. Yang didaftarkan ke OS adalah program yang sama dengan argumen `--daemon`, lewat `tauri-plugin-autostart`.
+**Keputusan:** user bisa memilih daemon menyala saat login. Yang didaftarkan ke OS adalah program yang sama dengan argumen `--tray` (daemon dan ikon tray, tanpa jendela), lewat `tauri-plugin-autostart`.
 
 **Alasan:** tidak perlu jendela maupun izin admin, dan satu pustaka menangani Windows, macOS, dan Linux. Mati secara bawaan karena program yang menyala sendiri harus pilihan user.
 

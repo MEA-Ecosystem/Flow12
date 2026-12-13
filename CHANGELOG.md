@@ -7,7 +7,7 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 ## [Unreleased]
 
 ### Ditambahkan
-- Ikon tray: status daemon, mulai/hentikan, dan jalankan workflow; opsi tetap di tray saat jendela ditutup
+- Ikon tray: status daemon, mulai/hentikan, dan jalankan workflow; opsi tetap di tray saat jendela ditutup; ikon tray ikut muncul saat login
 - Node Append File, Move File, Copy File, Delete File, dan Query (ambil nilai dari JSON/CSV)
 - Peringatan saat workflow otomatis gagal: notifikasi, alarm berulang, dan perintah kustom
 - Batas waktu opsional untuk node Shell Command
