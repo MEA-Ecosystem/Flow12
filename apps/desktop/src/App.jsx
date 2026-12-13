@@ -16,7 +16,8 @@ import { KINDS, PALETTE, TRIGGERS } from "./kinds";
 import StepNode from "./StepNode";
 import Inspector from "./Inspector";
 import { TEMPLATES } from "./templates";
-import { AlarmBanner, AlertSettings } from "./Alerts";
+import { AlarmBanner } from "./Alerts";
+import Settings from "./Settings";
 import FloatingPanel, { usePanel } from "./FloatingPanel";
 import CommandSearch from "./CommandSearch";
 import Shortcuts from "./Shortcuts";
@@ -1169,7 +1170,7 @@ export default function App() {
   const [pendingId, setPendingId] = useState(undefined);
   const [drawer, setDrawer] = useState(false);
   const [daemonPop, setDaemonPop] = useState(false);
-  const [autostart, setAutostart] = useState(null); // null = belum diketahui
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [daemonBusy, setDaemonBusy] = useState(false);
   const busyRef = useRef(false);
   const [shortcuts, setShortcuts] = useState(false);
@@ -1311,20 +1312,6 @@ export default function App() {
     }
   };
 
-  useEffect(() => {
-    if (daemonPop) api.autostart_enabled().then(setAutostart).catch(() => setAutostart(null));
-  }, [daemonPop]);
-
-  const toggleAutostart = async (enabled) => {
-    setAutostart(null);
-    try {
-      await api.set_autostart({ enabled });
-    } catch (e) {
-      fail(e);
-    }
-    api.autostart_enabled().then(setAutostart).catch(fail);
-  };
-
   const copyMcp = async () => {
     try {
       await navigator.clipboard.writeText(await api.mcp_config());
@@ -1419,6 +1406,10 @@ export default function App() {
 
         <span className="rail-spacer" />
 
+        <button className="rail-btn" onClick={() => setSettingsOpen(true)} title="Pengaturan" aria-label="Pengaturan">
+          <Icon name="settings" size={21} />
+          <span>Pengaturan</span>
+        </button>
         <button className="rail-btn" onClick={() => setShortcuts(true)} title="Pintasan keyboard (Ctrl+/)">
           <Icon name="keyboard" size={21} />
           <span>Pintasan</span>
@@ -1534,14 +1525,6 @@ export default function App() {
               {daemonBusy && <Icon name="loader" size={13} className="spin" />}
               {daemonBusy ? (daemon ? "Menyalakan…" : "Menghentikan…") : daemon ? "Hentikan" : "Mulai"}
             </button>
-            <label className="daemon-auto">
-              <input type="checkbox" checked={autostart === true} disabled={autostart === null} onChange={(e) => toggleAutostart(e.target.checked)} />
-              Nyalakan otomatis saat login
-            </label>
-            <AlertSettings onError={fail} />
-            <button className="btn btn-small daemon-mcp" onClick={copyMcp}>
-              Salin konfigurasi MCP (untuk asisten AI)
-            </button>
           </div>
         </>
       )}
@@ -1557,6 +1540,7 @@ export default function App() {
       )}
 
       <AlarmBanner />
+      {settingsOpen && <Settings onClose={() => setSettingsOpen(false)} onError={fail} onCopyMcp={copyMcp} />}
       <Shortcuts open={shortcuts} onClose={() => setShortcuts(false)} />
     </div>
   );

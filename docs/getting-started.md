@@ -52,7 +52,7 @@ Klik tombol **Daemon** di kiri bawah, lalu centang **Nyalakan otomatis saat logi
 
 Aplikasi AI yang mendukung server MCP lokal (misalnya Claude Desktop) bisa melihat dan menjalankan workflow-mu.
 
-1. Klik **Daemon** lalu **Salin konfigurasi MCP**.
+1. Buka **Pengaturan** lalu klik **Salin konfigurasi MCP**.
 2. Di Claude Desktop: **Settings → Developer → Edit Config**. Tempel konfigurasinya. Kalau file itu sudah punya `mcpServers`, cukup tambahkan bagian `flow12` di dalamnya.
 3. Tutup Claude Desktop sepenuhnya, buka lagi, lalu minta misalnya: "tampilkan workflow Flow12-ku".
 
@@ -62,7 +62,7 @@ AI berbasis web (claude.ai, ChatGPT) belum bisa terhubung: mereka butuh server M
 
 ## Peringatan saat workflow gagal
 
-Buka panel status daemon, lalu pilih **Diam**, **Notifikasi saja**, atau **Alarm + notifikasi**. Alarm berbunyi sampai dimatikan atau sampai batas menitnya. Tekan **Tes peringatan** untuk mencoba. Peringatan hanya untuk jadwal dan pantau file; run manual hasilnya sudah terlihat di layar.
+Buka **Pengaturan** (ikon roda gigi di sisi kiri), lalu pilih **Diam**, **Notifikasi saja**, atau **Alarm + notifikasi**. Alarm berbunyi sampai dimatikan atau sampai batas menitnya. Tekan **Tes peringatan** untuk mencoba. Peringatan hanya untuk jadwal dan pantau file; run manual hasilnya sudah terlihat di layar.
 
 **Server tanpa layar:** notifikasi tidak akan terlihat dan alarm butuh speaker. Isi **Perintah tambahan**, yang menerima `FLOW12_WORKFLOW` dan `FLOW12_ERROR`. Contoh (Linux/macOS, ganti topiknya):
 
