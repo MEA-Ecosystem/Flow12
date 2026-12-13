@@ -1,6 +1,7 @@
 //! Loop daemon: jadwal, pantau file, dan permintaan IPC dari UI.
 
 use crate::alert;
+use crate::auth;
 use crate::executor::{execute, execute_with, DefaultRunner, Execution, Status};
 use crate::ipc::{self, Request, Response};
 use crate::run_log;
@@ -91,6 +92,26 @@ fn answer(root: &Path, stop: &AtomicBool, request: Request) -> Response {
             stop.store(true, Ordering::SeqCst);
             Response::Ok
         }
+        Request::AuthCallback { code } => match auth::exchange_code(root, &code) {
+            Ok(_session) => Response::Ok,
+            Err(e) => Response::Error {
+                message: e.to_string(),
+            },
+        },
+        Request::AuthStatus => match auth::load(root) {
+            Ok(session) => Response::AuthStatus {
+                logged_in: session.is_some(),
+            },
+            Err(e) => Response::Error {
+                message: e.to_string(),
+            },
+        },
+        Request::AuthLogout => match auth::logout(root) {
+            Ok(()) => Response::Ok,
+            Err(e) => Response::Error {
+                message: e.to_string(),
+            },
+        },
         request @ (Request::Run { id } | Request::RunAlert { id }) => {
             let result = WorkflowStore::new(root)
                 .load(id)

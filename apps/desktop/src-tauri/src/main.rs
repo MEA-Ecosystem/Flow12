@@ -18,7 +18,10 @@ use flow12d::{daemon, mcp, run_log, scheduler, transfer};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+use tauri::Emitter;
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_deep_link::DeepLinkExt;
+use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
 type CmdResult<T> = Result<T, String>;
@@ -221,6 +224,80 @@ async fn test_alert() -> CmdResult<()> {
     .map_err(|e| e.to_string())?
 }
 
+/// URL login web MEA Ecosystem. `next=` custom scheme `flow12://` yang
+/// membuat browser mengembalikan user ke aplikasi ini setelah login
+/// (lihat `docs/architecture.md` bagian "Auth MEA Ecosystem").
+const LOGIN_URL: &str = "https://meaecosystem.com/auth/login/?next=flow12%3A%2F%2Fauth%2Fcallback";
+
+/// Membuka halaman login MEA Ecosystem di browser default OS (BUKAN
+/// webview di dalam aplikasi). Browser eksternal dipakai sengaja supaya
+/// provider OAuth (Google, dst) tidak menolak login sebagai
+/// "disallowed_useragent", dan supaya user melihat address bar asli
+/// meaecosystem.com, bukan form login yang dirender aplikasi pihak ketiga.
+#[tauri::command]
+fn open_login(app: tauri::AppHandle) -> CmdResult<()> {
+    app.opener()
+        .open_url(LOGIN_URL, None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+/// Dipanggil saat OS membawa URL `flow12://auth/callback?code=...` ke
+/// aplikasi ini (baik dari instance baru yang langsung dibuka OS, maupun
+/// lewat callback `single_instance` kalau Flow12 sudah berjalan — lihat
+/// `setup()` di bawah untuk penanganan kasus start-up pertama).
+fn handle_deep_link(app: &tauri::AppHandle, url: &tauri::Url) {
+    if url.scheme() != "flow12" {
+        return;
+    }
+    let code = url
+        .query_pairs()
+        .find(|(k, _)| k == "code")
+        .map(|(_, v)| v.into_owned());
+
+    let Some(code) = code else {
+        eprintln!("[deep-link] flow12:// dibuka tanpa parameter code, diabaikan");
+        return;
+    };
+
+    tray::show_window(app);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let result = root().and_then(|r| {
+            send(&r, &Request::AuthCallback { code })
+                .map_err(|e| e.to_string())
+        });
+        let payload = match result {
+            Ok(Response::Ok) => Ok(()),
+            Ok(Response::Error { message }) => Err(message),
+            Ok(_) => Err("balasan daemon tidak dikenal".into()),
+            Err(e) => Err(e),
+        };
+        // UI (React) mendengarkan event ini untuk memperbarui status
+        // login tanpa perlu polling auth_status terus-menerus.
+        let _ = app.emit("flow12://login-result", payload);
+    });
+}
+
+#[tauri::command]
+fn auth_status() -> CmdResult<bool> {
+    match send(&root()?, &Request::AuthStatus) {
+        Ok(Response::AuthStatus { logged_in }) => Ok(logged_in),
+        Ok(Response::Error { message }) => Err(message),
+        Ok(_) => Err("balasan daemon tidak dikenal".into()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+fn auth_logout() -> CmdResult<()> {
+    match send(&root()?, &Request::AuthLogout) {
+        Ok(Response::Ok) => Ok(()),
+        Ok(Response::Error { message }) => Err(message),
+        Ok(_) => Err("balasan daemon tidak dikenal".into()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// File penanda: ada berarti ikon tray dimatikan.
 fn set_flag(name: &str, enabled: bool) -> CmdResult<()> {
     let path = root()?.join(name);
@@ -285,15 +362,48 @@ fn main() {
 
     tauri::Builder::default()
         // Harus paling awal: membuka aplikasi lagi cukup memunculkan yang sudah ada.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        // Fitur "deep-link" di Cargo.toml membuat plugin ini otomatis
+        // meneruskan argumen instance kedua ke plugin deep-link (yang
+        // lalu memicu on_open_url di setup() di bawah) SEBELUM callback
+        // ini jalan -- jadi callback ini cukup tetap fokus ke tugas
+        // aslinya: memunculkan jendela yang sudah ada.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             tray::show_window(app)
         }))
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec!["--tray"]),
         ))
         .setup(move |app| {
+            // Windows & Linux (dev build, belum lewat installer
+            // .deb/.AppImage/.msi): tidak otomatis terdaftar sebagai
+            // handler flow12:// ke OS -- register_all() mendaftarkannya
+            // saat ini juga. macOS mendaftar lewat Info.plist otomatis
+            // (tidak perlu, dan plugin tidak menyediakan fungsi ini di
+            // sana).
+            #[cfg(any(windows, target_os = "linux"))]
+            {
+                if let Err(e) = app.deep_link().register_all() {
+                    eprintln!("gagal mendaftarkan flow12:// sebagai URL handler: {e}");
+                }
+            }
+
+            // macOS & kasus app baru dibuka pertama kali lewat
+            // flow12://... (bukan lewat single-instance callback).
+            app.deep_link().on_open_url({
+                let app_handle = app.handle().clone();
+                move |event| {
+                    // OpenUrlEvent::urls(self) -> Vec<Url> (owned), jadi
+                    // `url` di sini adalah Url langsung, bukan referensi.
+                    for url in event.urls() {
+                        handle_deep_link(&app_handle, &url);
+                    }
+                }
+            });
+
             let _ = spawn_daemon();
             // Tanpa tray aplikasi tetap bisa dipakai.
             let tray = tray::setup(app.handle());
@@ -346,6 +456,9 @@ fn main() {
             set_show_tray,
             get_close_to_tray,
             set_close_to_tray,
+            open_login,
+            auth_status,
+            auth_logout,
         ])
         .run(tauri::generate_context!())
         .expect("gagal menjalankan Flow12");

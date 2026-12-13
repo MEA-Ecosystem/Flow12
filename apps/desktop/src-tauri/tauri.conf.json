@@ -27,6 +27,13 @@
       "csp": null
     }
   },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["flow12"]
+      }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": [

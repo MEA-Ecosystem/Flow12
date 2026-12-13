@@ -20,6 +20,14 @@ pub enum Request {
     TestAlert,
     /// Seperti `Run`, tapi kegagalan memicu peringatan (dipakai tray).
     RunAlert { id: Uuid },
+    /// Dikirim UI setelah menangkap `flow12://auth/callback?code=...`
+    /// lewat deep link. `code` ditukar daemon menjadi token asli lewat
+    /// Edge Function `flow12-auth-exchange` (lihat modul `auth`).
+    AuthCallback { code: String },
+    /// Apakah sudah login akun MEA Ecosystem.
+    AuthStatus,
+    /// Hapus sesi tersimpan (logout).
+    AuthLogout,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -29,6 +37,8 @@ pub enum Response {
     Alarm { ringing: bool },
     Run { execution: Execution },
     Error { message: String },
+    /// Balasan untuk `AuthStatus`.
+    AuthStatus { logged_in: bool },
 }
 
 #[cfg(unix)]
