@@ -16,6 +16,14 @@
 
 ---
 
+<p align="center">
+  <img src="assets/screenshots/editor.png" alt="Editor workflow Flow12: kanvas node dan hasil eksekusi" width="100%" />
+</p>
+<p align="center">
+  <img src="assets/screenshots/beranda.png" alt="Beranda Flow12" width="49%" />
+  <img src="assets/screenshots/contoh.png" alt="Contoh workflow siap pakai" width="49%" />
+</p>
+
 ## Apa itu Flow12?
 
 Flow12 adalah aplikasi desktop untuk membuat automasi dengan cara **drag-and-drop** — mirip n8n atau Zapier, tapi dengan satu perbedaan mendasar: **tidak butuh server sama sekali**. Semua workflow berjalan secara lokal di komputermu sendiri, lewat proses background (*daemon*) yang ringan dan tetap aktif walau aplikasi ditutup.
