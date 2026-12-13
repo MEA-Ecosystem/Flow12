@@ -649,4 +649,4 @@ body.resizing { cursor: ns-resize; user-select: none; }
 .about p, .about ul { margin: 0 0 8px; line-height: 1.6; color: var(--c-text-secondary); }
 .about ul { padding-left: 18px; }
 .about h3 { margin-top: 14px; }
-.about code { display: block; white-space: pre-wrap; margin: 4px 0 8px; padding: 8px 10px; border: 1px solid var(--c-border); border-radius: 8px; font-size: 12.5px; overflow-x: auto; user-select: text; }
+.about code { display: block; margin: 4px 0 8px; padding: 8px 10px; border: 1px solid var(--c-border); border-radius: 8px; font-size: 12.5px; overflow-x: auto; user-select: text; }

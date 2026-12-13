@@ -53,6 +53,10 @@ export default async function call(name, args) {
       return runs.get(args.id) || [];
     case "get_alerts":
       return { mode: "notify", alarm_minutes: 5, command: "" };
+    case "get_show_tray":
+      return true;
+    case "set_show_tray":
+      return null;
     case "get_close_to_tray":
       return false;
     case "set_close_to_tray":

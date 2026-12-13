@@ -221,6 +221,31 @@ async fn test_alert() -> CmdResult<()> {
     .map_err(|e| e.to_string())?
 }
 
+/// File penanda: ada berarti ikon tray dimatikan.
+fn set_flag(name: &str, enabled: bool) -> CmdResult<()> {
+    let path = root()?.join(name);
+    let result = if enabled {
+        std::fs::create_dir_all(root()?).and_then(|()| std::fs::write(&path, ""))
+    } else if path.exists() {
+        std::fs::remove_file(&path)
+    } else {
+        Ok(())
+    };
+    result.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_show_tray() -> bool {
+    !root().is_ok_and(|root| root.join("tray-mati").exists())
+}
+
+#[tauri::command]
+fn set_show_tray(app: tauri::AppHandle, enabled: bool) -> CmdResult<()> {
+    set_flag("tray-mati", !enabled)?;
+    tray::set_visible(&app, enabled);
+    Ok(())
+}
+
 /// File penanda: ada berarti tombol tutup hanya menyembunyikan jendela.
 fn tray_flag() -> CmdResult<PathBuf> {
     Ok(root()?.join("tetap-di-tray"))
@@ -233,15 +258,7 @@ fn get_close_to_tray() -> bool {
 
 #[tauri::command]
 fn set_close_to_tray(enabled: bool) -> CmdResult<()> {
-    let path = tray_flag()?;
-    let result = if enabled {
-        std::fs::create_dir_all(root()?).and_then(|()| std::fs::write(&path, ""))
-    } else if path.exists() {
-        std::fs::remove_file(&path)
-    } else {
-        Ok(())
-    };
-    result.map_err(|e| e.to_string())
+    set_flag("tetap-di-tray", enabled)
 }
 
 fn main() {
@@ -260,6 +277,11 @@ fn main() {
 
     // Dijalankan saat login: daemon dan ikon tray saja, jendela disembunyikan.
     let tray_only = std::env::args().nth(1).as_deref() == Some("--tray");
+
+    // Ikon tray dimatikan: saat login cukup daemon, aplikasi tidak perlu hidup.
+    if tray_only && !get_show_tray() {
+        std::process::exit(i32::from(spawn_daemon().is_err()));
+    }
 
     tauri::Builder::default()
         // Harus paling awal: membuka aplikasi lagi cukup memunculkan yang sudah ada.
@@ -293,7 +315,7 @@ fn main() {
         })
         .on_window_event(move |window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if tray_only || get_close_to_tray() {
+                if get_show_tray() && (tray_only || get_close_to_tray()) {
                     api.prevent_close();
                     let _ = window.hide();
                 }
@@ -320,6 +342,8 @@ fn main() {
             alarm_ringing,
             silence_alarm,
             test_alert,
+            get_show_tray,
+            set_show_tray,
             get_close_to_tray,
             set_close_to_tray,
         ])

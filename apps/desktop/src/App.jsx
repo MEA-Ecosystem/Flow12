@@ -18,6 +18,7 @@ import Inspector from "./Inspector";
 import { TEMPLATES } from "./templates";
 import { AlarmBanner } from "./Alerts";
 import Settings from "./Settings";
+import About from "./About";
 import FloatingPanel, { usePanel } from "./FloatingPanel";
 import CommandSearch from "./CommandSearch";
 import Shortcuts from "./Shortcuts";
@@ -1172,9 +1173,9 @@ export default function App() {
   const [pendingId, setPendingId] = useState(undefined);
   const [drawer, setDrawer] = useState(false);
   const [daemonPop, setDaemonPop] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [page, setPage] = useState(null); // "settings" | "about" | null
   // Membuka atau membuat workflow (termasuk dari drawer) menutup Pengaturan.
-  useEffect(() => setSettingsOpen(false), [currentId]);
+  useEffect(() => setPage(null), [currentId]);
   const [daemonBusy, setDaemonBusy] = useState(false);
   const busyRef = useRef(false);
   const [shortcuts, setShortcuts] = useState(false);
@@ -1238,7 +1239,7 @@ export default function App() {
   const current = list.find((w) => w.id === currentId);
 
   const go = (id) => {
-    setSettingsOpen(false);
+    setPage(null);
     if (id === currentId) {
       setDrawer(false);
       return;
@@ -1391,7 +1392,7 @@ export default function App() {
         <div className="rail-logo" data-tauri-drag-region>
           <img src="/icon.svg" alt="Flow12" draggable="false" />
         </div>
-        <button className={`rail-btn ${!current && !drawer && !settingsOpen ? "is-active" : ""}`} onClick={() => { setSettingsOpen(false); go(null); }} title="Beranda, contoh, dan cara pakai">
+        <button className={`rail-btn ${!current && !drawer && !page ? "is-active" : ""}`} onClick={() => { setPage(null); go(null); }} title="Beranda, contoh, dan cara pakai">
           <Icon name="home" size={21} />
           <span>Beranda</span>
         </button>
@@ -1400,11 +1401,11 @@ export default function App() {
           <span>Workflow</span>
         </button>
 
-        <button className={`rail-btn ${settingsOpen ? "is-active" : ""}`} onClick={() => { setDrawer(false); setSettingsOpen(true); }} title="Pengaturan">
+        <button className={`rail-btn ${page === "settings" ? "is-active" : ""}`} onClick={() => { setDrawer(false); setPage("settings"); }} title="Pengaturan">
           <Icon name="settings" size={21} />
           <span>Pengaturan</span>
         </button>
-        <button className="rail-btn" disabled title="Tentang — segera hadir">
+        <button className={`rail-btn ${page === "about" ? "is-active" : ""}`} onClick={() => { setDrawer(false); setPage("about"); }} title="Tentang">
           <Icon name="about" size={21} />
           <span>Tentang</span>
         </button>
@@ -1428,14 +1429,15 @@ export default function App() {
         </button>
       </nav>
 
-      <div className={`main ${settingsOpen ? "in-settings" : ""}`}>
+      <div className={`main ${page ? "in-settings" : ""}`}>
         <header className="titlebar" data-tauri-drag-region>
           <div className="bar-slot" ref={setBarSlot} data-tauri-drag-region />
           {!current && <span className="bar-drag" data-tauri-drag-region />}
           <WindowControls />
         </header>
         <div className="stage">
-          {settingsOpen && <Settings onClose={() => setSettingsOpen(false)} onError={fail} onCopyMcp={copyMcp} />}
+          {page === "about" && <About onClose={() => setPage(null)} />}
+          {page === "settings" && <Settings onClose={() => setPage(null)} onError={fail} onCopyMcp={copyMcp} />}
           {current ? (
             <ReactFlowProvider>
               <Editor

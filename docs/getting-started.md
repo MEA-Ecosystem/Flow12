@@ -80,6 +80,8 @@ Layanan luar akan menerima pesan error itu. Tanpa UI, atur lewat `alerts.json` d
 
 ## Ikon tray
 
+Ikon ini opsional dan bisa dimatikan lewat **Tampilkan ikon tray** di Pengaturan. Panduan memunculkannya ada di menu **Tentang**.
+
 Selama aplikasi berjalan ada ikon Flow12 di tray. Titik hijau berarti daemon aktif, merah berarti mati. Dari menunya kamu bisa memulai atau menghentikan daemon, menjalankan workflow, dan mematikan alarm.
 
 Opsi **Nyalakan daemon dan ikon tray saat login** memunculkan ikonnya tanpa membuka jendela. Sesi yang dimulai dari login selalu tetap di tray saat jendelanya ditutup; pilih **Keluar** di menu tray untuk menutup aplikasi.

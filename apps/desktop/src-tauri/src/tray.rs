@@ -108,6 +108,12 @@ fn icon(app: &AppHandle, up: bool) -> Option<Image<'static>> {
     Some(Image::new_owned(pixels, width, height))
 }
 
+pub fn set_visible(app: &AppHandle, visible: bool) {
+    if let Some(tray) = app.tray_by_id(ID) {
+        let _ = tray.set_visible(visible);
+    }
+}
+
 pub fn show_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -170,6 +176,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         builder = builder.icon(icon);
     }
     builder.build(app)?;
+    set_visible(app, crate::get_show_tray());
 
     // Menu hanya dibangun ulang kalau ada yang berubah.
     let app = app.clone();

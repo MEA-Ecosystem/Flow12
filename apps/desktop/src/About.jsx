@@ -22,8 +22,7 @@ export default function About({ onClose }) {
           <p>Nyalakan <b>Tampilkan ikon tray</b> di Pengaturan. Kalau belum kelihatan:</p>
           <ul>
             <li><b>Zorin OS:</b> aktifkan ekstensinya lewat Terminal, lalu buka ulang Flow12.
-              <code>{"gnome-extensions enable zorin-appindicator@zorinos.com\npkill -f flow12-desktop\nflow12-desktop"}</code>
-              <small>Perintah kedua ikut menghentikan daemon; membuka Flow12 lagi menyalakannya kembali. Menutup Terminal bisa ikut menutup aplikasi, jadi boleh juga dibuka dari menu aplikasi.</small>
+              <code>gnome-extensions enable zorin-appindicator@zorinos.com</code>
             </li>
             <li><b>Ubuntu:</b> sama, dengan nama ekstensi berikut.
               <code>gnome-extensions enable ubuntu-appindicators@ubuntu.com</code>

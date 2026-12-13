@@ -11,6 +11,12 @@ export default function Settings({ onClose, onError, onCopyMcp }) {
   }, []);
   const toggleTray = (enabled) => api.set_close_to_tray({ enabled }).then(() => setToTray(enabled)).catch(onError);
 
+  const [showTray, setShowTray] = useState(true);
+  useEffect(() => {
+    api.get_show_tray().then(setShowTray).catch(onError);
+  }, []);
+  const toggleShow = (enabled) => api.set_show_tray({ enabled }).then(() => setShowTray(enabled)).catch(onError);
+
   const refresh = () => api.autostart_enabled().then(setAutostart).catch(onError);
   useEffect(() => {
     refresh();
@@ -38,10 +44,14 @@ export default function Settings({ onClose, onError, onCopyMcp }) {
           <h2>Daemon</h2>
           <label className="settings-check">
             <input type="checkbox" checked={autostart === true} disabled={autostart === null} onChange={(e) => toggle(e.target.checked)} />
-            Nyalakan daemon dan ikon tray saat login
+            Nyalakan daemon (dan ikon tray) saat login
           </label>
           <label className="settings-check">
-            <input type="checkbox" checked={toTray} onChange={(e) => toggleTray(e.target.checked)} />
+            <input type="checkbox" checked={showTray} onChange={(e) => toggleShow(e.target.checked)} />
+            Tampilkan ikon tray
+          </label>
+          <label className="settings-check">
+            <input type="checkbox" checked={toTray && showTray} disabled={!showTray} onChange={(e) => toggleTray(e.target.checked)} />
             Tetap di tray saat jendela ditutup
           </label>
         </section>
