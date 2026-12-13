@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import { AlertSettings } from "./Alerts";
-import Icon from "./icons";
 
 export default function Settings({ onClose, onError, onCopyMcp }) {
   const [autostart, setAutostart] = useState(null); // null = belum diketahui
@@ -25,37 +24,26 @@ export default function Settings({ onClose, onError, onCopyMcp }) {
   };
 
   return (
-    <div className="overlay settings-overlay" onClick={onClose}>
-      <div className="modal settings" role="dialog" aria-label="Pengaturan" onClick={(e) => e.stopPropagation()}>
-        <header className="modal-head">
-          <span className="fp-icon">
-            <Icon name="settings" size={17} />
-          </span>
-          <h2>Pengaturan</h2>
-          <span className="spacer" />
-          <button className="icon-btn icon-btn-sm" onClick={onClose} aria-label="Tutup">
-            <Icon name="x" size={15} />
+    <div className="settings-page" aria-label="Pengaturan">
+      <div className="settings-wrap">
+        <h1>Pengaturan</h1>
+        <section>
+          <h2>Daemon</h2>
+          <label className="settings-check">
+            <input type="checkbox" checked={autostart === true} disabled={autostart === null} onChange={(e) => toggle(e.target.checked)} />
+            Nyalakan otomatis saat login
+          </label>
+        </section>
+        <section>
+          <h2>Peringatan</h2>
+          <AlertSettings onError={onError} />
+        </section>
+        <section>
+          <h2>Asisten AI (MCP)</h2>
+          <button className="btn btn-small" onClick={onCopyMcp}>
+            Salin konfigurasi MCP
           </button>
-        </header>
-        <div className="settings-body">
-          <section>
-            <h3>Daemon</h3>
-            <label className="settings-check">
-              <input type="checkbox" checked={autostart === true} disabled={autostart === null} onChange={(e) => toggle(e.target.checked)} />
-              Nyalakan otomatis saat login
-            </label>
-          </section>
-          <section>
-            <h3>Peringatan</h3>
-            <AlertSettings onError={onError} />
-          </section>
-          <section>
-            <h3>Asisten AI (MCP)</h3>
-            <button className="btn btn-small" onClick={onCopyMcp}>
-              Salin konfigurasi MCP
-            </button>
-          </section>
-        </div>
+        </section>
       </div>
     </div>
   );

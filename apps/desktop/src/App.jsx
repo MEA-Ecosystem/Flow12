@@ -510,6 +510,8 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
 
   useEffect(() => {
     const onKey = (e) => {
+      // Kanvas tertutup halaman Pengaturan: pintasannya tidak boleh bekerja.
+      if (document.querySelector(".settings-page")) return;
       if (e.key === "Escape" && !cmdOpen) {
         if (isTypingTarget(document.activeElement)) return;
         setNodes((all) => (all.some((n) => n.selected) ? all.map((n) => ({ ...n, selected: false })) : all));
@@ -1234,6 +1236,7 @@ export default function App() {
   const current = list.find((w) => w.id === currentId);
 
   const go = (id) => {
+    setSettingsOpen(false);
     if (id === currentId) {
       setDrawer(false);
       return;
@@ -1386,7 +1389,7 @@ export default function App() {
         <div className="rail-logo" data-tauri-drag-region>
           <img src="/icon.svg" alt="Flow12" draggable="false" />
         </div>
-        <button className={`rail-btn ${!current && !drawer ? "is-active" : ""}`} onClick={() => go(null)} title="Beranda, contoh, dan cara pakai">
+        <button className={`rail-btn ${!current && !drawer && !settingsOpen ? "is-active" : ""}`} onClick={() => { setSettingsOpen(false); go(null); }} title="Beranda, contoh, dan cara pakai">
           <Icon name="home" size={21} />
           <span>Beranda</span>
         </button>
@@ -1395,7 +1398,7 @@ export default function App() {
           <span>Workflow</span>
         </button>
 
-        <button className="rail-btn" disabled title="Pengaturan — segera hadir">
+        <button className={`rail-btn ${settingsOpen ? "is-active" : ""}`} onClick={() => { setDrawer(false); setSettingsOpen(true); }} title="Pengaturan">
           <Icon name="settings" size={21} />
           <span>Pengaturan</span>
         </button>
@@ -1406,10 +1409,6 @@ export default function App() {
 
         <span className="rail-spacer" />
 
-        <button className="rail-btn" onClick={() => setSettingsOpen(true)} title="Pengaturan" aria-label="Pengaturan">
-          <Icon name="settings" size={21} />
-          <span>Pengaturan</span>
-        </button>
         <button className="rail-btn" onClick={() => setShortcuts(true)} title="Pintasan keyboard (Ctrl+/)">
           <Icon name="keyboard" size={21} />
           <span>Pintasan</span>
@@ -1427,13 +1426,14 @@ export default function App() {
         </button>
       </nav>
 
-      <div className="main">
+      <div className={`main ${settingsOpen ? "in-settings" : ""}`}>
         <header className="titlebar" data-tauri-drag-region>
           <div className="bar-slot" ref={setBarSlot} data-tauri-drag-region />
           {!current && <span className="bar-drag" data-tauri-drag-region />}
           <WindowControls />
         </header>
         <div className="stage">
+          {settingsOpen && <Settings onClose={() => setSettingsOpen(false)} onError={fail} onCopyMcp={copyMcp} />}
           {current ? (
             <ReactFlowProvider>
               <Editor
@@ -1540,7 +1540,6 @@ export default function App() {
       )}
 
       <AlarmBanner />
-      {settingsOpen && <Settings onClose={() => setSettingsOpen(false)} onError={fail} onCopyMcp={copyMcp} />}
       <Shortcuts open={shortcuts} onClose={() => setShortcuts(false)} />
     </div>
   );
