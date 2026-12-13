@@ -1173,6 +1173,8 @@ export default function App() {
   const [drawer, setDrawer] = useState(false);
   const [daemonPop, setDaemonPop] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Membuka atau membuat workflow (termasuk dari drawer) menutup Pengaturan.
+  useEffect(() => setSettingsOpen(false), [currentId]);
   const [daemonBusy, setDaemonBusy] = useState(false);
   const busyRef = useRef(false);
   const [shortcuts, setShortcuts] = useState(false);

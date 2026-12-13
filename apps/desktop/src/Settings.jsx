@@ -8,7 +8,8 @@ export default function Settings({ onClose, onError, onCopyMcp }) {
   const refresh = () => api.autostart_enabled().then(setAutostart).catch(onError);
   useEffect(() => {
     refresh();
-    const onKey = (e) => e.key === "Escape" && onClose();
+    // Panel yang melayang di atas halaman ditutup lebih dulu.
+    const onKey = (e) => e.key === "Escape" && !document.querySelector(".drawer, .daemon-pop") && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
