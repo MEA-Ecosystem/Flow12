@@ -25,6 +25,7 @@ Workflow yang diekspor dari UI adalah salinan persis file di `workflows/` (satu 
 ```
 flow12/
 ├── workflows/           ← definisi workflow (.json), JANGAN hapus manual
+├── variables.json       ← daftar variable/Secret (nama saja utk secret), JANGAN hapus manual
 ├── config.toml          ← konfigurasi daemon, JANGAN hapus manual
 ├── logs/
 │   ├── flow12d.log            ← log aktif, aman dibaca kapan saja

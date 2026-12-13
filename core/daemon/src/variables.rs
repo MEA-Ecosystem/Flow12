@@ -1,0 +1,397 @@
+//! Variable global: dipanggil dari workflow manapun lewat `{{var.NAMA}}`.
+//!
+//! Dua jenis:
+//! - **Plaintext**: nilai tersimpan apa adanya di `variables.json` bersama
+//!   metadatanya. Boleh dilihat, diubah, dan dihapus lewat UI. Ikut terbawa
+//!   kalau workflow yang memakainya dibaca/diekspor sebagai teks biasa.
+//! - **Secret**: hanya metadata (nama) yang tersimpan di `variables.json`.
+//!   Nilai aslinya tersimpan di penyimpanan kredensial OS (Keychain di
+//!   macOS, Credential Manager di Windows, Secret Service/libsecret di
+//!   Linux) lewat crate `keyring`. Hanya bisa diperbarui atau dihapus lewat
+//!   UI — tidak pernah dibaca balik untuk ditampilkan.
+//!
+//! `variables.json` sendiri hanya berisi nama dan jenis (`is_secret`),
+//! tidak pernah berisi nilai rahasia apa pun — jadi aman dibaca manusia
+//! atau AI asisten yang mengakses `variables.json` secara langsung.
+//!
+//! Catatan arsitektur: ini SENGAJA terpisah dari `auth.rs` (sesi login
+//! akun MEA Ecosystem). `auth.rs` menyimpan token sesi aplikasi sendiri
+//! (file permission 0600) dan bukan untuk kredensial pihak ketiga milik
+//! user (SMTP, API key, dst) — itu urusan modul ini, dengan jaminan lebih
+//! kuat (OS keychain) karena memang itu yang diminta untuk data semacam
+//! ini.
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+const SERVICE_NAME: &str = "flow12";
+
+#[derive(Debug, thiserror::Error)]
+pub enum VariableError {
+    #[error("nama variable '{0}' tidak valid: hanya boleh huruf, angka, dan garis bawah (_), diawali huruf atau garis bawah")]
+    InvalidName(String),
+
+    #[error("variable '{0}' tidak ditemukan")]
+    NotFound(String),
+
+    #[error("gagal membaca {path}: {source}")]
+    Read {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error("gagal menulis {path}: {source}")]
+    Write {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error("gagal parse JSON di {path}: {source}")]
+    Parse {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
+
+    #[error("gagal mengakses penyimpanan kredensial OS untuk '{name}': {source}")]
+    Keyring {
+        name: String,
+        #[source]
+        source: keyring::Error,
+    },
+}
+
+impl From<crate::storage::StorageError> for VariableError {
+    fn from(e: crate::storage::StorageError) -> Self {
+        VariableError::Write {
+            path: PathBuf::new(),
+            source: std::io::Error::other(e.to_string()),
+        }
+    }
+}
+
+/// Metadata satu variable (tanpa nilai rahasia).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Variable {
+    pub name: String,
+    pub is_secret: bool,
+    /// Hanya terisi untuk variable plaintext. `None` untuk secret —
+    /// nilainya ada di OS keychain, bukan di sini.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+}
+
+/// Nama valid: `[A-Za-z_][A-Za-z0-9_]*`, mengikuti konvensi penamaan
+/// variable pada umumnya supaya aman dipakai di `{{var.NAMA}}`.
+fn validate_name(name: &str) -> Result<(), VariableError> {
+    let valid = name.chars().enumerate().all(|(i, c)| {
+        if i == 0 {
+            c.is_ascii_alphabetic() || c == '_'
+        } else {
+            c.is_ascii_alphanumeric() || c == '_'
+        }
+    });
+    if name.is_empty() || !valid {
+        return Err(VariableError::InvalidName(name.to_string()));
+    }
+    Ok(())
+}
+
+fn variables_file(root: &Path) -> PathBuf {
+    root.join("variables.json")
+}
+
+/// Representasi di disk: hanya metadata, nilai plaintext ikut di sini,
+/// nilai secret TIDAK PERNAH ikut di sini.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct VariablesFile {
+    #[serde(default)]
+    variables: Vec<Variable>,
+}
+
+pub struct VariableStore {
+    root: PathBuf,
+}
+
+impl VariableStore {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    /// Dipakai UI (Tauri command) & daemon untuk membuka store di lokasi
+    /// data default, sama seperti `storage::data_dir()` dipakai modul lain.
+    pub fn default_store() -> Result<Self, VariableError> {
+        Ok(Self::new(crate::storage::data_dir()?))
+    }
+
+    fn read_file(&self) -> Result<VariablesFile, VariableError> {
+        let path = variables_file(&self.root);
+        if !path.exists() {
+            return Ok(VariablesFile::default());
+        }
+        let content = std::fs::read_to_string(&path).map_err(|source| VariableError::Read {
+            path: path.clone(),
+            source,
+        })?;
+        serde_json::from_str(&content).map_err(|source| VariableError::Parse { path, source })
+    }
+
+    fn write_file(&self, file: &VariablesFile) -> Result<(), VariableError> {
+        std::fs::create_dir_all(&self.root).map_err(|source| VariableError::Write {
+            path: self.root.clone(),
+            source,
+        })?;
+        let path = variables_file(&self.root);
+        let json = serde_json::to_string_pretty(file).map_err(|source| VariableError::Parse {
+            path: path.clone(),
+            source,
+        })?;
+        std::fs::write(&path, json).map_err(|source| VariableError::Write { path, source })
+    }
+
+    fn keyring_entry(name: &str) -> Result<keyring::Entry, VariableError> {
+        keyring::Entry::new(SERVICE_NAME, name).map_err(|source| VariableError::Keyring {
+            name: name.to_string(),
+            source,
+        })
+    }
+
+    /// Daftar seluruh variable (metadata saja; nilai secret tidak pernah
+    /// ikut, sesuai field `Variable::value` yang `None` untuk secret).
+    pub fn list(&self) -> Result<Vec<Variable>, VariableError> {
+        let mut vars = self.read_file()?.variables;
+        vars.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(vars)
+    }
+
+    /// Membuat atau memperbarui satu variable.
+    ///
+    /// - Plaintext: `value` disimpan langsung di `variables.json`.
+    /// - Secret: `value` disimpan ke OS keychain; `variables.json` hanya
+    ///   mencatat nama dan `is_secret: true`.
+    ///
+    /// Mengganti jenis variable (plaintext -> secret atau sebaliknya)
+    /// otomatis membersihkan sisa data di tempat lama.
+    pub fn set(&self, name: &str, is_secret: bool, value: &str) -> Result<(), VariableError> {
+        validate_name(name)?;
+        let mut file = self.read_file()?;
+
+        if is_secret {
+            Self::keyring_entry(name)?
+                .set_password(value)
+                .map_err(|source| VariableError::Keyring {
+                    name: name.to_string(),
+                    source,
+                })?;
+        }
+
+        match file.variables.iter_mut().find(|v| v.name == name) {
+            Some(existing) => {
+                // Berganti dari secret -> plaintext: hapus sisa di keychain lama.
+                if existing.is_secret && !is_secret {
+                    let _ = Self::keyring_entry(name)?.delete_credential();
+                }
+                existing.is_secret = is_secret;
+                existing.value = (!is_secret).then(|| value.to_string());
+            }
+            None => file.variables.push(Variable {
+                name: name.to_string(),
+                is_secret,
+                value: (!is_secret).then(|| value.to_string()),
+            }),
+        }
+
+        self.write_file(&file)
+    }
+
+    /// Menghapus satu variable, termasuk nilainya di keychain kalau secret.
+    pub fn delete(&self, name: &str) -> Result<(), VariableError> {
+        let mut file = self.read_file()?;
+        let index = file
+            .variables
+            .iter()
+            .position(|v| v.name == name)
+            .ok_or_else(|| VariableError::NotFound(name.to_string()))?;
+        let removed = file.variables.remove(index);
+
+        if removed.is_secret {
+            // Kredensial yang sudah tidak ada di keychain dianggap sukses
+            // dihapus (bukan error) — tujuan akhirnya (tidak ada lagi di
+            // sana) sudah tercapai.
+            match Self::keyring_entry(name)?.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => {}
+                Err(source) => {
+                    return Err(VariableError::Keyring {
+                        name: name.to_string(),
+                        source,
+                    })
+                }
+            }
+        }
+
+        self.write_file(&file)
+    }
+
+    /// Mengambil nilai asli satu variable untuk dipakai saat eksekusi
+    /// node (resolusi `{{var.NAMA}}`). Ini satu-satunya jalan nilai
+    /// secret terbaca — dipanggil daemon saat menjalankan node, tidak
+    /// pernah dikirim balik ke UI.
+    pub fn resolve(&self, name: &str) -> Result<String, VariableError> {
+        let file = self.read_file()?;
+        let var = file
+            .variables
+            .iter()
+            .find(|v| v.name == name)
+            .ok_or_else(|| VariableError::NotFound(name.to_string()))?;
+
+        if var.is_secret {
+            Self::keyring_entry(name)?
+                .get_password()
+                .map_err(|source| VariableError::Keyring {
+                    name: name.to_string(),
+                    source,
+                })
+        } else {
+            Ok(var.value.clone().unwrap_or_default())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Lingkungan CI/sandbox sering tidak punya backend keyring OS (tidak
+    // ada D-Bus/Secret Service, dsb). Tes yang menyentuh keyring dilewati
+    // dengan aman kalau begitu, bukan dianggap gagal.
+    fn keyring_tersedia() -> bool {
+        keyring::Entry::new(SERVICE_NAME, "flow12-test-probe")
+            .and_then(|e| match e.set_password("x") {
+                Ok(()) => {
+                    let _ = e.delete_credential();
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            })
+            .is_ok()
+    }
+
+    #[test]
+    fn nama_valid_dan_tidak_valid() {
+        assert!(validate_name("GITHUB_PAT").is_ok());
+        assert!(validate_name("_private9").is_ok());
+        assert!(validate_name("9invalid").is_err());
+        assert!(validate_name("ada spasi").is_err());
+        assert!(validate_name("").is_err());
+        assert!(validate_name("ada-strip").is_err());
+    }
+
+    #[test]
+    fn plaintext_tersimpan_apa_adanya_di_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = VariableStore::new(tmp.path());
+
+        store.set("TELEGRAM_CHAT_ID", false, "12345").unwrap();
+
+        let raw = std::fs::read_to_string(variables_file(tmp.path())).unwrap();
+        assert!(raw.contains("12345"), "nilai plaintext harus kebaca langsung di file");
+
+        let list = store.list().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "TELEGRAM_CHAT_ID");
+        assert!(!list[0].is_secret);
+        assert_eq!(list[0].value.as_deref(), Some("12345"));
+
+        assert_eq!(store.resolve("TELEGRAM_CHAT_ID").unwrap(), "12345");
+    }
+
+    #[test]
+    fn nama_tidak_valid_ditolak() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = VariableStore::new(tmp.path());
+        assert!(matches!(
+            store.set("9bad", false, "x"),
+            Err(VariableError::InvalidName(_))
+        ));
+    }
+
+    #[test]
+    fn resolve_variable_tidak_ada_mengembalikan_not_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = VariableStore::new(tmp.path());
+        assert!(matches!(
+            store.resolve("TIDAK_ADA"),
+            Err(VariableError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn delete_variable_tidak_ada_mengembalikan_not_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = VariableStore::new(tmp.path());
+        assert!(matches!(
+            store.delete("TIDAK_ADA"),
+            Err(VariableError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn plaintext_bisa_dihapus() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = VariableStore::new(tmp.path());
+        store.set("X", false, "1").unwrap();
+        store.delete("X").unwrap();
+        assert!(store.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn secret_tidak_pernah_tersimpan_plaintext_di_file() {
+        if !keyring_tersedia() {
+            eprintln!("lewati: tidak ada backend keyring OS di lingkungan ini");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let store = VariableStore::new(tmp.path());
+
+        store.set("GITHUB_PAT", true, "rahasia-banget-123").unwrap();
+
+        let raw = std::fs::read_to_string(variables_file(tmp.path())).unwrap();
+        assert!(
+            !raw.contains("rahasia-banget-123"),
+            "nilai secret TIDAK BOLEH ada di file variables.json"
+        );
+
+        let list = store.list().unwrap();
+        assert_eq!(list.len(), 1);
+        assert!(list[0].is_secret);
+        assert_eq!(list[0].value, None, "metadata secret tidak boleh bawa nilai");
+
+        assert_eq!(store.resolve("GITHUB_PAT").unwrap(), "rahasia-banget-123");
+
+        store.delete("GITHUB_PAT").unwrap();
+    }
+
+    #[test]
+    fn ganti_plaintext_ke_secret_dan_sebaliknya() {
+        if !keyring_tersedia() {
+            eprintln!("lewati: tidak ada backend keyring OS di lingkungan ini");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let store = VariableStore::new(tmp.path());
+
+        store.set("TOKEN", false, "awal-plaintext").unwrap();
+        store.set("TOKEN", true, "sekarang-secret").unwrap();
+
+        let raw = std::fs::read_to_string(variables_file(tmp.path())).unwrap();
+        assert!(!raw.contains("sekarang-secret"));
+        assert_eq!(store.resolve("TOKEN").unwrap(), "sekarang-secret");
+
+        store.set("TOKEN", false, "balik-plaintext").unwrap();
+        assert_eq!(store.resolve("TOKEN").unwrap(), "balik-plaintext");
+
+        store.delete("TOKEN").unwrap();
+    }
+}

@@ -62,6 +62,12 @@ UI ini **tidak pernah mengeksekusi node action secara langsung** — semua eksek
 4. Setiap hasil eksekusi dicatat ke log
 5. UI (jika sedang dibuka) menampilkan progres & hasil secara real-time lewat IPC
 
+## Secret & Variable Global (`core/daemon/src/variables.rs`)
+
+Pengecualian kecil pada pemisahan di atas: untuk CRUD metadata variable (daftar, buat/ubah, hapus — **bukan** eksekusi node), `apps/desktop` memanggil `VariableStore` langsung lewat Tauri command (`list_variables`, `set_variable`, `delete_variable`), sama seperti UI membaca/menyimpan file workflow sendiri. Resolusi nilai variable saat workflow benar-benar berjalan (`{{var.NAMA}}` → nilai aslinya) tetap sepenuhnya di sisi daemon, lewat `executor::render()` — konsisten dengan prinsip "UI tidak pernah mengeksekusi node action secara langsung" di atas.
+
+Nilai secret tersimpan di penyimpanan kredensial bawaan OS lewat crate `keyring` (bukan file biasa), dan baik UI maupun daemon mengaksesnya langsung lewat `keyring` tanpa perlu lewat IPC khusus — keduanya berjalan di sesi OS yang sama sehingga sama-sama punya akses. Lihat [node-reference.md](node-reference.md#secret--variable-global) untuk penjelasan dari sudut pandang pengguna.
+
 ## Node Sebagai Unit Eksekusi
 
 Setiap node punya kontrak input/output yang jelas (lihat [node-reference.md](node-reference.md)). Node Condition memungkinkan percabangan logic tanpa perlu kode manual — ini yang menggantikan kebutuhan "nulis script berulang" yang disebutkan di awal konsep proyek ini.

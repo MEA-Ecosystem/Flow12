@@ -39,6 +39,7 @@ Node yang memulai eksekusi sebuah workflow. Setiap workflow harus diawali dengan
 - Tiap node bisa diulang saat gagal (`retries`, maksimal 10, jeda 2, 4, 6 detik dan seterusnya). Hati-hati untuk aksi yang tidak aman diulang, misalnya kirim data lewat POST.
 - Node berjalan berurutan. Kalau satu node gagal, eksekusi berhenti.
 - `{{prev.output}}` berlaku di argumen dan folder kerja Shell Command, path dan konten node file, serta URL, header, dan body HTTP.
+- `{{var.NAMA}}` berlaku di tempat yang sama dengan `{{prev.output}}` di atas — mengambil nilai variable global bernama `NAMA` (lihat bagian **Secret & Variable Global** di bawah). Kalau `NAMA` salah ketik atau belum didaftarkan, node langsung gagal dengan pesan error yang menyebut nama variable tersebut — bukan diganti string kosong secara diam-diam.
 - Awalan `~` pada path dibuka ke folder home.
 - **Shell Command** menjalankan program langsung tanpa shell. Untuk pipe atau perintah bawaan pakai `sh -c` / `cmd /C`, dan jangan sisipkan `{{prev.output}}` ke dalam skripnya. Batas waktu opsional (`timeout_secs`); kalau lewat, proses beserta anaknya dimatikan.
 - **Write File** menimpa file lama dan membuat folder induk.
@@ -49,6 +50,19 @@ Node yang memulai eksekusi sebuah workflow. Setiap workflow harus diawali dengan
 - **HTTP Request** punya batas waktu 30 detik.
 - **Condition** dan **Transform** menyediakan `prev` (teks) dan `json` (hasil parse, atau `null`). Condition harus menghasilkan boolean dan meneruskan data apa adanya. Hasil Transform selain string diubah jadi JSON. Putaran JavaScript dibatasi 1.000.000 kali.
 - **Transform Python** memakai Python 3 di komputermu (`python3`; di Windows `py` atau `python`). `prev` dan `json` sama seperti JavaScript (`None` kalau bukan JSON). Baris terakhir harus expression dan menjadi hasil; `print()` tidak ikut jadi hasil. Batas waktu 60 detik. Skrip Python punya akses penuh ke komputer, jadi periksa dulu workflow hasil impor sebelum menjalankannya.
+
+## Secret & Variable Global
+
+Dikelola dari menu **Secret** (ikon kunci) di sidebar aplikasi, terpisah dari workflow manapun. Sekali didaftarkan, dipanggil dari workflow mana saja lewat `{{var.NAMA}}` — tidak perlu ditulis ulang tiap workflow, dan otomatis memakai nilai terbaru tiap kali workflow dijalankan.
+
+Dua jenis:
+
+- **Plaintext** — nilai tersimpan apa adanya, boleh dilihat dan diedit kembali lewat UI. Ikut terbawa kalau workflow yang memakainya diekspor sebagai file `.json`. Cocok untuk nilai yang bukan rahasia, misalnya chat ID bot Telegram atau nama folder.
+- **Secret** — nilai tersimpan di penyimpanan kredensial bawaan OS (Keychain di macOS, Credential Manager di Windows, Secret Service di Linux), **bukan** di file workflow maupun `variables.json`. Hanya bisa **diperbarui** (timpa dengan nilai baru) atau **dihapus** lewat UI — tidak pernah bisa ditampilkan lagi setelah disimpan, bahkan oleh Flow12 sendiri. Cocok untuk password, API key, token, dan sejenisnya.
+
+Mengekspor workflow yang memakai `{{var.API_KEY}}` hanya membawa teks template itu apa adanya — nilai sesungguhnya tidak pernah ikut, baik variable-nya plaintext maupun secret.
+
+Jenis variable (plaintext/secret) ditentukan sekali saat dibuat. Untuk mengganti jenis, hapus variable tersebut lalu buat ulang.
 
 ## Perilaku Trigger (`flow12d daemon`)
 

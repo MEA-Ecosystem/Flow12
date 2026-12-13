@@ -7,6 +7,7 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 ## [Unreleased]
 
 ### Ditambahkan
+- Secret & variable global: dikelola lewat menu Secret, dipanggil dari workflow manapun lewat `{{var.NAMA}}`. Secret tersimpan di Keychain/Credential Manager/Secret Service bawaan OS (hanya bisa diperbarui/dihapus, tidak bisa dibaca lagi); plaintext tersimpan biasa dan boleh dilihat kembali
 - Ikon tray: status daemon, mulai/hentikan, dan jalankan workflow; opsi tetap di tray saat jendela ditutup; ikon tray ikut muncul saat login; ikon tray bisa dimatikan; halaman Tentang berisi panduannya
 - Node Append File, Move File, Copy File, Delete File, dan Query (ambil nilai dari JSON/CSV)
 - Peringatan saat workflow otomatis gagal: notifikasi, alarm berulang, dan perintah kustom

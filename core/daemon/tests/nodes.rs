@@ -2,9 +2,15 @@
 
 use flow12d::executor::{execute, DefaultRunner, Execution, Status};
 use flow12d::model::{Node, NodeKind, NodePosition, Workflow};
+use flow12d::variables::VariableStore;
 use std::path::Path;
 
 /// Menyusun node berurutan setelah trigger Manual lalu menjalankannya.
+///
+/// `VariableStore` sengaja dibuka di folder sementara terpisah untuk
+/// setiap pemanggilan (bukan `data_dir()` di sistem) supaya test tidak
+/// pernah menyentuh `variables.json` milik pengguna/runner CI yang
+/// sesungguhnya.
 fn jalankan(kinds: Vec<NodeKind>) -> Execution {
     let mut wf = Workflow::new_empty("Tes");
     let mut last = wf.entry_node.clone();
@@ -24,7 +30,9 @@ fn jalankan(kinds: Vec<NodeKind>) -> Execution {
         );
         last = id;
     }
-    execute(&wf, &DefaultRunner).unwrap()
+    let vars_tmp = tempfile::tempdir().unwrap();
+    let runner = DefaultRunner::new(VariableStore::new(vars_tmp.path()));
+    execute(&wf, &runner).unwrap()
 }
 
 fn teks(path: &Path) -> String {
@@ -143,8 +151,10 @@ fn perintah_macet_dihentikan_dan_dicoba_ulang() {
     node.run.timeout_secs = Some(1);
     node.run.retries = 1;
 
+    let vars_tmp = tempfile::tempdir().unwrap();
+    let runner = DefaultRunner::new(VariableStore::new(vars_tmp.path()));
     let started = std::time::Instant::now();
-    let run = execute(&wf, &DefaultRunner).unwrap();
+    let run = execute(&wf, &runner).unwrap();
     assert_eq!(run.status, Status::Failed);
     assert!(run.steps[0].output.contains("batas waktu"));
     assert!(run.steps[0].output.contains("dicoba ulang 1 kali"));

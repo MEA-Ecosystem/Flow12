@@ -2,6 +2,7 @@
 
 use flow12d::executor::{execute, DefaultRunner, Execution, Status};
 use flow12d::model::{HttpMethod, Node, NodeKind, NodePosition, Workflow};
+use flow12d::variables::VariableStore;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -18,11 +19,15 @@ fn node(id: &str, kind: NodeKind, next: Option<&str>) -> (String, Node) {
     (id.into(), node)
 }
 
+/// `VariableStore` di folder sementara terpisah per pemanggilan, supaya
+/// test tidak menyentuh `variables.json` sungguhan milik pengguna/runner.
 fn jalankan(entry: &str, nodes: Vec<(String, Node)>) -> Execution {
     let mut wf = Workflow::new_empty("Tes");
     wf.nodes = nodes.into_iter().collect();
     wf.entry_node = entry.into();
-    execute(&wf, &DefaultRunner).unwrap()
+    let vars_tmp = tempfile::tempdir().unwrap();
+    let runner = DefaultRunner::new(VariableStore::new(vars_tmp.path()));
+    execute(&wf, &runner).unwrap()
 }
 
 fn transform(expression: &str) -> NodeKind {

@@ -7,6 +7,7 @@ use crate::ipc::{self, Request, Response};
 use crate::run_log;
 use crate::scheduler::Scheduler;
 use crate::storage::WorkflowStore;
+use crate::variables::VariableStore;
 use anyhow::Context;
 use chrono::Local;
 use std::path::{Path, PathBuf};
@@ -58,8 +59,8 @@ pub fn serve(root: &Path) -> anyhow::Result<()> {
         for job in scheduler.tick(&store.load_all()?, Local::now()) {
             let id = job.workflow.id;
             let name = job.workflow.name.clone();
-            let handle =
-                thread::spawn(move || execute_with(&job.workflow, &DefaultRunner, &job.input));
+            let runner = DefaultRunner::new(VariableStore::new(root));
+            let handle = thread::spawn(move || execute_with(&job.workflow, &runner, &job.input));
             running.push((id, name, handle));
         }
         thread::sleep(TICK);
@@ -113,10 +114,11 @@ fn answer(root: &Path, stop: &AtomicBool, request: Request) -> Response {
             },
         },
         request @ (Request::Run { id } | Request::RunAlert { id }) => {
+            let runner = DefaultRunner::new(VariableStore::new(root));
             let result = WorkflowStore::new(root)
                 .load(id)
                 .map_err(|e| e.to_string())
-                .and_then(|wf| execute(&wf, &DefaultRunner).map_err(|e| e.to_string()));
+                .and_then(|wf| execute(&wf, &runner).map_err(|e| e.to_string()));
             match result {
                 Ok(execution) => {
                     record(root, &execution);

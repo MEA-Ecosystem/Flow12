@@ -14,6 +14,7 @@ use flow12d::ipc::{send, Request};
 use flow12d::{daemon, mcp};
 use flow12d::model::Workflow;
 use flow12d::storage::{data_dir, WorkflowStore};
+use flow12d::variables::VariableStore;
 use std::path::Path;
 use uuid::Uuid;
 
@@ -41,7 +42,8 @@ fn main() -> anyhow::Result<()> {
         }
         ["run", id] => {
             let id = Uuid::parse_str(id).context("ID workflow tidak valid")?;
-            let run = execute(&store.load(id)?, &DefaultRunner)?;
+            let runner = DefaultRunner::new(VariableStore::new(&root));
+            let run = execute(&store.load(id)?, &runner)?;
             report(&root, &run);
             if run.status == Status::Failed {
                 bail!("eksekusi gagal");

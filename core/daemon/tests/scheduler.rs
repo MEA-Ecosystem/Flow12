@@ -4,6 +4,7 @@ use chrono::{DateTime, Local, TimeZone};
 use flow12d::executor::{execute_with, DefaultRunner};
 use flow12d::model::{NodeKind, Workflow};
 use flow12d::scheduler::Scheduler;
+use flow12d::variables::VariableStore;
 use std::path::Path;
 
 fn workflow(trigger: NodeKind) -> Workflow {
@@ -80,7 +81,9 @@ fn file_baru_memicu_setelah_stabil() {
     assert_eq!(jobs.len(), 1);
     assert_eq!(jobs[0].input, baru.display().to_string());
 
-    let run = execute_with(&jobs[0].workflow, &DefaultRunner, &jobs[0].input).unwrap();
+    let vars_tmp = tempfile::tempdir().unwrap();
+    let runner = DefaultRunner::new(VariableStore::new(vars_tmp.path()));
+    let run = execute_with(&jobs[0].workflow, &runner, &jobs[0].input).unwrap();
     assert_eq!(run.steps[0].output, jobs[0].input);
 }
 

@@ -20,3 +20,4 @@ pub mod scheduler;
 pub mod script;
 pub mod storage;
 pub mod transfer;
+pub mod variables;

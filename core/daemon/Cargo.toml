@@ -27,6 +27,7 @@ ureq = "3"
 boa_engine = "0.22"
 croner = "5"
 interprocess = "2"
+keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 
 [dev-dependencies]
 tempfile = "=3.14.0"

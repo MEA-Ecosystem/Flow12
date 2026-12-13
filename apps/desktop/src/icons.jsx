@@ -59,6 +59,9 @@ const P = {
   filePlus: (<><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /><path d="M12 12.5v5M9.5 15h5" /></>),
   move: (<><path d="M4 7h12M4 7l3-3M4 7l3 3" /><path d="M20 17H8M20 17l-3-3M20 17l-3 3" /></>),
   filterSearch: (<><path d="M4 5h16l-6 8v6l-4-2v-4z" /><circle cx="18" cy="17" r="3" /><path d="m20.5 19.5 2 2" /></>),
+  key: (<><circle cx="8" cy="15" r="4.5" /><path d="M11.5 11.5 20 3M15.5 7.5 18 5M18.5 10.5 21 8" /></>),
+  eye: (<><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="3" /></>),
+  eyeOff: (<><path d="M3 3l18 18" /><path d="M10.6 5.6A10.6 10.6 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a16.7 16.7 0 0 1-3.2 4.1M6.6 6.6C4.1 8.2 2.5 10.5 2.5 12S6 18.5 12 18.5a10 10 0 0 0 3.4-.6" /><path d="M9.9 14.1a3 3 0 0 0 4.2-4.2" /></>),
 };
 
 export default function Icon({ name, size = 18, strokeWidth = 1.8, className = "", style }) {

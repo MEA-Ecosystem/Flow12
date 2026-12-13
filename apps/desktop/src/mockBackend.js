@@ -3,6 +3,7 @@
 const now = () => new Date().toISOString();
 const db = new Map();
 const runs = new Map();
+const variables = new Map(); // name -> { name, is_secret, value? } — tiruan variables.json + keychain
 let up = true;
 let autostart = false;
 
@@ -70,6 +71,23 @@ export default async function call(name, args) {
       return autostart;
     case "set_autostart":
       autostart = args.enabled;
+      return null;
+    case "list_variables":
+      return [...variables.values()].sort((a, b) => a.name.localeCompare(b.name));
+    case "set_variable": {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(args.name)) throw `nama variable '${args.name}' tidak valid`;
+      variables.set(args.name, {
+        name: args.name,
+        is_secret: args.isSecret,
+        // Tiruan OS keychain: sama seperti backend asli, nilai secret
+        // tidak pernah dikirim balik ke UI lewat list_variables.
+        value: args.isSecret ? undefined : args.value,
+      });
+      return null;
+    }
+    case "delete_variable":
+      if (!variables.has(args.name)) throw `variable '${args.name}' tidak ditemukan`;
+      variables.delete(args.name);
       return null;
     case "mcp_config":
       return JSON.stringify({ mcpServers: { flow12: { command: "flow12-desktop", args: ["--mcp"] } } }, null, 2);

@@ -1,22 +1,24 @@
 //! Implementasi node action: Shell Command serta Baca, Tulis, dan List File.
 
 use crate::executor::render;
+use crate::variables::VariableStore;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-/// Mengisi `{{prev.output}}` lalu membuka awalan `~` ke folder home.
-fn resolve(template: &str, prev: &str) -> PathBuf {
-    let path = render(template, prev);
+/// Mengisi `{{prev.output}}`/`{{var.NAMA}}` lalu membuka awalan `~` ke
+/// folder home.
+fn resolve(template: &str, prev: &str, vars: &VariableStore) -> Result<PathBuf, String> {
+    let path = render(template, prev, vars)?;
     let rest = match path.strip_prefix('~') {
         Some("") => Some(""),
         Some(rest) => rest.strip_prefix(['/', '\\']),
         None => None,
     };
-    match (rest, directories::BaseDirs::new()) {
+    Ok(match (rest, directories::BaseDirs::new()) {
         (Some(rest), Some(dirs)) => dirs.home_dir().join(rest),
         _ => PathBuf::from(path),
-    }
+    })
 }
 
 /// Menjalankan program langsung (tanpa shell), jadi isi `{{prev.output}}`
@@ -28,17 +30,21 @@ pub fn run_command(
     working_dir: Option<&str>,
     prev: &str,
     timeout_secs: Option<u64>,
+    vars: &VariableStore,
 ) -> Result<String, String> {
+    let rendered_args = args
+        .iter()
+        .map(|arg| render(arg, prev, vars))
+        .collect::<Result<Vec<_>, _>>()?;
+
     let mut process = Command::new(command);
-    process
-        .args(args.iter().map(|arg| render(arg, prev)))
-        .stdin(Stdio::null());
+    process.args(rendered_args).stdin(Stdio::null());
     // Tanpa ini, tiap program memunculkan jendela konsol saat daemon
     // dijalankan oleh aplikasi desktop.
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut process, 0x0800_0000);
     if let Some(dir) = working_dir {
-        process.current_dir(resolve(dir, prev));
+        process.current_dir(resolve(dir, prev, vars)?);
     }
 
     // Grup proses sendiri, supaya anak prosesnya ikut dimatikan saat timeout.
@@ -96,27 +102,39 @@ fn kill_tree(pid: u32) {
 }
 
 /// Output = isi file (harus teks UTF-8).
-pub fn read_file(path: &str, prev: &str) -> Result<String, String> {
-    let path = resolve(path, prev);
+pub fn read_file(path: &str, prev: &str, vars: &VariableStore) -> Result<String, String> {
+    let path = resolve(path, prev, vars)?;
     std::fs::read_to_string(&path).map_err(|e| format!("gagal membaca {}: {e}", path.display()))
 }
 
 /// Menimpa file, membuat folder induk bila belum ada. Output = path file.
-pub fn write_file(path: &str, content: &str, prev: &str) -> Result<String, String> {
-    let path = resolve(path, prev);
+pub fn write_file(
+    path: &str,
+    content: &str,
+    prev: &str,
+    vars: &VariableStore,
+) -> Result<String, String> {
+    let path = resolve(path, prev, vars)?;
+    let rendered_content = render(content, prev, vars)?;
     let fail = |e| format!("gagal menulis {}: {e}", path.display());
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(fail)?;
     }
-    std::fs::write(&path, render(content, prev)).map_err(fail)?;
+    std::fs::write(&path, rendered_content).map_err(fail)?;
     Ok(path.display().to_string())
 }
 
 /// Menambahkan teks ke akhir file, membuat file & folder induk bila belum ada.
 /// Output = path file.
-pub fn append_file(path: &str, content: &str, prev: &str) -> Result<String, String> {
+pub fn append_file(
+    path: &str,
+    content: &str,
+    prev: &str,
+    vars: &VariableStore,
+) -> Result<String, String> {
     use std::io::Write;
-    let path = resolve(path, prev);
+    let path = resolve(path, prev, vars)?;
+    let rendered_content = render(content, prev, vars)?;
     let fail = |e| format!("gagal menambah isi {}: {e}", path.display());
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(fail)?;
@@ -126,16 +144,15 @@ pub fn append_file(path: &str, content: &str, prev: &str) -> Result<String, Stri
         .append(true)
         .open(&path)
         .map_err(fail)?;
-    file.write_all(render(content, prev).as_bytes())
-        .map_err(fail)?;
+    file.write_all(rendered_content.as_bytes()).map_err(fail)?;
     Ok(path.display().to_string())
 }
 
 /// Memindahkan/me-rename file atau folder dari `from` ke `to`.
 /// Membuat folder induk tujuan bila belum ada. Output = path tujuan.
-pub fn move_path(from: &str, to: &str, prev: &str) -> Result<String, String> {
-    let from = resolve(from, prev);
-    let to = resolve(to, prev);
+pub fn move_path(from: &str, to: &str, prev: &str, vars: &VariableStore) -> Result<String, String> {
+    let from = resolve(from, prev, vars)?;
+    let to = resolve(to, prev, vars)?;
     let fail = |e| format!("gagal memindahkan {} ke {}: {e}", from.display(), to.display());
     if let Some(parent) = to.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(fail)?;
@@ -146,9 +163,9 @@ pub fn move_path(from: &str, to: &str, prev: &str) -> Result<String, String> {
 
 /// Menyalin file atau folder (rekursif) dari `from` ke `to`.
 /// Membuat folder induk tujuan bila belum ada. Output = path tujuan.
-pub fn copy_path(from: &str, to: &str, prev: &str) -> Result<String, String> {
-    let from = resolve(from, prev);
-    let to = resolve(to, prev);
+pub fn copy_path(from: &str, to: &str, prev: &str, vars: &VariableStore) -> Result<String, String> {
+    let from = resolve(from, prev, vars)?;
+    let to = resolve(to, prev, vars)?;
     let fail = |e: std::io::Error| format!("gagal menyalin {} ke {}: {e}", from.display(), to.display());
     if let Some(parent) = to.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(fail)?;
@@ -176,8 +193,13 @@ fn copy_dir_recursive(from: &std::path::Path, to: &std::path::Path) -> std::io::
 }
 
 /// Menghapus file atau folder (rekursif). Output = path yang dihapus.
-pub fn delete_path(path: &str, recursive: bool, prev: &str) -> Result<String, String> {
-    let path = resolve(path, prev);
+pub fn delete_path(
+    path: &str,
+    recursive: bool,
+    prev: &str,
+    vars: &VariableStore,
+) -> Result<String, String> {
+    let path = resolve(path, prev, vars)?;
     let fail = |e| format!("gagal menghapus {}: {e}", path.display());
     if path.is_dir() {
         if recursive {
@@ -192,8 +214,13 @@ pub fn delete_path(path: &str, recursive: bool, prev: &str) -> Result<String, St
 }
 
 /// Output = path file (bukan folder) di `path`, urut abjad, satu per baris.
-pub fn list_files(path: &str, pattern: Option<&str>, prev: &str) -> Result<String, String> {
-    let dir = resolve(path, prev);
+pub fn list_files(
+    path: &str,
+    pattern: Option<&str>,
+    prev: &str,
+    vars: &VariableStore,
+) -> Result<String, String> {
+    let dir = resolve(path, prev, vars)?;
     let pattern = pattern
         .map(glob::Pattern::new)
         .transpose()

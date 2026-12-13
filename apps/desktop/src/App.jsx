@@ -19,6 +19,7 @@ import { TEMPLATES } from "./templates";
 import { AlarmBanner } from "./Alerts";
 import Settings from "./Settings";
 import About from "./About";
+import Secrets from "./Secrets";
 import FloatingPanel, { usePanel } from "./FloatingPanel";
 import CommandSearch from "./CommandSearch";
 import Shortcuts from "./Shortcuts";
@@ -1173,7 +1174,7 @@ export default function App() {
   const [pendingId, setPendingId] = useState(undefined);
   const [drawer, setDrawer] = useState(false);
   const [daemonPop, setDaemonPop] = useState(false);
-  const [page, setPage] = useState(null); // "settings" | "about" | null
+  const [page, setPage] = useState(null); // "settings" | "about" | "secrets" | null
   // Membuka atau membuat workflow (termasuk dari drawer) menutup Pengaturan.
   useEffect(() => setPage(null), [currentId]);
   const [daemonBusy, setDaemonBusy] = useState(false);
@@ -1401,6 +1402,10 @@ export default function App() {
           <span>Workflow</span>
         </button>
 
+        <button className={`rail-btn ${page === "secrets" ? "is-active" : ""}`} onClick={() => { setDrawer(false); setPage("secrets"); }} title="Secret: variable global untuk workflow (mis. password SMTP, API key)">
+          <Icon name="key" size={21} />
+          <span>Secret</span>
+        </button>
         <button className={`rail-btn ${page === "settings" ? "is-active" : ""}`} onClick={() => { setDrawer(false); setPage("settings"); }} title="Pengaturan">
           <Icon name="settings" size={21} />
           <span>Pengaturan</span>
@@ -1437,6 +1442,7 @@ export default function App() {
         </header>
         <div className="stage">
           {page === "about" && <About onClose={() => setPage(null)} />}
+          {page === "secrets" && <Secrets onClose={() => setPage(null)} onError={fail} />}
           {page === "settings" && <Settings onClose={() => setPage(null)} onError={fail} onCopyMcp={copyMcp} />}
           {current ? (
             <ReactFlowProvider>

@@ -14,6 +14,7 @@ use flow12d::executor::Execution;
 use flow12d::ipc::{send, Request, Response};
 use flow12d::model::Workflow;
 use flow12d::storage::{data_dir, WorkflowStore};
+use flow12d::variables::{Variable, VariableStore};
 use flow12d::{daemon, mcp, run_log, scheduler, transfer};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -183,6 +184,32 @@ async fn run_workflow(id: Uuid) -> CmdResult<Execution> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Daftar seluruh variable global ("Secret"). Nilai variable secret
+/// TIDAK PERNAH ikut di sini (lihat `Variable::value`) — hanya namanya,
+/// jadi panel UI tidak bisa menampilkan isi secret sama sekali.
+#[tauri::command]
+fn list_variables() -> CmdResult<Vec<Variable>> {
+    VariableStore::new(root()?).list().map_err(|e| e.to_string())
+}
+
+/// Membuat atau memperbarui satu variable. `is_secret: true` menyimpan
+/// `value` ke OS keychain (Keychain/Credential Manager/Secret Service);
+/// sebaliknya `value` tersimpan apa adanya di `variables.json`.
+#[tauri::command]
+fn set_variable(name: String, is_secret: bool, value: String) -> CmdResult<()> {
+    VariableStore::new(root()?)
+        .set(&name, is_secret, &value)
+        .map_err(|e| e.to_string())
+}
+
+/// Menghapus satu variable, termasuk nilainya di keychain kalau secret.
+#[tauri::command]
+fn delete_variable(name: String) -> CmdResult<()> {
+    VariableStore::new(root()?)
+        .delete(&name)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -441,6 +468,9 @@ fn main() {
             check_cron,
             history,
             daemon_running,
+            list_variables,
+            set_variable,
+            delete_variable,
             autostart_enabled,
             set_autostart,
             mcp_config,

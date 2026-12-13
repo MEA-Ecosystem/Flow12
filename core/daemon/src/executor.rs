@@ -6,6 +6,7 @@
 
 use crate::model::{Node, NodeId, NodeKind, QueryFormat as ModelQueryFormat, ValidationError, Workflow, ScriptLanguage};
 use crate::query::QueryFormat;
+use crate::variables::VariableStore;
 use crate::{http, nodes, python, query, script};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -26,10 +27,29 @@ pub trait NodeRunner {
 }
 
 /// Runner bawaan.
-pub struct DefaultRunner;
+///
+/// Membawa [`VariableStore`] sendiri (bukan membukanya di `data_dir()`
+/// setiap kali `run()` dipanggil) supaya:
+/// - satu store dipakai bersama untuk seluruh node dalam satu eksekusi
+///   workflow (bukan baca ulang `variables.json` per node), dan
+/// - test bisa memakai `VariableStore` di folder sementara lewat
+///   [`DefaultRunner::new`], tanpa pernah menyentuh data asli pengguna —
+///   sesuai niat semula modul ini ("dipisah dari engine supaya engine
+///   bisa dites tanpa menyentuh filesystem... ").
+pub struct DefaultRunner {
+    vars: VariableStore,
+}
+
+impl DefaultRunner {
+    pub fn new(vars: VariableStore) -> Self {
+        Self { vars }
+    }
+}
 
 impl NodeRunner for DefaultRunner {
     fn run(&self, node: &Node, prev_output: &str) -> Result<Outcome, String> {
+        let vars = &self.vars;
+
         let mut next = node.next.clone();
         let output = match &node.kind {
             // Trigger meneruskan input dari pemicunya.
@@ -41,7 +61,7 @@ impl NodeRunner for DefaultRunner {
                 method,
                 headers,
                 body,
-            } => http::request(url, *method, headers, body.as_deref(), prev_output)?,
+            } => http::request(url, *method, headers, body.as_deref(), prev_output, vars)?,
             NodeKind::RunShellCommand {
                 command,
                 args,
@@ -52,28 +72,29 @@ impl NodeRunner for DefaultRunner {
                 working_dir.as_deref(),
                 prev_output,
                 node.run.timeout_secs,
+                vars,
             )?,
-            NodeKind::ReadFile { path } => nodes::read_file(path, prev_output)?,
+            NodeKind::ReadFile { path } => nodes::read_file(path, prev_output, vars)?,
             NodeKind::WriteFile { path, content } => {
-                nodes::write_file(path, content, prev_output)?
+                nodes::write_file(path, content, prev_output, vars)?
             }
             NodeKind::ListFiles { path, pattern } => {
-                nodes::list_files(path, pattern.as_deref(), prev_output)?
+                nodes::list_files(path, pattern.as_deref(), prev_output, vars)?
             }
             NodeKind::AppendFile { path, content } => {
-                nodes::append_file(path, content, prev_output)?
+                nodes::append_file(path, content, prev_output, vars)?
             }
-            NodeKind::MoveFile { from, to } => nodes::move_path(from, to, prev_output)?,
-            NodeKind::CopyFile { from, to } => nodes::copy_path(from, to, prev_output)?,
+            NodeKind::MoveFile { from, to } => nodes::move_path(from, to, prev_output, vars)?,
+            NodeKind::CopyFile { from, to } => nodes::copy_path(from, to, prev_output, vars)?,
             NodeKind::DeleteFile { path, recursive } => {
-                nodes::delete_path(path, *recursive, prev_output)?
+                nodes::delete_path(path, *recursive, prev_output, vars)?
             }
             NodeKind::Query { path, format } => {
                 let format = match format {
                     ModelQueryFormat::Json => QueryFormat::Json,
                     ModelQueryFormat::Csv => QueryFormat::Csv,
                 };
-                query::query(format, path, prev_output)?
+                query::query(format, path, prev_output, vars)?
             }
             // Condition hanya memilih cabang; datanya diteruskan utuh.
             NodeKind::Condition {
@@ -100,9 +121,36 @@ impl NodeRunner for DefaultRunner {
     }
 }
 
-/// Mengganti `{{prev.output}}` dengan output node sebelumnya.
-pub fn render(template: &str, prev_output: &str) -> String {
-    template.replace("{{prev.output}}", prev_output)
+/// Mengganti `{{prev.output}}` dengan output node sebelumnya, dan
+/// `{{var.NAMA}}` dengan nilai variable global bernama `NAMA` (lihat
+/// modul `variables`). Gagal (bukan diam-diam dikosongkan) kalau
+/// `{{var.NAMA}}` dipakai tapi `NAMA` tidak terdaftar atau gagal diakses
+/// (mis. keychain OS tidak bisa dibuka) — supaya typo nama variable
+/// ketahuan saat workflow jalan, bukan lolos dengan isi kosong.
+pub fn render(template: &str, prev_output: &str, vars: &VariableStore) -> Result<String, String> {
+    let with_prev = template.replace("{{prev.output}}", prev_output);
+
+    let mut result = String::with_capacity(with_prev.len());
+    let mut rest = with_prev.as_str();
+    while let Some(start) = rest.find("{{var.") {
+        result.push_str(&rest[..start]);
+        let after_marker = &rest[start + "{{var.".len()..];
+        let Some(end) = after_marker.find("}}") else {
+            // Tidak ada `}}` penutup: sisanya bukan placeholder, salin apa adanya.
+            result.push_str(&rest[start..]);
+            rest = "";
+            break;
+        };
+        let name = &after_marker[..end];
+        let value = vars
+            .resolve(name)
+            .map_err(|e| format!("gagal membaca {{{{var.{name}}}}}: {e}"))?;
+        result.push_str(&value);
+        rest = &after_marker[end + "}}".len()..];
+    }
+    result.push_str(rest);
+
+    Ok(result)
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -272,7 +320,49 @@ mod tests {
     }
 
     #[test]
-    fn render_mengganti_placeholder() {
-        assert_eq!(render("halo {{prev.output}}!", "dunia"), "halo dunia!");
+    fn render_mengganti_placeholder_prev() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vars = VariableStore::new(tmp.path());
+        assert_eq!(
+            render("halo {{prev.output}}!", "dunia", &vars).unwrap(),
+            "halo dunia!"
+        );
+    }
+
+    #[test]
+    fn render_mengganti_placeholder_variable_plaintext() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vars = VariableStore::new(tmp.path());
+        vars.set("CHAT_ID", false, "12345").unwrap();
+        assert_eq!(
+            render("id: {{var.CHAT_ID}}", "", &vars).unwrap(),
+            "id: 12345"
+        );
+    }
+
+    #[test]
+    fn render_variable_campur_dengan_prev() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vars = VariableStore::new(tmp.path());
+        vars.set("HOST", false, "example.com").unwrap();
+        assert_eq!(
+            render("https://{{var.HOST}}/{{prev.output}}", "api/v1", &vars).unwrap(),
+            "https://example.com/api/v1"
+        );
+    }
+
+    #[test]
+    fn render_variable_tidak_terdaftar_gagal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vars = VariableStore::new(tmp.path());
+        let err = render("{{var.TIDAK_ADA}}", "", &vars).unwrap_err();
+        assert!(err.contains("TIDAK_ADA"), "pesan error harus menyebut nama variable: {err}");
+    }
+
+    #[test]
+    fn render_tanpa_placeholder_apa_pun() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vars = VariableStore::new(tmp.path());
+        assert_eq!(render("teks biasa saja", "x", &vars).unwrap(), "teks biasa saja");
     }
 }

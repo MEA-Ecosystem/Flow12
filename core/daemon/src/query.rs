@@ -2,6 +2,7 @@
 //! terstruktur tanpa perlu menulis expression JS/Python.
 
 use crate::executor::render;
+use crate::variables::VariableStore;
 use serde_json::Value;
 
 /// Bahasa jalur yang dipakai node Query.
@@ -20,8 +21,13 @@ pub enum QueryFormat {
 /// baris 0 dianggap header dan dilewati secara otomatis kecuali `path`
 /// memakai nama kolom, contoh `1.nama_kolom` atau `1.2`. Baris pertama
 /// (index data, bukan termasuk header) adalah 0.
-pub fn query(format: QueryFormat, path: &str, prev: &str) -> Result<String, String> {
-    let path = render(path, prev);
+pub fn query(
+    format: QueryFormat,
+    path: &str,
+    prev: &str,
+    vars: &VariableStore,
+) -> Result<String, String> {
+    let path = render(path, prev, vars)?;
     match format {
         QueryFormat::Json => query_json(&path, prev),
         QueryFormat::Csv => query_csv(&path, prev),
