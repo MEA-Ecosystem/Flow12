@@ -134,7 +134,7 @@ fn call(root: &Path, name: &str, arguments: &Value) -> Result<String, String> {
                 match send(root, &Request::Run { id }).map_err(|e| e.to_string())? {
                     Response::Run { execution } => execution,
                     Response::Error { message } => return Err(message),
-                    Response::Ok => return Err("balasan daemon tidak dikenal".to_string()),
+                    _ => return Err("balasan daemon tidak dikenal".to_string()),
                 }
             } else {
                 let run = execute(&workflow, &DefaultRunner).map_err(|e| e.to_string())?;

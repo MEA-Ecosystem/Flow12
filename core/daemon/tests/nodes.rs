@@ -19,6 +19,7 @@ fn jalankan(kinds: Vec<NodeKind>) -> Execution {
                 kind,
                 next: None,
                 position: NodePosition { x: 0.0, y: 0.0 },
+                run: Default::default(),
             },
         );
         last = id;
@@ -127,4 +128,25 @@ fn file_tidak_ada_dianggap_gagal() {
         path: teks(&tmp.path().join("tidak-ada")),
     }]);
     assert_eq!(run.status, Status::Failed);
+}
+
+#[cfg(unix)]
+#[test]
+fn perintah_macet_dihentikan_dan_dicoba_ulang() {
+    let mut wf = Workflow::new_empty("Tes");
+    let node = wf.nodes.get_mut(&wf.entry_node).unwrap();
+    node.kind = NodeKind::RunShellCommand {
+        command: "sh".into(),
+        args: vec!["-c".into(), "sleep 30".into()],
+        working_dir: None,
+    };
+    node.run.timeout_secs = Some(1);
+    node.run.retries = 1;
+
+    let started = std::time::Instant::now();
+    let run = execute(&wf, &DefaultRunner).unwrap();
+    assert_eq!(run.status, Status::Failed);
+    assert!(run.steps[0].output.contains("batas waktu"));
+    assert!(run.steps[0].output.contains("dicoba ulang 1 kali"));
+    assert!(started.elapsed().as_secs() < 15);
 }

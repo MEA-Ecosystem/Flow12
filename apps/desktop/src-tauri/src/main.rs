@@ -7,6 +7,7 @@
 //! daemon lewat IPC. Daemon adalah proses terpisah: file program yang sama,
 //! dijalankan dengan argumen `--daemon`.
 
+use flow12d::alert;
 use flow12d::executor::Execution;
 use flow12d::ipc::{send, Request, Response};
 use flow12d::model::Workflow;
@@ -172,8 +173,47 @@ async fn run_workflow(id: Uuid) -> CmdResult<Execution> {
         match send(&root()?, &Request::Run { id }).map_err(|e| e.to_string())? {
             Response::Run { execution } => Ok(execution),
             Response::Error { message } => Err(message),
-            Response::Ok => Err("balasan daemon tidak dikenal".into()),
+            _ => Err("balasan daemon tidak dikenal".into()),
         }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn get_alerts() -> CmdResult<alert::Settings> {
+    Ok(alert::load(&root()?))
+}
+
+#[tauri::command]
+fn set_alerts(settings: alert::Settings) -> CmdResult<()> {
+    alert::save(&root()?, &settings).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn alarm_ringing() -> bool {
+    root().is_ok_and(|root| {
+        matches!(
+            send(&root, &Request::Alarm),
+            Ok(Response::Alarm { ringing: true })
+        )
+    })
+}
+
+#[tauri::command]
+fn silence_alarm() -> CmdResult<()> {
+    send(&root()?, &Request::Silence)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn test_alert() -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(|| {
+        spawn_daemon()?;
+        send(&root()?, &Request::TestAlert)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -220,6 +260,11 @@ fn main() {
             start_daemon,
             stop_daemon,
             run_workflow,
+            get_alerts,
+            set_alerts,
+            alarm_ringing,
+            silence_alarm,
+            test_alert,
         ])
         .run(tauri::generate_context!())
         .expect("gagal menjalankan Flow12");

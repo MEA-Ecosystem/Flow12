@@ -4,6 +4,7 @@
 //! bagaimana crate ini (sebagai proses independen) berkomunikasi
 //! dengan UI (`apps/desktop`) lewat IPC lokal.
 
+pub mod alert;
 pub mod daemon;
 pub mod executor;
 pub mod http;

@@ -16,6 +16,7 @@ import { KINDS, PALETTE, TRIGGERS } from "./kinds";
 import StepNode from "./StepNode";
 import Inspector from "./Inspector";
 import { TEMPLATES } from "./templates";
+import { AlarmBanner, AlertSettings } from "./Alerts";
 import FloatingPanel, { usePanel } from "./FloatingPanel";
 import CommandSearch from "./CommandSearch";
 import Shortcuts from "./Shortcuts";
@@ -235,7 +236,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
     if (!selected || selected.data.isEntry) return;
     pushHistory();
     const copy = newNode(selected.data.form.type, { x: selected.position.x + 40, y: selected.position.y + 120 });
-    copy.data = { ...copy.data, label: selected.data.label, form: { ...selected.data.form } };
+    copy.data = { ...copy.data, run: { ...selected.data.run }, label: selected.data.label, form: { ...selected.data.form } };
     setNodes((all) => [...all.map((n) => ({ ...n, selected: false })), { ...copy, selected: true }]);
     touch();
   };
@@ -1537,6 +1538,7 @@ export default function App() {
               <input type="checkbox" checked={autostart === true} disabled={autostart === null} onChange={(e) => toggleAutostart(e.target.checked)} />
               Nyalakan otomatis saat login
             </label>
+            <AlertSettings onError={fail} />
             <button className="btn btn-small daemon-mcp" onClick={copyMcp}>
               Salin konfigurasi MCP (untuk asisten AI)
             </button>
@@ -1554,6 +1556,7 @@ export default function App() {
         </div>
       )}
 
+      <AlarmBanner />
       <Shortcuts open={shortcuts} onClose={() => setShortcuts(false)} />
     </div>
   );

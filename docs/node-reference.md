@@ -31,10 +31,11 @@ Node yang memulai eksekusi sebuah workflow. Setiap workflow harus diawali dengan
 
 ## Perilaku Node
 
+- Tiap node bisa diulang saat gagal (`retries`, maksimal 10, jeda 2, 4, 6 detik dan seterusnya). Hati-hati untuk aksi yang tidak aman diulang, misalnya kirim data lewat POST.
 - Node berjalan berurutan. Kalau satu node gagal, eksekusi berhenti.
 - `{{prev.output}}` berlaku di argumen dan folder kerja Shell Command, path dan konten node file, serta URL, header, dan body HTTP.
 - Awalan `~` pada path dibuka ke folder home.
-- **Shell Command** menjalankan program langsung tanpa shell. Untuk pipe atau perintah bawaan pakai `sh -c` / `cmd /C`, dan jangan sisipkan `{{prev.output}}` ke dalam skripnya. Belum ada batas waktu.
+- **Shell Command** menjalankan program langsung tanpa shell. Untuk pipe atau perintah bawaan pakai `sh -c` / `cmd /C`, dan jangan sisipkan `{{prev.output}}` ke dalam skripnya. Batas waktu opsional (`timeout_secs`); kalau lewat, proses beserta anaknya dimatikan.
 - **Write File** menimpa file lama dan membuat folder induk.
 - **HTTP Request** punya batas waktu 30 detik.
 - **Condition** dan **Transform** menyediakan `prev` (teks) dan `json` (hasil parse, atau `null`). Condition harus menghasilkan boolean dan meneruskan data apa adanya. Hasil Transform selain string diubah jadi JSON. Putaran JavaScript dibatasi 1.000.000 kali.

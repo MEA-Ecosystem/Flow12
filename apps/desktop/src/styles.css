@@ -631,3 +631,7 @@ body.resizing { cursor: ns-resize; user-select: none; }
 .lib-item:disabled { opacity: 0.45; cursor: not-allowed; }
 .lib-item:disabled:hover { background: transparent; border-color: transparent; }
 .soon { margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-style: normal; font-size: 10.5px; font-weight: 700; background: var(--c-surface); border: 1px solid var(--c-border); color: var(--c-text-muted); }
+
+.alert-settings { grid-column: 1 / -1; display: grid; gap: 8px; }
+.alert-settings label { display: grid; gap: 4px; font-size: 12px; }
+.alarm-banner { top: 16px; bottom: auto; z-index: 100; }

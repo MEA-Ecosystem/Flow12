@@ -63,6 +63,7 @@ impl Workflow {
                 kind: NodeKind::TriggerManual,
                 next: None,
                 position: NodePosition { x: 0.0, y: 0.0 },
+                run: Default::default(),
             },
         );
 
@@ -172,6 +173,10 @@ pub struct Node {
     pub next: Option<NodeId>,
 
     pub position: NodePosition,
+
+    #[serde(flatten)]
+
+    pub run: RunOptions,
 }
 
 impl Node {
@@ -195,6 +200,17 @@ impl Node {
         }
         ids
     }
+}
+
+/// Batas waktu dan coba ulang per node.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RunOptions {
+    /// Hanya untuk Shell Command. Kosong = tanpa batas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<u64>,
+    /// Jumlah percobaan ulang setelah gagal (maksimal 10).
+    #[serde(default)]
+    pub retries: u8,
 }
 
 /// Seluruh jenis node yang didukung Flow12 v1.
@@ -363,6 +379,7 @@ mod tests {
                 },
                 next: None,
                 position: NodePosition { x: 0.0, y: 0.0 },
+                run: Default::default(),
             },
         );
         let entry_id = wf.entry_node.clone();

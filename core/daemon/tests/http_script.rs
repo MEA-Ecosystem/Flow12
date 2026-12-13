@@ -13,6 +13,7 @@ fn node(id: &str, kind: NodeKind, next: Option<&str>) -> (String, Node) {
         kind,
         next: next.map(String::from),
         position: NodePosition { x: 0.0, y: 0.0 },
+        run: Default::default(),
     };
     (id.into(), node)
 }

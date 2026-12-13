@@ -7,6 +7,9 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 ## [Unreleased]
 
 ### Ditambahkan
+- Peringatan saat workflow otomatis gagal: notifikasi, alarm berulang, dan perintah kustom
+- Batas waktu opsional untuk node Shell Command
+- Coba ulang otomatis per node
 - Server MCP lokal (stdio) supaya asisten AI bisa melihat dan menjalankan workflow aktif
 - Node Transform bisa memakai Python 3 (opsional)
 - Pilihan menyalakan daemon otomatis saat login

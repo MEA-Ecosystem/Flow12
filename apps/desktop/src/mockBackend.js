@@ -51,6 +51,14 @@ export default async function call(name, args) {
     }
     case "history":
       return runs.get(args.id) || [];
+    case "get_alerts":
+      return { mode: "notify", alarm_minutes: 5, command: "" };
+    case "set_alerts":
+    case "test_alert":
+    case "silence_alarm":
+      return null;
+    case "alarm_ringing":
+      return false;
     case "autostart_enabled":
       return autostart;
     case "set_autostart":

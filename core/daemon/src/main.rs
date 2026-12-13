@@ -5,10 +5,12 @@
 //!   flow12d new <nama>   buat workflow kosong
 //!   flow12d run <id>     jalankan satu workflow
 //!   flow12d daemon       jalankan jadwal & pantau file sampai dihentikan
+//!   flow12d alarm test|off  coba atau matikan alarm di daemon
 //!   flow12d mcp          server MCP lewat stdio untuk asisten AI
 
 use anyhow::{bail, Context};
 use flow12d::executor::{execute, DefaultRunner, Execution, Status};
+use flow12d::ipc::{send, Request};
 use flow12d::{daemon, mcp};
 use flow12d::model::Workflow;
 use flow12d::storage::{data_dir, WorkflowStore};
@@ -49,8 +51,16 @@ fn main() -> anyhow::Result<()> {
             println!("flow12d berjalan, tekan Ctrl+C untuk berhenti");
             daemon::serve(&root)?;
         }
+        ["alarm", action @ ("test" | "off")] => {
+            let request = if *action == "test" {
+                Request::TestAlert
+            } else {
+                Request::Silence
+            };
+            send(&root, &request).context("daemon tidak aktif")?;
+        }
         ["mcp"] => mcp::serve(&root, std::io::stdin().lock(), std::io::stdout().lock())?,
-        _ => bail!("pemakaian: flow12d [new <nama> | run <id> | daemon | mcp]"),
+        _ => bail!("pemakaian: flow12d [new <nama> | run <id> | daemon | alarm test|off | mcp]"),
     }
 
     Ok(())

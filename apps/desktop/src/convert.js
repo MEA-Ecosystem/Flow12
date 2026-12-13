@@ -76,6 +76,7 @@ export function toFlow(workflow) {
       data: {
         label: node.label,
         form: toForm(node.kind),
+        run: { retries: node.retries ?? 0, timeout_secs: node.timeout_secs },
         isEntry: node.id === workflow.entry_node,
       },
     });
@@ -108,6 +109,7 @@ export function toWorkflow(base, nodes, edges) {
       label: node.data.label,
       kind: fromForm(node.data.form, links),
       next: node.data.form.type === "Condition" ? null : (links.out ?? null),
+      ...node.data.run,
       position: { x: Math.round(node.position.x), y: Math.round(node.position.y) },
     };
   }

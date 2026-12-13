@@ -19,6 +19,7 @@ Target: automasi harian yang nyata (bukan sekadar demo), 100% lokal.
 
 - [x] Transform/Expression node: tambah dukungan Python (via subprocess, opsional)
 - [x] Auto-start daemon saat OS boot (opsional, user-configurable)
+- [x] Peringatan saat gagal (notifikasi, alarm, perintah kustom), batas waktu Shell Command, dan coba ulang per node
 - [ ] Node tambahan sesuai kebutuhan komunitas (lihat issue dengan label `node-request`)
 - [x] Import/export workflow sebagai file tunggal untuk sharing antar pengguna (file `.json`)
 

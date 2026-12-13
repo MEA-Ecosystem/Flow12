@@ -45,7 +45,13 @@ impl NodeRunner for DefaultRunner {
                 command,
                 args,
                 working_dir,
-            } => nodes::run_command(command, args, working_dir.as_deref(), prev_output)?,
+            } => nodes::run_command(
+                command,
+                args,
+                working_dir.as_deref(),
+                prev_output,
+                node.run.timeout_secs,
+            )?,
             NodeKind::ReadFile { path } => nodes::read_file(path, prev_output)?,
             NodeKind::WriteFile { path, content } => {
                 nodes::write_file(path, content, prev_output)?
@@ -111,6 +117,23 @@ pub struct Execution {
     pub steps: Vec<Step>,
 }
 
+/// Mengulang node yang gagal, dengan jeda 2, 4, 6, ... detik.
+fn run_with_retry(runner: &dyn NodeRunner, node: &Node, prev: &str) -> Result<Outcome, String> {
+    let retries = node.run.retries.min(10);
+    let mut result = runner.run(node, prev);
+    for attempt in 1..=retries {
+        if result.is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2 * u64::from(attempt)));
+        result = runner.run(node, prev);
+    }
+    result.map_err(|e| match retries {
+        0 => e,
+        n => format!("{e} (sudah dicoba ulang {n} kali)"),
+    })
+}
+
 /// Menjalankan workflow. Error hanya untuk workflow yang tidak valid;
 /// node yang gagal tercatat di [`Execution`] dengan status `Failed`.
 pub fn execute(
@@ -142,7 +165,7 @@ pub fn execute_with(
     // Aman dari loop tanpa henti: `validate` sudah menolak alur berputar.
     while let Some(id) = current {
         let node = &workflow.nodes[&id];
-        let (status, output) = match runner.run(node, &prev_output) {
+        let (status, output) = match run_with_retry(runner, node, &prev_output) {
             Ok(outcome) => {
                 current = outcome.next;
                 prev_output = outcome.output.clone();
@@ -199,6 +222,7 @@ mod tests {
                     kind: NodeKind::TriggerManual,
                     next: (i + 1 < labels.len()).then(|| (i + 1).to_string()),
                     position: NodePosition { x: 0.0, y: 0.0 },
+                    run: Default::default(),
                 },
             );
         }

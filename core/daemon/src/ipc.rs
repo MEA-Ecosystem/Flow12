@@ -14,12 +14,17 @@ pub enum Request {
     Ping,
     Run { id: Uuid },
     Stop,
+    /// Apakah alarm sedang berbunyi.
+    Alarm,
+    Silence,
+    TestAlert,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Response {
     Ok,
+    Alarm { ringing: bool },
     Run { execution: Execution },
     Error { message: String },
 }

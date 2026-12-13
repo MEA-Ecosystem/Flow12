@@ -59,3 +59,21 @@ Aplikasi AI yang mendukung server MCP lokal (misalnya Claude Desktop) bisa melih
 Hanya workflow **aktif** yang bisa dijalankan AI. Output workflow yang dijalankan ikut terkirim ke layanan AI tersebut, jadi perhatikan kalau isinya rahasia.
 
 AI berbasis web (claude.ai, ChatGPT) belum bisa terhubung: mereka butuh server MCP dengan URL publik.
+
+## Peringatan saat workflow gagal
+
+Buka panel status daemon, lalu pilih **Diam**, **Notifikasi saja**, atau **Alarm + notifikasi**. Alarm berbunyi sampai dimatikan atau sampai batas menitnya. Tekan **Tes peringatan** untuk mencoba. Peringatan hanya untuk jadwal dan pantau file; run manual hasilnya sudah terlihat di layar.
+
+**Server tanpa layar:** notifikasi tidak akan terlihat dan alarm butuh speaker. Isi **Perintah tambahan**, yang menerima `FLOW12_WORKFLOW` dan `FLOW12_ERROR`. Contoh (Linux/macOS, ganti topiknya):
+
+```bash
+curl -d "$FLOW12_WORKFLOW: $FLOW12_ERROR" https://ntfy.sh/topik-rahasiamu
+```
+
+Layanan luar akan menerima pesan error itu. Tanpa UI, atur lewat `alerts.json` di folder data:
+
+```json
+{ "mode": "off", "alarm_minutes": 5, "command": "..." }
+```
+
+`flow12d alarm test` mencoba peringatan, `flow12d alarm off` mematikan alarm. Di Linux, notifikasi butuh `notify-send` dan alarm butuh `paplay` atau `aplay`.

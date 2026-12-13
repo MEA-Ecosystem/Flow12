@@ -1,6 +1,7 @@
 //! Loop daemon: jadwal, pantau file, dan permintaan IPC dari UI.
 
-use crate::executor::{execute, execute_with, DefaultRunner, Execution};
+use crate::alert;
+use crate::executor::{execute, execute_with, DefaultRunner, Execution, Status};
 use crate::ipc::{self, Request, Response};
 use crate::run_log;
 use crate::scheduler::Scheduler;
@@ -31,13 +32,23 @@ pub fn serve(root: &Path) -> anyhow::Result<()> {
     while !stop.load(Ordering::SeqCst) {
         let (done, still): (Vec<_>, Vec<_>) = running
             .into_iter()
-            .partition(|(_, handle): &(Uuid, thread::JoinHandle<_>)| handle.is_finished());
+            .partition(|(_, _, handle): &(Uuid, String, thread::JoinHandle<_>)| {
+                handle.is_finished()
+            });
         running = still;
-        for (id, handle) in done {
+        for (id, name, handle) in done {
             match handle.join() {
-                Ok(Ok(run)) => record(root, &run),
-                Ok(Err(e)) => eprintln!("workflow {id} tidak valid: {e}"),
-                Err(_) => eprintln!("workflow {id} berhenti tidak wajar"),
+                Ok(Ok(run)) => {
+                    record(root, &run);
+                    if run.status == Status::Failed {
+                        let error = run.steps.last().map_or_else(String::new, |s| {
+                            format!("{}: {}", s.label, s.output)
+                        });
+                        alert::fire(root, &name, &error);
+                    }
+                }
+                Ok(Err(e)) => alert::fire(root, &name, &format!("workflow tidak valid: {e}")),
+                Err(_) => alert::fire(root, &name, "workflow berhenti tidak wajar"),
             }
             scheduler.finished(id);
         }
@@ -45,9 +56,10 @@ pub fn serve(root: &Path) -> anyhow::Result<()> {
         // Dimuat ulang tiap putaran supaya perubahan workflow langsung berlaku.
         for job in scheduler.tick(&store.load_all()?, Local::now()) {
             let id = job.workflow.id;
+            let name = job.workflow.name.clone();
             let handle =
                 thread::spawn(move || execute_with(&job.workflow, &DefaultRunner, &job.input));
-            running.push((id, handle));
+            running.push((id, name, handle));
         }
         thread::sleep(TICK);
     }
@@ -64,6 +76,17 @@ pub fn record(root: &Path, run: &Execution) {
 fn answer(root: &Path, stop: &AtomicBool, request: Request) -> Response {
     match request {
         Request::Ping => Response::Ok,
+        Request::Alarm => Response::Alarm {
+            ringing: alert::ringing(),
+        },
+        Request::Silence => {
+            alert::silence();
+            Response::Ok
+        }
+        Request::TestAlert => {
+            alert::fire(root, "Tes peringatan", "Ini hanya percobaan.");
+            Response::Ok
+        }
         Request::Stop => {
             stop.store(true, Ordering::SeqCst);
             Response::Ok

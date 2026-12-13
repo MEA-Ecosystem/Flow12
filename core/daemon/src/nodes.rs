@@ -3,6 +3,7 @@
 use crate::executor::render;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 /// Mengisi `{{prev.output}}` lalu membuka awalan `~` ke folder home.
 fn resolve(template: &str, prev: &str) -> PathBuf {
@@ -26,6 +27,7 @@ pub fn run_command(
     args: &[String],
     working_dir: Option<&str>,
     prev: &str,
+    timeout_secs: Option<u64>,
 ) -> Result<String, String> {
     let mut process = Command::new(command);
     process
@@ -39,9 +41,31 @@ pub fn run_command(
         process.current_dir(resolve(dir, prev));
     }
 
-    let result = process
-        .output()
-        .map_err(|e| format!("gagal menjalankan '{command}': {e}"))?;
+    // Grup proses sendiri, supaya anak prosesnya ikut dimatikan saat timeout.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut process, 0);
+
+    let fail = |e| format!("gagal menjalankan '{command}': {e}");
+    let result = match timeout_secs.filter(|secs| *secs > 0) {
+        None => process.output().map_err(fail)?,
+        Some(secs) => {
+            let child = process
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(fail)?;
+            let pid = child.id();
+            let (send, receive) = std::sync::mpsc::channel();
+            std::thread::spawn(move || send.send(child.wait_with_output()));
+            match receive.recv_timeout(Duration::from_secs(secs)) {
+                Ok(result) => result.map_err(fail)?,
+                Err(_) => {
+                    kill_tree(pid);
+                    return Err(format!("'{command}' melewati batas waktu {secs} detik"));
+                }
+            }
+        }
+    };
 
     if !result.status.success() {
         return Err(format!(
@@ -53,6 +77,22 @@ pub fn run_command(
     Ok(String::from_utf8_lossy(&result.stdout)
         .trim_end_matches(['\r', '\n'])
         .to_string())
+}
+
+fn kill_tree(pid: u32) {
+    #[cfg(unix)]
+    let result = Command::new("kill")
+        .args(["-KILL", "--", &format!("-{pid}")])
+        .status();
+    #[cfg(windows)]
+    let result = {
+        let mut kill = Command::new("taskkill");
+        std::os::windows::process::CommandExt::creation_flags(&mut kill, 0x0800_0000);
+        kill.args(["/T", "/F", "/PID", &pid.to_string()]).status()
+    };
+    if let Err(e) = result {
+        eprintln!("gagal menghentikan proses {pid}: {e}");
+    }
 }
 
 /// Output = isi file (harus teks UTF-8).

@@ -118,6 +118,18 @@ export default function Inspector({ node, onChange, onRetype, step }) {
           <Field label="Nama node">
             <input value={node.data.label} onChange={(e) => onChange({ label: e.target.value })} />
           </Field>
+          {!node.data.isEntry && (
+            <Field label="Coba ulang kalau gagal" hint="0 sampai 10 kali, jedanya makin lama.">
+              <input type="number" min="0" max="10" value={node.data.run?.retries ?? 0}
+                onChange={(e) => onChange({ run: { ...node.data.run, retries: Math.min(10, Math.max(0, Number(e.target.value) || 0)) } })} />
+            </Field>
+          )}
+          {form.type === "RunShellCommand" && (
+            <Field label="Batas waktu (detik)" hint="Kosong berarti tanpa batas.">
+              <input type="number" min="1" value={node.data.run?.timeout_secs ?? ""}
+                onChange={(e) => onChange({ run: { ...node.data.run, timeout_secs: Number(e.target.value) > 0 ? Math.floor(Number(e.target.value)) : undefined } })} />
+            </Field>
+          )}
 
           {node.data.isEntry && (
             <Field label="Pemicu">
