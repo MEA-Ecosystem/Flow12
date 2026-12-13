@@ -7,10 +7,10 @@
 **Automasi workflow visual yang jalan 100% di perangkatmu sendiri — tanpa server, tanpa cloud.**
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
-[![Build Status](https://img.shields.io/github/actions/workflow/status/mea-ecosystem/flow12/build.yml?branch=main)](.github/workflows/build.yml)
-[![Latest Release](https://img.shields.io/github/v/release/mea-ecosystem/flow12)](https://github.com/mea-ecosystem/flow12/releases/latest)
+[![Build Status](https://img.shields.io/github/actions/workflow/status/evanalmunawar/Flow12/build.yml?branch=main)](.github/workflows/build.yml)
+[![Latest Release](https://img.shields.io/github/v/release/evanalmunawar/Flow12)](https://github.com/evanalmunawar/Flow12/releases/latest)
 
-[**⬇ Unduh Flow12**](https://github.com/mea-ecosystem/flow12/releases/latest) · [Dokumentasi](docs/README.md) · [Laporkan Bug](.github/ISSUE_TEMPLATE/bug_report.md) · [Roadmap](docs/roadmap.md)
+[**⬇ Unduh Flow12**](https://github.com/evanalmunawar/Flow12/releases/latest) · [Dokumentasi](docs/README.md) · [Laporkan Bug](.github/ISSUE_TEMPLATE/bug_report.md) · [Roadmap](docs/roadmap.md)
 
 </div>
 
@@ -35,9 +35,9 @@ Flow yang biasanya butuh script custom, sekarang disusun lewat node yang tinggal
 
 ## Status
 
-Masih tahap awal (versi 0.1). Daemon sudah lengkap (semua node, jadwal cron, pantau file, log), dan aplikasi desktop versi pertama sudah ada: kanvas drag-and-drop, jalankan workflow, riwayat eksekusi. Daemon bisa diatur menyala saat login. Ada ikon tray. Belum ada log real-time, maupun installer rilis resmi.
+Masih tahap awal (seri 0.x). Daemon dan aplikasi desktop sudah jalan: kanvas drag-and-drop, jadwal cron, pantau file, riwayat eksekusi, peringatan saat gagal, ikon tray, dan nyala otomatis saat login. Belum ada log real-time.
 
-**Mencoba installer dari CI:** buka tab *Actions* di GitHub, pilih run terbaru, lalu unduh dari bagian *Artifacts* (`.deb` untuk Linux, `.exe` untuk Windows, `.dmg` untuk macOS). Installer belum ditandatangani, jadi Windows (SmartScreen) dan macOS (Gatekeeper) akan memberi peringatan.
+Installer ada di halaman [Releases](https://github.com/evanalmunawar/Flow12/releases). Kalau halaman itu masih kosong, ambil dari tab *Actions*: pilih run **Build & Test** terbaru, lalu unduh dari bagian *Artifacts*. Installer belum ditandatangani, jadi Windows (SmartScreen) dan macOS (Gatekeeper) akan memberi peringatan.
 
 Baru mulai? Baca [panduan memulai](docs/getting-started.md).
 
@@ -51,14 +51,17 @@ cargo run -p flow12d -- daemon         # jalankan jadwal & pantau file
 cd apps/desktop && pnpm install && pnpm tauri dev   # aplikasi desktop
 ```
 
-## Fitur Utama (target v1)
+## Fitur Utama
 
-- 🖱️ **Kanvas drag-and-drop** — susun workflow tanpa nulis kode berulang
-- 🔄 **Jalan di background** — daemon terpisah, tetap aktif walau window ditutup
-- ⏰ **Trigger fleksibel** — manual, jadwal (cron), atau pantau perubahan file/folder
-- 🧩 **Node dasar siap pakai** — HTTP Request, Run Shell Command, Baca/Tulis File, Transform (JS), Condition
-- 📜 **Log eksekusi jelas** — tau persis kapan workflow jalan, berhasil, atau gagal
-- 🗂️ **Workflow tersimpan sebagai file lokal** — gampang di-backup, di-share, atau di-commit ke git
+- 🖱️ **Kanvas drag-and-drop**: susun workflow tanpa nulis kode berulang
+- 🔄 **Jalan di background**: daemon terpisah, tetap aktif walau jendela ditutup
+- ⏰ **Pemicu fleksibel**: manual, jadwal (cron), atau pantau perubahan file/folder
+- 🧩 **Node siap pakai**: HTTP Request, Shell Command, Baca/Tulis File, Transform (JS), Condition
+- 🔔 **Peringatan saat gagal**: notifikasi, alarm, atau perintah sendiri (misalnya kirim ke HP)
+- ⏱️ **Tahan gangguan**: coba ulang per node dan batas waktu Shell Command
+- 🖥️ **Ikon tray (opsional)**: lihat status daemon dan jalankan workflow tanpa buka aplikasi
+- 📜 **Riwayat eksekusi**: tahu kapan workflow jalan, berhasil, atau gagal
+- 🗂️ **Workflow berupa file lokal**: gampang di-backup, dibagikan, atau di-commit ke git
 
 Lihat rencana fitur selanjutnya (termasuk integrasi AI agent via MCP) di [docs/roadmap.md](docs/roadmap.md).
 
@@ -66,22 +69,20 @@ Lihat rencana fitur selanjutnya (termasuk integrasi AI agent via MCP) di [docs/r
 
 ## Unduh
 
-> Belum ada rilis. Tabel ini rencana format installer setelah aplikasi desktop selesai.
-
-| Platform | Unduhan |
+| Platform | Format installer |
 |---|---|
-| Windows | [Flow12-Setup.exe](https://github.com/mea-ecosystem/flow12/releases/latest) |
-| macOS | [Flow12.dmg](https://github.com/mea-ecosystem/flow12/releases/latest) |
-| Linux | [Flow12.AppImage](https://github.com/mea-ecosystem/flow12/releases/latest) / [.deb](https://github.com/mea-ecosystem/flow12/releases/latest) |
+| Windows | `.exe` |
+| macOS | `.dmg` |
+| Linux (Debian, Ubuntu, Zorin) | `.deb` |
 
-> Semua installer dibuat otomatis lewat GitHub Actions setiap rilis baru. Lihat [semua rilis](https://github.com/mea-ecosystem/flow12/releases).
+Semua installer ada di [halaman Releases](https://github.com/evanalmunawar/Flow12/releases), dibuat otomatis lewat GitHub Actions setiap rilis baru.
 
 ---
 
 ## Peta Repo
 
 ```
-flow12/
+Flow12/
 ├── apps/desktop/     → Aplikasi UI (Tauri + React) — kanvas, editor workflow
 ├── core/daemon/       → flow12d, proses background (Rust) — scheduler & eksekusi workflow
 ├── docs/              → Seluruh dokumentasi proyek

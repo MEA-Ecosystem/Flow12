@@ -20,8 +20,8 @@ Terima kasih sudah tertarik berkontribusi! Dokumen ini menjelaskan cara setup en
 
 ```bash
 # Clone repo
-git clone https://github.com/mea-ecosystem/flow12.git
-cd flow12
+git clone https://github.com/evanalmunawar/Flow12.git
+cd Flow12
 
 # Install dependency UI
 cd apps/desktop

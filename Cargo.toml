@@ -10,5 +10,5 @@ version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
 authors = ["M. Evan Almunawar (Kudo) and Flow12 contributors"]
-repository = "https://github.com/mea-ecosystem/flow12"
+repository = "https://github.com/evanalmunawar/Flow12"
 
