@@ -1,0 +1,48 @@
+name: Naikkan Versi
+
+# Dijalankan manual dari tab Actions. Menaikkan nomor versi, membuat tag,
+# lalu memanggil workflow Release.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tingkat:
+        description: "kecil (0.1.1), menengah (0.2.0), besar (1.0.0)"
+        type: choice
+        options: [kecil, menengah, besar]
+        default: kecil
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: naikkan-versi
+
+jobs:
+  versi:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Naikkan versi, commit, dan tag
+        id: versi
+        env:
+          TINGKAT: ${{ inputs.tingkat }}
+        run: |
+          baru=$(python3 scripts/naikkan-versi.py "$TINGKAT")
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Rilis v$baru"
+          git tag "v$baru"
+          git push --atomic origin HEAD:main "v$baru"
+          echo "tag=v$baru" >> "$GITHUB_OUTPUT"
+
+      # Tag yang dibuat token bawaan tidak memicu workflow lain, jadi dipanggil langsung.
+      - name: Jalankan workflow Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.versi.outputs.tag }}
+        run: gh workflow run release.yml --ref "$TAG"

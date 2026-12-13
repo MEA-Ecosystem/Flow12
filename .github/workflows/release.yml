@@ -11,6 +11,11 @@ on:
   push:
     tags:
       - "v*.*.*"
+  # Dipanggil oleh workflow "Naikkan Versi" (dijalankan dari tag).
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   create-draft-release:
