@@ -77,3 +77,9 @@ Layanan luar akan menerima pesan error itu. Tanpa UI, atur lewat `alerts.json` d
 ```
 
 `flow12d alarm test` mencoba peringatan, `flow12d alarm off` mematikan alarm. Di Linux, notifikasi butuh `notify-send` dan alarm butuh `paplay` atau `aplay`.
+
+## Ikon tray
+
+Selama aplikasi berjalan ada ikon Flow12 di tray. Titik hijau berarti daemon aktif, merah berarti mati. Dari menunya kamu bisa memulai atau menghentikan daemon, menjalankan workflow, dan mematikan alarm.
+
+Supaya ikonnya tetap ada setelah jendela ditutup, nyalakan **Tetap di tray saat jendela ditutup** di Pengaturan. Di Linux butuh dukungan AppIndicator (di GNOME polos perlu ekstensi); cek ikonnya muncul dulu sebelum menyalakan opsi itu. Kalau jendelanya tersembunyi, membuka Flow12 lagi akan memunculkannya.

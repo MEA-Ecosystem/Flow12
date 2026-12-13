@@ -91,7 +91,7 @@ fn answer(root: &Path, stop: &AtomicBool, request: Request) -> Response {
             stop.store(true, Ordering::SeqCst);
             Response::Ok
         }
-        Request::Run { id } => {
+        request @ (Request::Run { id } | Request::RunAlert { id }) => {
             let result = WorkflowStore::new(root)
                 .load(id)
                 .map_err(|e| e.to_string())
@@ -99,6 +99,17 @@ fn answer(root: &Path, stop: &AtomicBool, request: Request) -> Response {
             match result {
                 Ok(execution) => {
                     record(root, &execution);
+                    if matches!(request, Request::RunAlert { .. })
+                        && execution.status == Status::Failed
+                    {
+                        let name = WorkflowStore::new(root)
+                            .load(id)
+                            .map_or_else(|_| "Workflow".into(), |w| w.name);
+                        let error = execution.steps.last().map_or_else(String::new, |s| {
+                            format!("{}: {}", s.label, s.output)
+                        });
+                        alert::fire(root, &name, &error);
+                    }
                     Response::Run { execution }
                 }
                 Err(message) => Response::Error { message },

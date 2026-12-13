@@ -10,11 +10,17 @@ description = "Aplikasi desktop Flow12"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
 chrono = "0.4"
 flow12d = { path = "../../../core/daemon" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uuid = { version = "1", features = ["v4", "serde"] }
+
+# core/daemon mengunci uuid 1.6.1, sehingga zbus mentok di 5.11.0. Makro versi
+# baru tidak cocok dengannya, jadi ikut dikunci (dipakai tauri-plugin-single-instance).
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus_macros = "=5.11.0"

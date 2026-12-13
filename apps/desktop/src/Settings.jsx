@@ -5,6 +5,12 @@ import { AlertSettings } from "./Alerts";
 export default function Settings({ onClose, onError, onCopyMcp }) {
   const [autostart, setAutostart] = useState(null); // null = belum diketahui
 
+  const [toTray, setToTray] = useState(false);
+  useEffect(() => {
+    api.get_close_to_tray().then(setToTray).catch(onError);
+  }, []);
+  const toggleTray = (enabled) => api.set_close_to_tray({ enabled }).then(() => setToTray(enabled)).catch(onError);
+
   const refresh = () => api.autostart_enabled().then(setAutostart).catch(onError);
   useEffect(() => {
     refresh();
@@ -33,6 +39,10 @@ export default function Settings({ onClose, onError, onCopyMcp }) {
           <label className="settings-check">
             <input type="checkbox" checked={autostart === true} disabled={autostart === null} onChange={(e) => toggle(e.target.checked)} />
             Nyalakan otomatis saat login
+          </label>
+          <label className="settings-check">
+            <input type="checkbox" checked={toTray} onChange={(e) => toggleTray(e.target.checked)} />
+            Tetap di tray saat jendela ditutup
           </label>
         </section>
         <section>

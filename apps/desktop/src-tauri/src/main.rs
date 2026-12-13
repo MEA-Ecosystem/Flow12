@@ -7,6 +7,8 @@
 //! daemon lewat IPC. Daemon adalah proses terpisah: file program yang sama,
 //! dijalankan dengan argumen `--daemon`.
 
+mod tray;
+
 use flow12d::alert;
 use flow12d::executor::Execution;
 use flow12d::ipc::{send, Request, Response};
@@ -219,6 +221,29 @@ async fn test_alert() -> CmdResult<()> {
     .map_err(|e| e.to_string())?
 }
 
+/// File penanda: ada berarti tombol tutup hanya menyembunyikan jendela.
+fn tray_flag() -> CmdResult<PathBuf> {
+    Ok(root()?.join("tetap-di-tray"))
+}
+
+#[tauri::command]
+fn get_close_to_tray() -> bool {
+    tray_flag().is_ok_and(|path| path.exists())
+}
+
+#[tauri::command]
+fn set_close_to_tray(enabled: bool) -> CmdResult<()> {
+    let path = tray_flag()?;
+    let result = if enabled {
+        std::fs::create_dir_all(root()?).and_then(|()| std::fs::write(&path, ""))
+    } else if path.exists() {
+        std::fs::remove_file(&path)
+    } else {
+        Ok(())
+    };
+    result.map_err(|e| e.to_string())
+}
+
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--daemon") {
         let result = root().and_then(|root| daemon::serve(&root).map_err(|e| e.to_string()));
@@ -234,15 +259,31 @@ fn main() {
     }
 
     tauri::Builder::default()
+        // Harus paling awal: membuka aplikasi lagi cukup memunculkan yang sudah ada.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            tray::show_window(app)
+        }))
         .plugin(tauri_plugin_dialog::init())
         // Saat login yang dijalankan hanya daemon, tanpa jendela.
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec!["--daemon"]),
         ))
-        .setup(|_| {
+        .setup(|app| {
             let _ = spawn_daemon();
+            // Tanpa tray aplikasi tetap bisa dipakai.
+            if let Err(e) = tray::setup(app.handle()) {
+                eprintln!("ikon tray tidak bisa dibuat: {e}");
+            }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if get_close_to_tray() {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             list_workflows,
@@ -265,6 +306,8 @@ fn main() {
             alarm_ringing,
             silence_alarm,
             test_alert,
+            get_close_to_tray,
+            set_close_to_tray,
         ])
         .run(tauri::generate_context!())
         .expect("gagal menjalankan Flow12");

@@ -637,6 +637,7 @@ body.resizing { cursor: ns-resize; user-select: none; }
 .settings-wrap h1 { font-size: 30px; font-weight: 800; letter-spacing: -0.02em; }
 .settings-wrap section { padding: 18px 20px; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--r-2xl); }
 .settings-wrap h2 { margin-bottom: 12px; font-size: 15px; font-weight: 700; }
+.settings-check + .settings-check { margin-top: 10px; }
 .settings-check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 /* Menimpa gaya input teks global (lebar penuh, tinggi 40px). */
 .settings-check input { flex: none; width: 16px; height: 16px; margin: 0; padding: 0; accent-color: var(--c-accent); box-shadow: none; }

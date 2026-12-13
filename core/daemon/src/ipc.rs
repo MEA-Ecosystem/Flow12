@@ -18,6 +18,8 @@ pub enum Request {
     Alarm,
     Silence,
     TestAlert,
+    /// Seperti `Run`, tapi kegagalan memicu peringatan (dipakai tray).
+    RunAlert { id: Uuid },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
