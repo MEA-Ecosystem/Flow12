@@ -7,10 +7,10 @@
 **Automasi workflow visual yang jalan 100% di perangkatmu sendiri — tanpa server, tanpa cloud.**
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
-[![Build Status](https://img.shields.io/github/actions/workflow/status/evanalmunawar/Flow12/build.yml?branch=main)](.github/workflows/build.yml)
-[![Latest Release](https://img.shields.io/github/v/release/evanalmunawar/Flow12)](https://github.com/evanalmunawar/Flow12/releases/latest)
+[![Build Status](https://img.shields.io/github/actions/workflow/status/MEA-Ecosystem/Flow12/build.yml?branch=main)](.github/workflows/build.yml)
+[![Latest Release](https://img.shields.io/github/v/release/MEA-Ecosystem/Flow12)](https://github.com/MEA-Ecosystem/Flow12/releases/latest)
 
-[**⬇ Unduh Flow12**](https://github.com/evanalmunawar/Flow12/releases/latest) · [Dokumentasi](docs/README.md) · [Laporkan Bug](.github/ISSUE_TEMPLATE/bug_report.md) · [Roadmap](docs/roadmap.md)
+[**⬇ Unduh Flow12**](https://github.com/MEA-Ecosystem/Flow12/releases/latest) · [Dokumentasi](docs/README.md) · [Laporkan Bug](.github/ISSUE_TEMPLATE/bug_report.md) · [Roadmap](docs/roadmap.md)
 
 </div>
 
@@ -37,7 +37,7 @@ Flow yang biasanya butuh script custom, sekarang disusun lewat node yang tinggal
 
 Masih tahap awal (seri 0.x). Daemon dan aplikasi desktop sudah jalan: kanvas drag-and-drop, jadwal cron, pantau file, riwayat eksekusi, peringatan saat gagal, ikon tray, dan nyala otomatis saat login. Belum ada log real-time.
 
-Installer ada di halaman [Releases](https://github.com/evanalmunawar/Flow12/releases). Kalau halaman itu masih kosong, ambil dari tab *Actions*: pilih run **Build & Test** terbaru, lalu unduh dari bagian *Artifacts*. Installer belum ditandatangani, jadi Windows (SmartScreen) dan macOS (Gatekeeper) akan memberi peringatan.
+Installer ada di halaman [Releases](https://github.com/MEA-Ecosystem/Flow12/releases). Kalau halaman itu masih kosong, ambil dari tab *Actions*: pilih run **Build & Test** terbaru, lalu unduh dari bagian *Artifacts*. Installer belum ditandatangani, jadi Windows (SmartScreen) dan macOS (Gatekeeper) akan memberi peringatan.
 
 Baru mulai? Baca [panduan memulai](docs/getting-started.md).
 
@@ -75,7 +75,7 @@ Lihat rencana fitur selanjutnya (termasuk integrasi AI agent via MCP) di [docs/r
 | macOS | `.dmg` |
 | Linux (Debian, Ubuntu, Zorin) | `.deb` |
 
-Semua installer ada di [halaman Releases](https://github.com/evanalmunawar/Flow12/releases), dibuat otomatis lewat GitHub Actions setiap rilis baru.
+Semua installer ada di [halaman Releases](https://github.com/MEA-Ecosystem/Flow12/releases), dibuat otomatis lewat GitHub Actions setiap rilis baru.
 
 ---
 
