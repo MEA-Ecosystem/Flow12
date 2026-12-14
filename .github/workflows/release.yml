@@ -26,12 +26,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      - name: Ambil catatan rilis dari CHANGELOG
+        run: python3 scripts/catatan-rilis.py "$GITHUB_REF_NAME" > catatan.md
+
       - name: Buat draft release
         id: create_release
         uses: softprops/action-gh-release@v2
         with:
           draft: true
           name: "Flow12 ${{ github.ref_name }}"
+          body_path: catatan.md
           generate_release_notes: true
 
   build-and-upload:
