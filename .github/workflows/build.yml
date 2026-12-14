@@ -34,6 +34,18 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # Dibutuhkan di Linux oleh crate `keyring` (fitur `sync-secret-service`,
+      # dipakai modul `variables.rs` untuk simpan secret ke Secret Service
+      # lewat DBus) supaya `cargo build`/`test`/`clippy` di core/daemon bisa
+      # compile. Dipasang lebih dulu, terlepas dari apakah apps/desktop
+      # sudah di-scaffold, karena daemon sendiri (bukan cuma Tauri) yang
+      # butuh ini sekarang.
+      - name: Install Linux system dependencies (daemon)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev pkg-config
+
       - name: Run daemon tests
         working-directory: core/daemon
         run: cargo test --all-features
