@@ -6,6 +6,8 @@
 
 **Automasi workflow visual yang jalan 100% di perangkatmu sendiri — tanpa server, tanpa cloud.**
 
+**Bahasa Indonesia** · [English](#english)
+
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Build Status](https://img.shields.io/github/actions/workflow/status/MEA-Ecosystem/Flow12/build.yml?branch=main)](.github/workflows/build.yml)
 [![Latest Release](https://img.shields.io/github/v/release/MEA-Ecosystem/Flow12)](https://github.com/MEA-Ecosystem/Flow12/releases/latest)
@@ -125,3 +127,41 @@ Baca [CONTRIBUTING.md](CONTRIBUTING.md) untuk panduan setup development dan alur
 ## Lisensi
 
 Flow12 dirilis di bawah lisensi [Apache 2.0](LICENSE).
+
+---
+
+<a id="english"></a>
+
+## English
+
+[⬆ Bahasa Indonesia](#flow12)
+
+**Flow12 is a local-first visual workflow automation app for your desktop, an open-source alternative to n8n and Zapier that needs no server and no cloud.** Drag and drop nodes on a canvas; a lightweight background daemon runs your workflows even when the window is closed. The app interface is currently in Indonesian.
+
+### Features
+
+- **Drag-and-drop editor** for building workflows
+- **Triggers:** manual, cron schedule, or file and folder watch
+- **Nodes:** HTTP Request, Shell Command, file operations, JavaScript or Python Transform, data query, and Condition
+- **Failure alerts:** desktop notification, repeating alarm, or your own command
+- **Reliability:** per-node retries and Shell Command timeouts
+- **Tray icon (optional)** to check the daemon and run workflows
+- **Run history**, and workflows stored as local JSON files you can export and import
+
+### Install
+
+```bash
+# Linux (Debian, Ubuntu, Zorin) and macOS
+curl -fsSL https://raw.githubusercontent.com/MEA-Ecosystem/Flow12/main/install.sh | bash
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/MEA-Ecosystem/Flow12/main/install.ps1 | iex
+```
+
+Or download the installer (`.deb`, `.exe`, `.dmg`) from [Releases](https://github.com/MEA-Ecosystem/Flow12/releases). Installers are not code-signed yet, so your system may show a security warning. Flow12 is still early (0.x).
+
+### Contributing and license
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Released under [Apache 2.0](LICENSE).
