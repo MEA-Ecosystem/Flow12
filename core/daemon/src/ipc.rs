@@ -1,6 +1,7 @@
 //! IPC lokal antara UI dan daemon: satu baris JSON per permintaan/balasan,
 //! lewat Unix socket (Linux/macOS) atau named pipe (Windows).
 
+use crate::auth::Profile;
 use crate::executor::Execution;
 use interprocess::local_socket::{prelude::*, ListenerOptions, Name, Stream};
 use serde::{Deserialize, Serialize};
@@ -37,8 +38,14 @@ pub enum Response {
     Alarm { ringing: bool },
     Run { execution: Execution },
     Error { message: String },
-    /// Balasan untuk `AuthStatus`.
-    AuthStatus { logged_in: bool },
+    /// Balasan untuk `AuthStatus`. `profile` berisi data tampilan
+    /// (nama/avatar) kalau sudah pernah berhasil diambil sebelumnya --
+    /// `None` berarti UI pakai fallback inisial, baik karena belum
+    /// login maupun karena profil belum/gagal diambil.
+    AuthStatus {
+        logged_in: bool,
+        profile: Option<Profile>,
+    },
 }
 
 #[cfg(unix)]

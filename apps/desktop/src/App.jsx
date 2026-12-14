@@ -10,7 +10,7 @@ import {
   useReactFlow,
   useStore,
 } from "@xyflow/react";
-import { api, canUseFiles, pickOpenPath, pickSavePath } from "./api";
+import { api, canUseFiles, isTauri, pickOpenPath, pickSavePath } from "./api";
 import { newNode, toFlow, toWorkflow, wouldCycle } from "./convert";
 import { KINDS, PALETTE, TRIGGERS } from "./kinds";
 import StepNode from "./StepNode";
@@ -1163,10 +1163,74 @@ function Home({ list, onOpen, onTemplate, onNew, onImport }) {
   );
 }
 
+// Inisial dari nama/username/email, dipakai sebagai fallback avatar
+// (mis. profil belum selesai diambil, koneksi lambat, atau user memang
+// tidak punya avatar_url maupun foto Google). Dua huruf dari dua kata
+// pertama nama; satu huruf kalau cuma satu kata tersedia.
+function initialsOf(profile) {
+  const source = profile?.display_name || profile?.username || profile?.email || "";
+  const parts = source.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 1).toUpperCase();
+  return (parts[0].slice(0, 1) + parts[1].slice(0, 1)).toUpperCase();
+}
+
+// Belum login -> ikon user generik. Sedang proses login -> ikon loading.
+// Sudah login -> foto asli (avatar_url, sudah hasil gabungan DB + foto
+// Google dari daemon) kalau ada, kalau tidak ada/belum selesai diambil
+// -> inisial. Avatar TIDAK PERNAH tampil kosong/blank setelah login,
+// minimal selalu ada inisial sebagai penanda "sudah masuk".
+function AccountAvatar({ account, busy, size = 21 }) {
+  if (busy) return <Icon name="loader" size={size} className="spin" />;
+  if (!account?.loggedIn) return <Icon name="user" size={size} />;
+
+  const avatarUrl = account.profile?.avatar_url;
+  const initials = initialsOf(account.profile);
+  if (!avatarUrl) {
+    return (
+      <span className="account-avatar-initials" style={{ width: size, height: size, fontSize: size * 0.48 }}>
+        {initials}
+      </span>
+    );
+  }
+  // img dan span inisial dirender bersamaan (span tersembunyi lewat
+  // CSS, lihat .account-avatar-img + .account-avatar-initials di
+  // styles.css) -- kalau URL avatar gagal dimuat (link rusak, domain
+  // Google diblokir jaringan, dst), onError menyembunyikan img dan
+  // menampilkan inisial, alih-alih ikon gambar pecah.
+  return (
+    <>
+      <img
+        className="account-avatar-img"
+        src={avatarUrl}
+        alt=""
+        width={size}
+        height={size}
+        onError={(e) => {
+          e.currentTarget.style.display = "none";
+          e.currentTarget.nextSibling.style.display = "flex";
+        }}
+      />
+      <span
+        className="account-avatar-initials"
+        style={{ width: size, height: size, fontSize: size * 0.48, display: "none" }}
+      >
+        {initials}
+      </span>
+    </>
+  );
+}
+
 export default function App() {
   const [list, setList] = useState([]);
   const [currentId, setCurrentId] = useState(null);
   const [daemon, setDaemon] = useState(null);
+  // null = belum diperiksa; selain itu { loggedIn, profile } -- profile
+  // bisa null walau loggedIn true (belum/sedang diambil, pakai fallback
+  // inisial).
+  const [account, setAccount] = useState(null);
+  const [accountPop, setAccountPop] = useState(false);
+  const [accountBusy, setAccountBusy] = useState(false);
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
   const [notice, setNotice] = useState(null);
@@ -1212,6 +1276,45 @@ export default function App() {
   useEffect(() => {
     refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    let alive = true;
+    const poll = async () => {
+      try {
+        const res = await api.auth_status();
+        if (alive) setAccount({ loggedIn: !!res.logged_in, profile: res.profile || null });
+      } catch {
+        if (alive) setAccount({ loggedIn: false, profile: null });
+      }
+    };
+    poll();
+    // Polling jadi jaring pengaman (mis. mock backend di browser biasa);
+    // di dalam Tauri, hasil login juga masuk lebih cepat lewat event
+    // flow12://login-result di bawah, tanpa menunggu interval ini.
+    const timer = setInterval(poll, 3000);
+    let unlisten;
+    if (isTauri) {
+      import("@tauri-apps/api/event").then(({ listen }) => {
+        listen("flow12://login-result", (event) => {
+          setAccountBusy(false);
+          if (event.payload?.Ok !== undefined || event.payload === null) {
+            poll();
+          } else {
+            const message = event.payload?.Err || "Login gagal.";
+            setNotice({ kind: "error", text: message });
+            poll();
+          }
+        }).then((fn) => {
+          unlisten = fn;
+        });
+      });
+    }
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      if (unlisten) unlisten();
+    };
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -1328,6 +1431,30 @@ export default function App() {
     }
   };
 
+  // Buka halaman login MEA Ecosystem di browser default OS. Hasilnya
+  // (sukses/gagal) datang lewat event flow12://login-result -- lihat
+  // effect polling status login di atas.
+  const openLogin = async () => {
+    setAccountPop(false);
+    setAccountBusy(true);
+    try {
+      await api.open_login();
+    } catch (e) {
+      setAccountBusy(false);
+      fail(e);
+    }
+  };
+
+  const logoutAccount = async () => {
+    try {
+      await api.auth_logout();
+      setAccount({ loggedIn: false, profile: null });
+      setAccountPop(false);
+    } catch (e) {
+      fail(e);
+    }
+  };
+
   // Optimistis: tampilan langsung berubah, lalu dicocokkan dengan status asli (cek cepat tiap 200 ms).
   const toggleDaemon = async () => {
     if (busyRef.current) return;
@@ -1425,6 +1552,16 @@ export default function App() {
           <Icon name={theme === "dark" ? "sun" : "moon"} size={21} />
           <span>{theme === "dark" ? "Terang" : "Gelap"}</span>
         </button>
+        <button
+          className={`rail-btn rail-account ${account?.loggedIn ? "is-up" : ""}`}
+          onClick={() => (account?.loggedIn ? setAccountPop((v) => !v) : openLogin())}
+          disabled={accountBusy}
+          title={account?.loggedIn ? "Akun MEA Ecosystem" : "Masuk dengan akun MEA Ecosystem"}
+          aria-expanded={account?.loggedIn ? accountPop : undefined}
+        >
+          <AccountAvatar account={account} busy={accountBusy} size={21} />
+          <span>{account?.loggedIn ? "Akun" : "Masuk"}</span>
+        </button>
         <button className={`rail-btn rail-daemon ${daemon ? "is-up" : daemon === false ? "is-down" : ""}`} onClick={() => setDaemonPop((v) => !v)} title="Status daemon" aria-expanded={daemonPop}>
           <span className="rail-daemon-ico">
             <Icon name="power" size={20} />
@@ -1517,6 +1654,25 @@ export default function App() {
               {!shown.length && <li className="empty">{list.length ? "Tidak ada yang cocok." : "Belum ada workflow. Mulai dari contoh di Beranda."}</li>}
             </ul>
           </aside>
+        </>
+      )}
+
+      {accountPop && (
+        <>
+          <div className="scrim scrim-clear" onClick={() => setAccountPop(false)} />
+          <div className="pop account-pop" role="dialog" aria-label="Akun MEA Ecosystem">
+            <span className="account-pop-avatar">
+              <AccountAvatar account={account} size={32} />
+            </span>
+            <div>
+              <strong>{account?.profile?.display_name || account?.profile?.username || "Masuk"}</strong>
+              <small>{account?.profile?.email || "Akun MEA Ecosystem terhubung. Diperlukan untuk fitur MCP jarak jauh."}</small>
+            </div>
+            <button className="btn btn-small" onClick={logoutAccount}>
+              <Icon name="logout" size={13} />
+              Keluar
+            </button>
+          </div>
         </>
       )}
 

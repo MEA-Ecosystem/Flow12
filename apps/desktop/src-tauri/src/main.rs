@@ -305,10 +305,21 @@ fn handle_deep_link(app: &tauri::AppHandle, url: &tauri::Url) {
     });
 }
 
+/// Dikirim ke React sebagai hasil `auth_status` -- status login dan data
+/// tampilan (kalau sudah berhasil diambil) sekaligus dalam satu
+/// panggilan, supaya React tidak perlu dua round-trip terpisah.
+#[derive(serde::Serialize)]
+struct AuthStatusPayload {
+    logged_in: bool,
+    profile: Option<flow12d::auth::Profile>,
+}
+
 #[tauri::command]
-fn auth_status() -> CmdResult<bool> {
+fn auth_status() -> CmdResult<AuthStatusPayload> {
     match send(&root()?, &Request::AuthStatus) {
-        Ok(Response::AuthStatus { logged_in }) => Ok(logged_in),
+        Ok(Response::AuthStatus { logged_in, profile }) => {
+            Ok(AuthStatusPayload { logged_in, profile })
+        }
         Ok(Response::Error { message }) => Err(message),
         Ok(_) => Err("balasan daemon tidak dikenal".into()),
         Err(e) => Err(e.to_string()),

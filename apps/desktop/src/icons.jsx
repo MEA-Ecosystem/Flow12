@@ -62,6 +62,8 @@ const P = {
   key: (<><circle cx="8" cy="15" r="4.5" /><path d="M11.5 11.5 20 3M15.5 7.5 18 5M18.5 10.5 21 8" /></>),
   eye: (<><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="3" /></>),
   eyeOff: (<><path d="M3 3l18 18" /><path d="M10.6 5.6A10.6 10.6 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a16.7 16.7 0 0 1-3.2 4.1M6.6 6.6C4.1 8.2 2.5 10.5 2.5 12S6 18.5 12 18.5a10 10 0 0 0 3.4-.6" /><path d="M9.9 14.1a3 3 0 0 0 4.2-4.2" /></>),
+  user: (<><circle cx="12" cy="8" r="4" /><path d="M4 20c0-4 3.5-7 8-7s8 3 8 7" /></>),
+  logout: (<><path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3" /><path d="M14 16l4-4-4-4" /><path d="M18 12H9" /></>),
 };
 
 export default function Icon({ name, size = 18, strokeWidth = 1.8, className = "", style }) {

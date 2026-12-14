@@ -87,6 +87,12 @@ kbd {
 }
 .rail-daemon.is-up .daemon-dot { background: var(--c-success); }
 .rail-daemon.is-down .daemon-dot { background: var(--c-danger); }
+.rail-account.is-up { color: var(--c-success-text); }
+.account-avatar-img { border-radius: 50%; object-fit: cover; display: block; }
+.account-avatar-initials {
+  display: flex; align-items: center; justify-content: center; border-radius: 50%;
+  background: var(--c-accent-muted); color: var(--c-accent-text); font-weight: 700; line-height: 1;
+}
 
 /* Titlebar: tanpa bingkai OS, hanya ruang lega + kontrol jendela */
 .titlebar { height: 56px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 8px 0 4px; }
@@ -499,10 +505,13 @@ body.resizing { cursor: ns-resize; user-select: none; }
   background: var(--c-surface-raised); border: 1px solid var(--c-border); box-shadow: var(--f12-shadow-pop); animation: pop-in 0.16s ease-out;
 }
 .daemon-pop { left: 84px; bottom: 12px; width: 350px; }
-.daemon-pop { flex-wrap: wrap; }
-.daemon-pop div { flex: 1; min-width: 0; }
-.daemon-pop strong { display: block; font-size: 13.5px; }
-.daemon-pop small { display: block; font-size: 12px; color: var(--c-text-muted); }
+.account-pop { left: 84px; bottom: 76px; width: 350px; }
+.account-pop, .daemon-pop { flex-wrap: wrap; }
+.account-pop div, .daemon-pop div { flex: 1; min-width: 0; }
+.account-pop strong, .daemon-pop strong { display: block; font-size: 13.5px; }
+.account-pop small, .daemon-pop small { display: block; font-size: 12px; color: var(--c-text-muted); }
+.account-pop-avatar .account-avatar-img,
+.account-pop-avatar .account-avatar-initials { width: 32px; height: 32px; }
 
 .toast {
   position: fixed; z-index: 80; top: 64px; left: 50%; transform: translateX(-50%); width: max-content; max-width: min(560px, 88vw);

@@ -6,6 +6,13 @@ const runs = new Map();
 const variables = new Map(); // name -> { name, is_secret, value? } — tiruan variables.json + keychain
 let up = true;
 let autostart = false;
+// Mock login: tidak ada browser/deep link sungguhan di sini -- "login"
+// langsung sukses supaya tampilan tombol Akun bisa dicoba di browser
+// biasa. `profile` sengaja diisi BELAKANGAN (lihat open_login) untuk
+// mensimulasikan fetch_profile() daemon yang terpisah dari exchange
+// token -- supaya fallback inisial di UI juga bisa dicoba.
+let loggedIn = false;
+let profile = null;
 
 function blank(name) {
   const id = crypto.randomUUID();
@@ -88,6 +95,29 @@ export default async function call(name, args) {
     case "delete_variable":
       if (!variables.has(args.name)) throw `variable '${args.name}' tidak ditemukan`;
       variables.delete(args.name);
+      return null;
+    case "open_login":
+      // Tidak ada browser sungguhan di mock -- anggap langsung berhasil
+      // setelah jeda singkat, meniru alur browser eksternal + deep link.
+      setTimeout(() => {
+        loggedIn = true;
+        // Profil nyusul agak lambat (meniru fetch_profile() daemon yang
+        // terpisah) -- UI harus sempat menampilkan fallback inisial.
+        setTimeout(() => {
+          profile = {
+            display_name: "Kudo (demo)",
+            username: "kudo",
+            email: "demo@meaecosystem.com",
+            avatar_url: null, // null -> UI tetap pakai inisial "K"
+          };
+        }, 1500);
+      }, 800);
+      return null;
+    case "auth_status":
+      return { logged_in: loggedIn, profile };
+    case "auth_logout":
+      loggedIn = false;
+      profile = null;
       return null;
     case "mcp_config":
       return JSON.stringify({ mcpServers: { flow12: { command: "flow12-desktop", args: ["--mcp"] } } }, null, 2);
