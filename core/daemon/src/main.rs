@@ -19,12 +19,44 @@ use std::path::Path;
 use uuid::Uuid;
 
 fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .with_writer(std::io::stderr)
-        .init();
-
     let root = data_dir()?;
+
+    // Log daemon ditulis ke <data_dir>/daemon.log (BUKAN cuma stderr),
+    // karena saat daemon dijalankan di background oleh aplikasi desktop
+    // (bukan dari terminal manual), stderr-nya tidak terlihat sama
+    // sekali -- stderr tetap ditulis juga untuk mode interaktif
+    // (`flow12d daemon` langsung dari terminal). Dibuka dengan append
+    // supaya riwayat dari sesi sebelumnya tidak hilang; file ini TIDAK
+    // dirotasi/dibatasi ukurannya saat ini -- jika suatu saat ini jadi
+    // masalah, lihat crate tracing-appender untuk rotasi harian.
+    let log_path = root.join("daemon.log");
+    let log_file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path);
+
+    let env_filter = || tracing_subscriber::EnvFilter::from_default_env();
+
+    match log_file {
+        Ok(file) => {
+            tracing_subscriber::fmt()
+                .with_env_filter(env_filter())
+                .with_writer(std::sync::Mutex::new(file))
+                .with_ansi(false) // file teks biasa, tanpa kode warna ANSI
+                .init();
+        }
+        Err(e) => {
+            // Tidak bisa menulis file log (mis. masalah permission) --
+            // daemon tetap jalan, jatuh kembali ke stderr seperti
+            // sebelumnya, supaya kegagalan logging tidak menggagalkan
+            // daemon itu sendiri.
+            tracing_subscriber::fmt()
+                .with_env_filter(env_filter())
+                .with_writer(std::io::stderr)
+                .init();
+            tracing::warn!("gagal membuka {}: {e} -- log ditulis ke stderr saja", log_path.display());
+        }
+    }
     let store = WorkflowStore::new(&root);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
