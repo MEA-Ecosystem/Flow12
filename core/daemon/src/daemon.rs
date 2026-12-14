@@ -96,18 +96,27 @@ fn answer(root: &Path, stop: &AtomicBool, request: Request) -> Response {
         }
         Request::AuthCallback { code } => match auth::exchange_code(root, &code) {
             Ok(_session) => {
+                tracing::info!("login berhasil, token tersimpan");
                 // Best-effort: kegagalan di sini TIDAK menggagalkan
                 // login -- token sudah tersimpan valid, UI cukup pakai
                 // fallback inisial sampai percobaan refresh berikutnya
                 // (lewat AuthStatus/polling) berhasil.
-                if let Err(e) = auth::refresh_profile(root) {
-                    tracing::warn!("gagal mengambil profil setelah login: {e}");
+                match auth::refresh_profile(root) {
+                    Ok(p) => tracing::info!(
+                        "profil berhasil diambil: display_name={:?} avatar_url={:?}",
+                        p.display_name,
+                        p.avatar_url
+                    ),
+                    Err(e) => tracing::warn!("gagal mengambil profil setelah login: {e}"),
                 }
                 Response::Ok
             }
-            Err(e) => Response::Error {
-                message: e.to_string(),
-            },
+            Err(e) => {
+                tracing::warn!("exchange_code gagal: {e}");
+                Response::Error {
+                    message: e.to_string(),
+                }
+            }
         },
         Request::AuthStatus => match auth::load(root) {
             Ok(Some(session)) => Response::AuthStatus {
