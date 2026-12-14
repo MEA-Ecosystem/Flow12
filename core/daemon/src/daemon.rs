@@ -56,7 +56,8 @@ pub fn serve(root: &Path) -> anyhow::Result<()> {
         }
 
         // Dimuat ulang tiap putaran supaya perubahan workflow langsung berlaku.
-        for job in scheduler.tick(&store.load_all()?, Local::now()) {
+        let vars = VariableStore::new(root);
+        for job in scheduler.tick(&store.load_all()?, Local::now(), &vars) {
             let id = job.workflow.id;
             let name = job.workflow.name.clone();
             let runner = DefaultRunner::new(VariableStore::new(root));

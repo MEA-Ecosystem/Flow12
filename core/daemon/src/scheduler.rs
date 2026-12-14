@@ -6,6 +6,7 @@
 
 use crate::model::{NodeKind, Workflow};
 use crate::nodes;
+use crate::variables::VariableStore;
 use chrono::{DateTime, Local};
 use croner::Cron;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -41,7 +42,14 @@ pub struct Scheduler {
 
 impl Scheduler {
     /// Workflow yang masih berjalan tidak dimulai lagi.
-    pub fn tick(&mut self, workflows: &[Workflow], now: DateTime<Local>) -> Vec<Job> {
+    ///
+    /// `vars` dipakai untuk mengisi `{{var.NAMA}}` di path/pola trigger
+    /// File Watch — berguna kalau banyak workflow memantau folder dasar
+    /// yang sama lewat satu variable (mis. `{{var.BASE_FOLDER}}/masuk`)
+    /// alih-alih mengetik ulang path itu di tiap workflow. Trigger gagal
+    /// (dilaporkan lewat `warn_once`, bukan panik) kalau nama variable
+    /// yang dipakai salah ketik atau tidak terdaftar.
+    pub fn tick(&mut self, workflows: &[Workflow], now: DateTime<Local>, vars: &VariableStore) -> Vec<Job> {
         let mut jobs = Vec::new();
         let aktif: HashSet<Uuid> = workflows.iter().filter(|w| w.enabled).map(|w| w.id).collect();
         self.states.retain(|id, _| aktif.contains(id));
@@ -65,7 +73,7 @@ impl Scheduler {
             let input = match &entry.kind {
                 NodeKind::TriggerSchedule { cron_expr } => check_schedule(state, cron_expr, now),
                 NodeKind::TriggerFileWatch { path, pattern } => {
-                    check_files(state, path, pattern.as_deref())
+                    check_files(state, path, pattern.as_deref(), vars)
                 }
                 _ => None,
             };
@@ -116,8 +124,8 @@ fn check_schedule(state: &mut State, expr: &str, now: DateTime<Local>) -> Option
 
 /// Baru memicu setelah isi folder sama pada dua `tick` berturut-turut,
 /// supaya file yang masih disalin tidak diproses setengah jadi.
-fn check_files(state: &mut State, path: &str, pattern: Option<&str>) -> Option<String> {
-    let current = match snapshot(path, pattern) {
+fn check_files(state: &mut State, path: &str, pattern: Option<&str>, vars: &VariableStore) -> Option<String> {
+    let current = match snapshot(path, pattern, vars) {
         Ok(current) => current,
         Err(e) => {
             warn_once(state, e);
@@ -150,8 +158,8 @@ fn check_files(state: &mut State, path: &str, pattern: Option<&str>) -> Option<S
     Some(input)
 }
 
-fn snapshot(path: &str, pattern: Option<&str>) -> Result<Snapshot, String> {
-    Ok(nodes::list_files(path, pattern, "")?
+fn snapshot(path: &str, pattern: Option<&str>, vars: &VariableStore) -> Result<Snapshot, String> {
+    Ok(nodes::list_files(path, pattern, "", vars)?
         .lines()
         .filter_map(|file| {
             let meta = std::fs::metadata(file).ok()?;

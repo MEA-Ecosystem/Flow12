@@ -6,6 +6,7 @@
 use crate::executor::{execute, DefaultRunner, Execution};
 use crate::ipc::{send, Request, Response};
 use crate::storage::WorkflowStore;
+use crate::variables::VariableStore;
 use crate::{daemon, run_log};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -137,7 +138,8 @@ fn call(root: &Path, name: &str, arguments: &Value) -> Result<String, String> {
                     _ => return Err("balasan daemon tidak dikenal".to_string()),
                 }
             } else {
-                let run = execute(&workflow, &DefaultRunner).map_err(|e| e.to_string())?;
+                let runner = DefaultRunner::new(VariableStore::new(root));
+                let run = execute(&workflow, &runner).map_err(|e| e.to_string())?;
                 daemon::record(root, &run);
                 run
             };

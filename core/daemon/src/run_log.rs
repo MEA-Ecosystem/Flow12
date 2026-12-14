@@ -48,11 +48,14 @@ mod tests {
     use super::*;
     use crate::executor::{execute, DefaultRunner};
     use crate::model::Workflow;
+    use crate::variables::VariableStore;
 
     #[test]
     fn tiap_eksekusi_menambah_satu_baris() {
         let tmp = tempfile::tempdir().unwrap();
-        let run = execute(&Workflow::new_empty("Tes"), &DefaultRunner).unwrap();
+        let vars_tmp = tempfile::tempdir().unwrap();
+        let runner = DefaultRunner::new(VariableStore::new(vars_tmp.path()));
+        let run = execute(&Workflow::new_empty("Tes"), &runner).unwrap();
         append(tmp.path(), &run).unwrap();
         append(tmp.path(), &run).unwrap();
 
