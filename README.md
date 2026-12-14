@@ -83,6 +83,20 @@ Lihat rencana fitur selanjutnya (termasuk integrasi AI agent via MCP) di [docs/r
 | macOS | `.dmg` |
 | Linux (Debian, Ubuntu, Zorin) | `.deb` |
 
+Atau pasang lewat terminal (perintah yang sama dipakai untuk memperbarui):
+
+```bash
+# Linux (Debian, Ubuntu, Zorin) dan macOS
+curl -fsSL https://raw.githubusercontent.com/MEA-Ecosystem/Flow12/main/install.sh | bash
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/MEA-Ecosystem/Flow12/main/install.ps1 | iex
+```
+
+Sebelum menjalankan, isinya bisa dibaca di [install.sh](install.sh) dan [install.ps1](install.ps1).
+
 Semua installer ada di [halaman Releases](https://github.com/MEA-Ecosystem/Flow12/releases), dibuat otomatis lewat GitHub Actions setiap rilis baru.
 
 ---
