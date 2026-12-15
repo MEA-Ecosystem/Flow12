@@ -1,7 +1,7 @@
 // Jalankan: node --test src/liveRows.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildRows, latestLiveRun, stepSeconds } from "./liveRows.js";
+import { DAEMON_LAMA, buildRows, isOutdatedDaemon, latestLiveRun, stepSeconds } from "./liveRows.js";
 
 let seq = 0;
 const ev = (kind, extra = {}, run = "r1", at = "2026-01-01T10:00:00.000Z") => ({ seq: ++seq, at, workflow_id: "w", workflow_name: "W", run_id: run, kind, ...extra });
@@ -90,4 +90,12 @@ test("retry dihitung sebagai berjalan di kanvas", () => {
   seq = 0;
   const run = latestLiveRun([ev("run_started"), ev("step_started", { node_id: "a", label: "A" }), ev("step_retry", { node_id: "a", label: "A", attempt: 1, error: "e" })], 0);
   assert.deepEqual(run.statuses, { a: "running" });
+});
+
+test("daemon lama dikenali dari kode error, gangguan lain tidak", () => {
+  assert.equal(isOutdatedDaemon(DAEMON_LAMA), true); // Tauri menolak dengan string
+  assert.equal(isOutdatedDaemon(new Error(DAEMON_LAMA)), true);
+  assert.equal(isOutdatedDaemon("gagal membuka IPC"), false);
+  assert.equal(isOutdatedDaemon(undefined), false);
+  assert.equal(isOutdatedDaemon(null), false);
 });

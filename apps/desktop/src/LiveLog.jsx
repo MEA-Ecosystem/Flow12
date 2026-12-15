@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
-import { buildRows, stepSeconds } from "./liveRows";
+import { buildRows, isOutdatedDaemon, stepSeconds } from "./liveRows";
 import Icon from "./icons";
 
 const KEEP = 300; // peristiwa terakhir yang dipegang UI per workflow
 const FAST_MS = 400; // ada eksekusi berjalan atau baru ada kegiatan
 const IDLE_MS = 1500; // sepi
 const RECENT_MS = 15000;
+const OUTDATED_MS = 4000; // daemon lama tidak sembuh sendiri: cek sesekali saja
 
 const JAM_MS = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3 });
 
@@ -21,6 +22,9 @@ const JAM_MS = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-di
 export function useLiveLog(workflowId) {
   const [events, setEvents] = useState([]);
   const [baseline, setBaseline] = useState(null);
+  // Kenapa log tidak bisa dibaca: { outdated: true } untuk daemon yang lebih lama
+  // dari aplikasi (perlu dimulai ulang), atau { message } untuk error lain.
+  const [problem, setProblem] = useState(null);
 
   useEffect(() => {
     let stopped = false;
@@ -28,6 +32,7 @@ export function useLiveLog(workflowId) {
     const st = { since: 0, epoch: null, open: new Set(), lastActivity: 0 };
     setEvents([]);
     setBaseline(null);
+    setProblem(null);
 
     const schedule = (delay) => {
       if (!stopped) timer = setTimeout(tick, delay);
@@ -39,6 +44,7 @@ export function useLiveLog(workflowId) {
       try {
         const batch = await api.live_events({ since: st.since });
         if (stopped) return;
+        setProblem(null);
 
         if (batch.epoch === 0) {
           // Daemon mati: tidak ada yang bisa dibaca. Tunggu saja.
@@ -66,8 +72,15 @@ export function useLiveLog(workflowId) {
           if (mine.length) setEvents((prev) => [...prev, ...mine].slice(-KEEP));
           delay = st.open.size || Date.now() - st.lastActivity < RECENT_MS ? FAST_MS : IDLE_MS;
         }
-      } catch {
-        // Kegagalan sesaat (IPC): coba lagi di putaran berikutnya.
+      } catch (e) {
+        if (!stopped) {
+          if (isOutdatedDaemon(e)) {
+            setProblem({ outdated: true });
+            delay = OUTDATED_MS;
+          } else {
+            setProblem({ message: typeof e === "string" ? e : e?.message || String(e) });
+          }
+        }
       }
       schedule(delay);
     }
@@ -79,7 +92,7 @@ export function useLiveLog(workflowId) {
     };
   }, [workflowId]);
 
-  return { events, baseline, clear: () => setEvents([]) };
+  return { events, baseline, problem, clear: () => setEvents([]) };
 }
 
 const STATE_LABEL = { running: "berjalan…", retry: "mengulang…", success: "berhasil", failed: "gagal" };
@@ -89,7 +102,7 @@ function firstLine(text, max = 160) {
   return line.length > max ? `${line.slice(0, max)}…` : line;
 }
 
-export default function LiveLog({ events, onClear }) {
+export default function LiveLog({ events, problem, onClear }) {
   const rows = useMemo(() => buildRows(events), [events]);
   const [follow, setFollow] = useState(true);
   // Baris yang dibalik dari kondisi bawaannya (error terbuka, output biasa tertutup).
@@ -114,6 +127,27 @@ export default function LiveLog({ events, onClear }) {
       next.has(key) ? next.delete(key) : next.add(key);
       return next;
     });
+
+  if (!rows.length && problem?.outdated) {
+    return (
+      <div className="empty-state wide is-warn">
+        <Icon name="alertCircle" size={20} />
+        <strong>Daemon masih versi lama</strong>
+        <span>Daemon yang berjalan belum mendukung log langsung. Matikan lalu nyalakan lagi lewat tombol Daemon di sidebar. Workflow tetap berjalan normal, hanya log langsungnya yang belum tampil.</span>
+      </div>
+    );
+  }
+
+  if (!rows.length && problem) {
+    return (
+      <div className="empty-state wide is-warn">
+        <Icon name="alertCircle" size={20} />
+        <strong>Log langsung belum bisa dibaca</strong>
+        <span>Daemon menjawab dengan error. Pesannya:</span>
+        <code className="live-problem">{problem.message}</code>
+      </div>
+    );
+  }
 
   if (!rows.length) {
     return (

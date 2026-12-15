@@ -970,7 +970,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
         {consoleExpanded && (
           <div className={`console-body ${consoleTab === "live" ? "is-live" : ""}`}>
             {consoleTab === "overview" && <ConsoleOverview run={lastRun} labels={labels} />}
-            {consoleTab === "live" && <LiveLog events={live.events} onClear={live.clear} />}
+            {consoleTab === "live" && <LiveLog events={live.events} problem={live.problem} onClear={live.clear} />}
             {consoleTab === "history" && <History runs={runs} labels={labels} />}
           </div>
         )}

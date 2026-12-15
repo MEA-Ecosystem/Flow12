@@ -59,6 +59,13 @@ pub enum Response {
     },
 }
 
+/// Daemon yang lebih lama menjawab permintaan yang belum dikenalnya dengan
+/// error penguraian ("unknown variant ..."). UI memakainya untuk mengenali
+/// daemon yang perlu dimulai ulang setelah aplikasi diperbarui.
+pub fn is_unknown_request(message: &str) -> bool {
+    message.contains("unknown variant")
+}
+
 #[cfg(unix)]
 fn socket_name(root: &Path) -> io::Result<Name<'static>> {
     use interprocess::local_socket::GenericFilePath;
@@ -134,4 +141,31 @@ fn read_line<T: for<'de> Deserialize<'de>>(stream: &Stream) -> io::Result<T> {
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line)?;
     Ok(serde_json::from_str(&line)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Menjawab persis seperti daemon lama terhadap perintah yang belum ia
+    /// kenal: server asli menolak baris yang tidak bisa diurai sebagai `Request`.
+    #[test]
+    fn perintah_asing_dikenali_sebagai_daemon_lama() {
+        let tmp = tempfile::tempdir().unwrap();
+        serve(tmp.path(), |_| Response::Ok).unwrap();
+
+        let mut stream = Stream::connect(socket_name(tmp.path()).unwrap()).unwrap();
+        stream.write_all(b"{\"cmd\":\"perintah_masa_depan\"}\n").unwrap();
+        stream.flush().unwrap();
+        match read_line::<Response>(&stream).unwrap() {
+            Response::Error { message } => assert!(is_unknown_request(&message), "{message}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn error_lain_bukan_daemon_lama() {
+        assert!(!is_unknown_request("workflow tidak ditemukan"));
+        assert!(!is_unknown_request("gagal membuka IPC"));
+    }
 }

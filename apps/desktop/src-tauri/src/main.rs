@@ -11,7 +11,7 @@ mod tray;
 
 use flow12d::alert;
 use flow12d::executor::Execution;
-use flow12d::ipc::{send, Request, Response};
+use flow12d::ipc::{is_unknown_request, send, Request, Response};
 use flow12d::model::Workflow;
 use flow12d::storage::{data_dir, WorkflowStore};
 use flow12d::variables::{Variable, VariableStore};
@@ -121,6 +121,10 @@ fn history(id: Uuid) -> CmdResult<Vec<Execution>> {
     run_log::recent(&root()?, id, 20).map_err(|e| e.to_string())
 }
 
+/// Kode error yang dikenali UI: daemon yang berjalan lebih lama dari
+/// aplikasi ini dan belum mengenal permintaan `Events`.
+const DAEMON_LAMA: &str = "daemon_lama";
+
 /// Log real-time: peristiwa eksekusi dengan nomor urut di atas `since`.
 /// Tidak menyalakan daemon; kalau daemon mati, balasannya kosong.
 #[tauri::command]
@@ -128,6 +132,7 @@ async fn live_events(since: u64) -> CmdResult<live_log::Batch> {
     tauri::async_runtime::spawn_blocking(move || {
         match send(&root()?, &Request::Events { since }) {
             Ok(Response::Events { epoch, next, events }) => Ok(live_log::Batch { epoch, next, events }),
+            Ok(Response::Error { message }) if is_unknown_request(&message) => Err(DAEMON_LAMA.into()),
             Ok(Response::Error { message }) => Err(message),
             Ok(_) => Err("balasan daemon tidak dikenal".into()),
             Err(_) => Ok(live_log::Batch { epoch: 0, next: 0, events: Vec::new() }),

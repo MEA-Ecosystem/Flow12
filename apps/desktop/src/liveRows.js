@@ -77,6 +77,14 @@ export function latestLiveRun(events, baseline) {
   return { runId, running, statuses };
 }
 
+/** Kode error dari perintah Tauri `live_events` untuk daemon yang lebih lama dari aplikasi. */
+export const DAEMON_LAMA = "daemon_lama";
+
+/** Apakah error polling berarti daemon perlu dimulai ulang (bukan gangguan sesaat). */
+export function isOutdatedDaemon(error) {
+  return String(error?.message ?? error) === DAEMON_LAMA;
+}
+
 /** Lama langkah dalam detik, atau null kalau awal/akhirnya tidak diketahui. */
 export function stepSeconds(row) {
   if (row.startedAt == null || row.endedAt == null) return null;
