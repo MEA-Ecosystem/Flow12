@@ -11,8 +11,8 @@ import {
   useStore,
 } from "@xyflow/react";
 import { api, canUseFiles, isTauri, pickOpenPath, pickSavePath } from "./api";
-import { newNode, toFlow, toWorkflow, wouldCycle } from "./convert";
-import { KINDS, PALETTE, TRIGGERS } from "./kinds";
+import { findSharedBranch, newNode, toFlow, toWorkflow, wouldCycle } from "./convert";
+import { KINDS, PALETTE, TRIGGERS, outputsOf } from "./kinds";
 import StepNode from "./StepNode";
 import Inspector from "./Inspector";
 import LiveLog, { useLiveLog } from "./LiveLog";
@@ -201,6 +201,12 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
   const patchNode = (id, patch) => {
     pushHistory();
     setNodes((all) => all.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...patch } } : n)));
+    if (patch.form) {
+      // Jumlah jalur keluar bisa berubah (nilai Pilih jalur, jumlah jalur Parallel):
+      // buang sambungan dari jalur yang sudah tidak ada.
+      const valid = new Set(outputsOf(patch.form).map((o) => o.id));
+      setEdges((all) => all.filter((e) => e.source !== id || valid.has(e.sourceHandle)));
+    }
     touch();
   };
 
@@ -210,15 +216,25 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
         setMessage({ kind: "error", text: "Sambungan ini membuat alur berputar, jadi ditolak." });
         return;
       }
-      pushHistory();
-      setEdges((all) => [
-        ...all.filter((e) => !(e.source === c.source && e.sourceHandle === c.sourceHandle)),
+      const proposed = [
+        ...edges.filter((e) => !(e.source === c.source && e.sourceHandle === c.sourceHandle)),
         { id: `${c.source}:${c.sourceHandle}`, ...c },
-      ]);
+      ];
+      const shared = findSharedBranch(nodes, proposed);
+      if (shared) {
+        const name = nodes.find((n) => n.id === shared.node)?.data.label ?? "ini";
+        setMessage({
+          kind: "error",
+          text: `Node "${name}" tidak bisa dipakai bersama oleh dua jalur yang berjalan sendiri-sendiri (isi Ulangi tiap item atau jalur Jalankan bersamaan). Beri tiap jalur node sendiri.`,
+        });
+        return;
+      }
+      pushHistory();
+      setEdges(proposed);
       setMessage(null);
       touch();
     },
-    [edges, setEdges], // eslint-disable-line react-hooks/exhaustive-deps
+    [edges, nodes, setEdges], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   const addNode = (type, dropAt) => {
@@ -292,7 +308,9 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
       setConsoleTab("live");
       setConsoleHeight((h) => (h < CONSOLE_OPEN ? CONSOLE_OPEN : h));
       const result = await api.run_workflow({ id: workflow.id });
-      const status = Object.fromEntries(result.steps.map((s) => [s.node_id, s.status]));
+      // Node di dalam ForEach muncul berkali-kali; satu yang gagal berarti node itu gagal.
+      const status = {};
+      for (const s of result.steps) if (status[s.node_id] !== "failed") status[s.node_id] = s.status;
       setNodes((all) => all.map((n) => ({ ...n, data: { ...n.data, status: status[n.id] } })));
       setRuns(await api.history({ id: workflow.id }));
       setMessage({
@@ -333,7 +351,11 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
     if (!liveRun) return;
     setNodes((all) => all.map((n) => ({ ...n, data: { ...n.data, status: liveRun.statuses[n.id] } })));
   }, [liveSig]); // eslint-disable-line react-hooks/exhaustive-deps
-  const stepOf = (id) => lastRun?.steps.find((s) => s.node_id === id);
+  // Node di dalam ForEach punya banyak langkah: tampilkan yang gagal, atau yang terakhir.
+  const stepOf = (id) => {
+    const all = lastRun?.steps.filter((s) => s.node_id === id) ?? [];
+    return all.find((s) => s.status === "failed") ?? all[all.length - 1];
+  };
 
   // Garis ikut hijau untuk jalur yang baru saja berhasil dilewati.
   const shownEdges = useMemo(() => {

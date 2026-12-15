@@ -2,13 +2,15 @@
 //!
 //! Satu [`Workflow`] adalah satu graph yang terdiri dari beberapa [`Node`]
 //! yang saling terhubung lewat `next` (untuk alur normal) atau cabang
-//! `on_true` / `on_false` (khusus node [`NodeKind::Condition`]).
+//! khusus: `on_true` / `on_false` ([`NodeKind::Condition`]), `cases` /
+//! `default` ([`NodeKind::Switch`]), `body` ([`NodeKind::ForEach`]), dan
+//! `branches` ([`NodeKind::Parallel`]).
 //!
 //! Setiap workflow punya tepat satu node trigger (ditandai lewat
 //! [`NodeKind`] varian trigger: `Manual`, `Schedule`, `FileWatch`).
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 /// Identitas unik sebuah node di dalam satu workflow.
@@ -97,7 +99,51 @@ impl Workflow {
             }
         }
 
-        self.check_cycles()
+        self.check_cycles()?;
+        self.check_branches()
+    }
+
+    /// Semua node yang bisa dicapai dari `start` (termasuk `start`).
+    fn reachable(&self, start: &NodeId) -> HashSet<NodeId> {
+        let mut seen = HashSet::new();
+        let mut stack = vec![start.clone()];
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            if let Some(node) = self.nodes.get(&id) {
+                stack.extend(node.referenced_next_ids());
+            }
+        }
+        seen
+    }
+
+    /// Jalur anak (isi ForEach, cabang Parallel) berjalan sendiri sampai
+    /// habis, jadi tidak boleh berbagi node dengan jalur lanjutan node
+    /// pemiliknya atau dengan jalur anak lain. Kalau berbagi, node itu
+    /// akan terjalankan dua kali (atau bersamaan).
+    fn check_branches(&self) -> Result<(), ValidationError> {
+        for (id, node) in &self.nodes {
+            let starts = node.branch_starts();
+            if starts.is_empty() {
+                continue;
+            }
+            let mut claimed: HashSet<NodeId> = match &node.next {
+                Some(next) => self.reachable(next),
+                None => HashSet::new(),
+            };
+            for start in &starts {
+                for reached in self.reachable(start) {
+                    if !claimed.insert(reached.clone()) {
+                        return Err(ValidationError::SharedBranch {
+                            owner: id.clone(),
+                            node: reached,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Menolak alur yang berputar: node dibuang satu per satu mulai dari
@@ -147,6 +193,9 @@ pub enum ValidationError {
 
     #[error("alur berputar tanpa henti, melibatkan node '{0}'")]
     Cycle(NodeId),
+
+    #[error("node '{node}' dipakai bersama oleh jalur anak node '{owner}' dan jalur lain; tiap jalur anak harus punya node sendiri")]
+    SharedBranch { owner: NodeId, node: NodeId },
 }
 
 /// Posisi visual node di kanvas UI. Tidak memengaruhi eksekusi,
@@ -168,8 +217,9 @@ pub struct Node {
     pub kind: NodeKind,
 
     /// Node berikutnya dalam alur normal (non-percabangan).
-    /// Node `Condition` tidak memakai field ini — ia memakai
-    /// `on_true`/`on_false` yang ada di dalam `NodeKind::Condition`.
+    /// Node `Condition` dan `Switch` tidak memakai field ini — mereka
+    /// memilih jalur lewat field di dalam `NodeKind`-nya. `ForEach` dan
+    /// `Parallel` memakainya sebagai jalur lanjutan setelah semua selesai.
     pub next: Option<NodeId>,
 
     pub position: NodePosition,
@@ -187,18 +237,32 @@ impl Node {
         if let Some(n) = &self.next {
             ids.push(n.clone());
         }
-        if let NodeKind::Condition {
-            on_true, on_false, ..
-        } = &self.kind
-        {
-            if let Some(t) = on_true {
-                ids.push(t.clone());
+        match &self.kind {
+            NodeKind::Condition {
+                on_true, on_false, ..
+            } => {
+                ids.extend(on_true.iter().cloned());
+                ids.extend(on_false.iter().cloned());
             }
-            if let Some(f) = on_false {
-                ids.push(f.clone());
+            NodeKind::Switch { cases, default, .. } => {
+                ids.extend(cases.iter().filter_map(|c| c.next.clone()));
+                ids.extend(default.iter().cloned());
             }
+            NodeKind::ForEach { body, .. } => ids.extend(body.iter().cloned()),
+            NodeKind::Parallel { branches } => ids.extend(branches.iter().cloned()),
+            _ => {}
         }
         ids
+    }
+
+    /// Awal jalur anak yang dijalankan sendiri oleh engine (bukan lewat
+    /// `next`): isi ForEach dan cabang-cabang Parallel.
+    fn branch_starts(&self) -> Vec<NodeId> {
+        match &self.kind {
+            NodeKind::ForEach { body, .. } => body.iter().cloned().collect(),
+            NodeKind::Parallel { branches } => branches.clone(),
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -316,6 +380,53 @@ pub enum NodeKind {
         #[serde(default, skip_serializing_if = "ScriptLanguage::is_javascript")]
         language: ScriptLanguage,
     },
+
+    /// Menunggu sebentar (maksimal 1 jam), lalu meneruskan data apa adanya.
+    Delay { seconds: u64 },
+
+    /// Bercabang ke banyak jalur. `expression` (JavaScript) menghasilkan
+    /// teks; jalur dipilih dari `cases` yang `value`-nya sama persis,
+    /// kalau tidak ada yang cocok memakai `default`.
+    Switch {
+        expression: String,
+        #[serde(default)]
+        cases: Vec<SwitchCase>,
+        #[serde(default)]
+        default: Option<NodeId>,
+    },
+
+    /// Menjalankan jalur `body` sekali untuk tiap item di data masuk
+    /// (array JSON, atau satu item per baris). Kalau `concurrency` > 1,
+    /// beberapa item diproses bersamaan di thread terpisah. Hasilnya
+    /// array JSON berisi output akhir tiap item (urutan sama dengan
+    /// inputnya), lalu alur lanjut lewat `next`.
+    ForEach {
+        body: Option<NodeId>,
+        /// Jumlah item yang diproses bersamaan, 1 sampai 16.
+        #[serde(default = "default_concurrency")]
+        concurrency: u8,
+    },
+
+    /// Menjalankan beberapa jalur sekaligus di thread terpisah dan
+    /// menunggu semuanya selesai. Tiap jalur menerima data masuk yang
+    /// sama; hasilnya array JSON berisi output akhir tiap jalur, lalu
+    /// alur lanjut lewat `next`.
+    Parallel {
+        #[serde(default)]
+        branches: Vec<NodeId>,
+    },
+}
+
+fn default_concurrency() -> u8 {
+    1
+}
+
+/// Satu cabang node [`NodeKind::Switch`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SwitchCase {
+    /// Nilai yang dicocokkan persis dengan hasil ekspresi.
+    pub value: String,
+    pub next: Option<NodeId>,
 }
 
 impl NodeKind {
@@ -337,6 +448,10 @@ impl NodeKind {
             NodeKind::Query { .. } => "Query",
             NodeKind::Condition { .. } => "Condition",
             NodeKind::Transform { .. } => "Transform",
+            NodeKind::Delay { .. } => "Delay",
+            NodeKind::Switch { .. } => "Switch",
+            NodeKind::ForEach { .. } => "ForEach",
+            NodeKind::Parallel { .. } => "Parallel",
         }
     }
 }
@@ -432,6 +547,82 @@ mod tests {
             wf.validate(),
             Err(ValidationError::DanglingReference { .. })
         ));
+    }
+
+    fn simpul(id: &str, kind: NodeKind, next: Option<&str>) -> Node {
+        Node {
+            id: id.to_string(),
+            label: id.to_string(),
+            kind,
+            next: next.map(str::to_string),
+            position: NodePosition { x: 0.0, y: 0.0 },
+            run: Default::default(),
+        }
+    }
+
+    fn wf_dengan(nodes: Vec<Node>) -> Workflow {
+        let mut wf = Workflow::new_empty("Tes");
+        wf.nodes.clear();
+        wf.entry_node = nodes[0].id.clone();
+        for node in nodes {
+            wf.nodes.insert(node.id.clone(), node);
+        }
+        wf
+    }
+
+    #[test]
+    fn cabang_parallel_terpisah_valid() {
+        let wf = wf_dengan(vec![
+            simpul("p", NodeKind::Parallel { branches: vec!["a".into(), "b".into()] }, Some("akhir")),
+            simpul("a", NodeKind::TriggerManual, None),
+            simpul("b", NodeKind::TriggerManual, None),
+            simpul("akhir", NodeKind::TriggerManual, None),
+        ]);
+        assert!(wf.validate().is_ok());
+    }
+
+    #[test]
+    fn cabang_parallel_berbagi_node_ditolak() {
+        let wf = wf_dengan(vec![
+            simpul("p", NodeKind::Parallel { branches: vec!["a".into(), "b".into()] }, None),
+            simpul("a", NodeKind::TriggerManual, Some("sama")),
+            simpul("b", NodeKind::TriggerManual, Some("sama")),
+            simpul("sama", NodeKind::TriggerManual, None),
+        ]);
+        assert!(matches!(wf.validate(), Err(ValidationError::SharedBranch { .. })));
+    }
+
+    #[test]
+    fn isi_foreach_menyambung_ke_jalur_lanjutan_ditolak() {
+        let wf = wf_dengan(vec![
+            simpul("f", NodeKind::ForEach { body: Some("isi".into()), concurrency: 1 }, Some("akhir")),
+            simpul("isi", NodeKind::TriggerManual, Some("akhir")),
+            simpul("akhir", NodeKind::TriggerManual, None),
+        ]);
+        assert!(matches!(wf.validate(), Err(ValidationError::SharedBranch { .. })));
+    }
+
+    #[test]
+    fn switch_menunjuk_node_tidak_ada_ditolak() {
+        let wf = wf_dengan(vec![simpul(
+            "s",
+            NodeKind::Switch {
+                expression: "prev".into(),
+                cases: vec![SwitchCase { value: "x".into(), next: Some("hantu".into()) }],
+                default: None,
+            },
+            None,
+        )]);
+        assert!(matches!(wf.validate(), Err(ValidationError::DanglingReference { .. })));
+    }
+
+    #[test]
+    fn foreach_tanpa_concurrency_di_file_berarti_satu() {
+        let kind: NodeKind = serde_json::from_str(r#"{"type":"ForEach","body":null}"#).unwrap();
+        match kind {
+            NodeKind::ForEach { concurrency, .. } => assert_eq!(concurrency, 1),
+            _ => panic!("bukan ForEach"),
+        }
     }
 
     #[test]

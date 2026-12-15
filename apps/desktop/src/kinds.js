@@ -101,6 +101,34 @@ export const KINDS = {
     desc: "Mengubah data dengan JavaScript atau Python",
     blank: () => ({ expression: "prev.trim()", language: "javascript" }),
   },
+  Switch: {
+    title: "Pilih jalur",
+    group: "logic",
+    icon: "branch",
+    desc: "Bercabang ke banyak jalur sesuai sebuah nilai",
+    blank: () => ({ expression: "prev", casesText: "a\nb" }),
+  },
+  ForEach: {
+    title: "Ulangi tiap item",
+    group: "logic",
+    icon: "list",
+    desc: "Menjalankan satu jalur untuk setiap item, boleh bersamaan",
+    blank: () => ({ concurrency: 1 }),
+  },
+  Parallel: {
+    title: "Jalankan bersamaan",
+    group: "logic",
+    icon: "workflows",
+    desc: "Beberapa jalur berjalan sekaligus, lalu digabung",
+    blank: () => ({ count: 2 }),
+  },
+  Delay: {
+    title: "Tunggu",
+    group: "logic",
+    icon: "clock",
+    desc: "Berhenti sebentar sebelum lanjut",
+    blank: () => ({ seconds: 5 }),
+  },
 };
 
 export const TRIGGERS = Object.keys(KINDS).filter((k) => KINDS[k].group === "trigger");
@@ -109,8 +137,53 @@ export const PALETTE = [
   ["Logika", Object.keys(KINDS).filter((k) => KINDS[k].group === "logic")],
 ];
 
+/** Nilai-nilai cabang Pilih jalur: satu per baris, baris kosong diabaikan. */
+export const caseValues = (text) =>
+  (text ?? "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+
+export const parallelCount = (form) => Math.min(8, Math.max(2, Math.floor(Number(form.count)) || 2));
+export const clampConcurrency = (value) => Math.min(16, Math.max(1, Math.floor(Number(value)) || 1));
+
+/**
+ * Jalur keluar sebuah node, urut dari atas ke bawah: [{ id, label }].
+ * `id` adalah nama handle di kanvas dan kunci sambungan saat disimpan
+ * (lihat convert.js). Node biasa hanya punya satu jalur "out".
+ */
+export function outputsOf(form) {
+  switch (form.type) {
+    case "Condition":
+      return [
+        { id: "true", label: "ya" },
+        { id: "false", label: "tidak" },
+      ];
+    case "Switch":
+      return [
+        ...caseValues(form.casesText).map((value, i) => ({ id: `c${i}`, label: value })),
+        { id: "default", label: "lainnya" },
+      ];
+    case "ForEach":
+      return [
+        { id: "body", label: "isi" },
+        { id: "out", label: "lanjut" },
+      ];
+    case "Parallel":
+      return [
+        ...Array.from({ length: parallelCount(form) }, (_, i) => ({ id: `b${i}`, label: `jalur ${i + 1}` })),
+        { id: "out", label: "lanjut" },
+      ];
+    default:
+      return [{ id: "out", label: "" }];
+  }
+}
+
 /** Ringkasan satu baris untuk kartu node. */
 export function summary(form) {
+  if (form.type === "Delay") return `${Number(form.seconds) || 0} detik`;
+  if (form.type === "ForEach") return clampConcurrency(form.concurrency) > 1 ? `${clampConcurrency(form.concurrency)} item sekaligus` : "satu per satu";
+  if (form.type === "Parallel") return `${parallelCount(form)} jalur sekaligus`;
   const text =
     form.cron_expr ||
     form.command ||

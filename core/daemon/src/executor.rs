@@ -3,6 +3,11 @@
 //! Alur dimulai dari `entry_node`, mengikuti `next` (atau cabang yang dipilih
 //! runner), dan berhenti saat tidak ada node berikutnya atau ada node gagal.
 //! Output tiap node diteruskan ke node sesudahnya.
+//!
+//! Dua node dijalankan langsung oleh engine karena mereka menjalankan jalur
+//! anak: `ForEach` (satu jalur untuk tiap item, boleh bersamaan) dan
+//! `Parallel` (beberapa jalur sekaligus). Jalur anak berjalan di thread
+//! terpisah lewat `std::thread::scope`, jadi `NodeRunner` harus `Sync`.
 
 use crate::model::{Node, NodeId, NodeKind, QueryFormat as ModelQueryFormat, ValidationError, Workflow, ScriptLanguage};
 use crate::query::QueryFormat;
@@ -10,7 +15,19 @@ use crate::variables::VariableStore;
 use crate::{http, nodes, python, query, script};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
 use uuid::Uuid;
+
+/// Batas lama satu node Delay.
+const MAX_DELAY_SECS: u64 = 3600;
+/// Batas item yang diproses satu node ForEach.
+const MAX_ITEMS: usize = 10_000;
+/// Batas item yang diproses bersamaan oleh satu node ForEach.
+const MAX_CONCURRENCY: usize = 16;
+/// Batas jalur dalam satu node Parallel.
+const MAX_BRANCHES: usize = 32;
 
 /// Hasil satu node yang berhasil.
 pub struct Outcome {
@@ -22,7 +39,10 @@ pub struct Outcome {
 
 /// Implementasi per jenis node. Dipisah dari engine supaya engine bisa
 /// dites tanpa menyentuh filesystem, shell, atau jaringan.
-pub trait NodeRunner {
+///
+/// `Sync` karena jalur anak (ForEach/Parallel) memanggil runner yang sama
+/// dari beberapa thread sekaligus.
+pub trait NodeRunner: Sync {
     fn run(&self, node: &Node, prev_output: &str) -> Result<Outcome, String>;
 
     /// Menyensor nilai rahasia dari teks sebelum dicatat atau ditampilkan.
@@ -125,6 +145,27 @@ impl NodeRunner for DefaultRunner {
                 ScriptLanguage::Javascript => script::transform(expression, prev_output)?,
                 ScriptLanguage::Python => python::transform(expression, prev_output)?,
             },
+            NodeKind::Delay { seconds } => {
+                std::thread::sleep(Duration::from_secs((*seconds).min(MAX_DELAY_SECS)));
+                prev_output.to_string()
+            }
+            // Switch hanya memilih jalur; datanya diteruskan utuh.
+            NodeKind::Switch {
+                expression,
+                cases,
+                default,
+            } => {
+                let key = script::transform(expression, prev_output)?;
+                next = match cases.iter().find(|case| case.value == key) {
+                    Some(case) => case.next.clone(),
+                    None => default.clone(),
+                };
+                prev_output.to_string()
+            }
+            // Dijalankan langsung oleh engine (butuh menjalankan jalur anak).
+            NodeKind::ForEach { .. } | NodeKind::Parallel { .. } => {
+                return Err("node ini dijalankan langsung oleh engine".to_string());
+            }
         };
         Ok(Outcome { output, next })
     }
@@ -256,62 +297,310 @@ pub fn execute_with(
 
 /// Seperti [`execute_with`], dan memberi tahu `observe` tiap kali ada
 /// kemajuan (eksekusi mulai, node mulai/diulang/selesai, eksekusi selesai).
+///
+/// `observe` bisa dipanggil dari thread berbeda (jalur anak), tapi tidak
+/// pernah bersamaan: pemanggilannya digilir lewat kunci.
 pub fn execute_observed(
     workflow: &Workflow,
     runner: &dyn NodeRunner,
     input: &str,
-    observe: &mut dyn FnMut(RunEvent<'_>),
+    observe: &mut (dyn FnMut(RunEvent<'_>) + Send),
 ) -> Result<Execution, ValidationError> {
     workflow.validate()?;
 
-    let mut execution = Execution {
-        id: Uuid::new_v4(),
-        workflow_id: workflow.id,
-        status: Status::Success,
-        started_at: Utc::now(),
-        steps: Vec::new(),
+    let id = Uuid::new_v4();
+    let started_at = Utc::now();
+    let engine = Engine {
+        workflow,
+        runner,
+        observe: Mutex::new(observe),
+        steps: Mutex::new(Vec::new()),
+        failed: AtomicBool::new(false),
     };
-    observe(RunEvent::Started { run_id: execution.id });
+    engine.emit(RunEvent::Started { run_id: id });
 
-    let mut current = Some(workflow.entry_node.clone());
-    let mut prev_output = input.to_string();
+    // Kegagalan sudah tercatat di `steps` dan `failed`; hasil rantai utama
+    // tidak dibutuhkan lagi.
+    let _ = engine.run_chain(&workflow.entry_node, input, None);
 
-    // Aman dari loop tanpa henti: `validate` sudah menolak alur berputar.
-    while let Some(id) = current {
-        let node = &workflow.nodes[&id];
-        observe(RunEvent::StepStarted { node });
-        let result = run_with_retry(runner, node, &prev_output, &mut |attempt, error| {
-            let error = runner.redact(error);
-            observe(RunEvent::StepRetry { node, attempt, error: &error });
-        });
-        let (status, output) = match result {
-            Ok(outcome) => {
-                current = outcome.next;
-                prev_output = outcome.output.clone();
-                (Status::Success, outcome.output)
-            }
-            Err(message) => {
-                current = None;
-                execution.status = Status::Failed;
-                (Status::Failed, message)
-            }
-        };
+    let steps = std::mem::take(&mut *engine.steps.lock().unwrap_or_else(|p| p.into_inner()));
+    let status = if engine.failed.load(Ordering::SeqCst) {
+        Status::Failed
+    } else {
+        Status::Success
+    };
+    let execution = Execution {
+        id,
+        workflow_id: workflow.id,
+        status,
+        started_at,
+        steps,
+    };
+    engine.emit(RunEvent::Finished {
+        execution: &execution,
+    });
+    Ok(execution)
+}
 
-        execution.steps.push(Step {
-            node_id: id,
-            label: node.label.clone(),
-            status,
-            // Hanya catatannya yang disensor; node berikutnya tetap
-            // menerima `prev_output` yang asli.
-            output: runner.redact(&output),
-            finished_at: Utc::now(),
-        });
-        let step = execution.steps.last().expect("langkah baru saja ditambahkan");
-        observe(RunEvent::StepFinished { node, step });
+/// Keadaan bersama satu eksekusi. Dipakai dari banyak thread sekaligus
+/// ketika ada ForEach/Parallel, jadi semua yang berubah ada di dalam
+/// `Mutex` atau atomik.
+struct Engine<'a> {
+    workflow: &'a Workflow,
+    runner: &'a dyn NodeRunner,
+    observe: Mutex<Observer<'a>>,
+    steps: Mutex<Vec<Step>>,
+    failed: AtomicBool,
+}
+
+/// Pengamat peristiwa eksekusi (lihat [`execute_observed`]).
+type Observer<'a> = &'a mut (dyn for<'r> FnMut(RunEvent<'r>) + Send + 'a);
+
+/// Hasil jalur anak yang belum/sudah selesai, per item atau per jalur.
+type Slots = Mutex<Vec<Option<Result<String, ()>>>>;
+
+impl Engine<'_> {
+    fn emit(&self, event: RunEvent<'_>) {
+        let mut observe = self.observe.lock().unwrap_or_else(|p| p.into_inner());
+        (**observe)(event);
     }
 
-    observe(RunEvent::Finished { execution: &execution });
-    Ok(execution)
+    fn push_step(&self, step: Step) {
+        self.steps
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(step);
+    }
+
+    /// Menjalankan satu rantai node mulai dari `start` sampai tidak ada
+    /// node berikutnya. Mengembalikan output terakhir, atau `Err(())` kalau
+    /// ada node yang gagal (catatannya sudah masuk ke `steps`).
+    ///
+    /// `tag` menandai langkah milik satu putaran ForEach (misalnya "2"
+    /// atau "2.1" kalau bersarang) supaya log membedakan putarannya.
+    fn run_chain(&self, start: &NodeId, input: &str, tag: Option<&str>) -> Result<String, ()> {
+        let mut current = Some(start.clone());
+        let mut prev_output = input.to_string();
+
+        // Aman dari loop tanpa henti: `validate` sudah menolak alur berputar.
+        while let Some(id) = current {
+            let node = &self.workflow.nodes[&id];
+            let mut shown = node.clone();
+            if let Some(tag) = tag {
+                shown.label = format!("{} [{}]", node.label, tag);
+            }
+            let shown = &shown;
+
+            self.emit(RunEvent::StepStarted { node: shown });
+            let result = match &node.kind {
+                NodeKind::ForEach { body, concurrency } => {
+                    self.run_foreach(body.as_ref(), *concurrency, &prev_output, tag)
+                        .map(|output| Outcome {
+                            output,
+                            next: node.next.clone(),
+                        })
+                }
+                NodeKind::Parallel { branches } => self
+                    .run_parallel(branches, &prev_output, tag)
+                    .map(|output| Outcome {
+                        output,
+                        next: node.next.clone(),
+                    }),
+                _ => run_with_retry(self.runner, shown, &prev_output, &mut |attempt, error| {
+                    let error = self.runner.redact(error);
+                    self.emit(RunEvent::StepRetry {
+                        node: shown,
+                        attempt,
+                        error: &error,
+                    });
+                }),
+            };
+            let (status, output) = match result {
+                Ok(outcome) => {
+                    current = outcome.next;
+                    prev_output = outcome.output.clone();
+                    (Status::Success, outcome.output)
+                }
+                Err(message) => {
+                    current = None;
+                    self.failed.store(true, Ordering::SeqCst);
+                    (Status::Failed, message)
+                }
+            };
+
+            let step = Step {
+                node_id: id,
+                label: shown.label.clone(),
+                status,
+                // Hanya catatannya yang disensor; node berikutnya tetap
+                // menerima `prev_output` yang asli.
+                output: self.runner.redact(&output),
+                finished_at: Utc::now(),
+            };
+            self.emit(RunEvent::StepFinished {
+                node: shown,
+                step: &step,
+            });
+            self.push_step(step);
+
+            if status == Status::Failed {
+                return Err(());
+            }
+        }
+        Ok(prev_output)
+    }
+
+    /// ForEach: jalur `body` sekali per item. Hasil: array JSON output akhir
+    /// tiap item, urutannya sama dengan urutan item.
+    fn run_foreach(
+        &self,
+        body: Option<&NodeId>,
+        concurrency: u8,
+        input: &str,
+        tag: Option<&str>,
+    ) -> Result<String, String> {
+        let Some(body) = body else {
+            return Err("jalur isi belum disambungkan ke node mana pun".to_string());
+        };
+        let items = split_items(input);
+        if items.len() > MAX_ITEMS {
+            return Err(format!(
+                "terlalu banyak item ({}); batasnya {MAX_ITEMS}",
+                items.len()
+            ));
+        }
+        let workers = usize::from(concurrency)
+            .clamp(1, MAX_CONCURRENCY)
+            .min(items.len().max(1));
+
+        let mut outputs = Vec::with_capacity(items.len());
+        if workers == 1 {
+            for (i, item) in items.iter().enumerate() {
+                match self.run_chain(body, item, Some(&item_tag(tag, i))) {
+                    Ok(output) => outputs.push(output),
+                    Err(()) => {
+                        return Err(format!(
+                            "item {} dari {} gagal; item sesudahnya tidak dijalankan",
+                            i + 1,
+                            items.len()
+                        ));
+                    }
+                }
+            }
+        } else {
+            let slots: Slots = Mutex::new(vec![None; items.len()]);
+            let next_index = AtomicUsize::new(0);
+            let abort = AtomicBool::new(false);
+            std::thread::scope(|scope| {
+                for _ in 0..workers {
+                    scope.spawn(|| loop {
+                        if abort.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        let i = next_index.fetch_add(1, Ordering::SeqCst);
+                        let Some(item) = items.get(i) else {
+                            break;
+                        };
+                        let outcome = self.run_chain(body, item, Some(&item_tag(tag, i)));
+                        if outcome.is_err() {
+                            abort.store(true, Ordering::SeqCst);
+                        }
+                        slots.lock().unwrap_or_else(|p| p.into_inner())[i] = Some(outcome);
+                    });
+                }
+            });
+            let slots = slots.into_inner().unwrap_or_else(|p| p.into_inner());
+            let failed = slots.iter().filter(|s| matches!(s, Some(Err(())))).count();
+            if failed > 0 {
+                let skipped = slots.iter().filter(|s| s.is_none()).count();
+                return Err(format!(
+                    "{failed} item gagal; {skipped} item tidak sempat dijalankan"
+                ));
+            }
+            outputs.extend(slots.into_iter().flatten().filter_map(Result::ok));
+        }
+        Ok(to_json_array(outputs))
+    }
+
+    /// Parallel: semua jalur sekaligus, lalu tunggu semuanya. Hasil: array
+    /// JSON output akhir tiap jalur, urutannya sama dengan urutan jalur.
+    fn run_parallel(
+        &self,
+        branches: &[NodeId],
+        input: &str,
+        tag: Option<&str>,
+    ) -> Result<String, String> {
+        if branches.is_empty() {
+            return Err("belum ada jalur yang disambungkan".to_string());
+        }
+        if branches.len() > MAX_BRANCHES {
+            return Err(format!(
+                "terlalu banyak jalur ({}); batasnya {MAX_BRANCHES}",
+                branches.len()
+            ));
+        }
+
+        let slots: Slots = Mutex::new(vec![None; branches.len()]);
+        std::thread::scope(|scope| {
+            for (i, start) in branches.iter().enumerate() {
+                let slots = &slots;
+                scope.spawn(move || {
+                    let outcome = self.run_chain(start, input, tag);
+                    slots.lock().unwrap_or_else(|p| p.into_inner())[i] = Some(outcome);
+                });
+            }
+        });
+        let slots = slots.into_inner().unwrap_or_else(|p| p.into_inner());
+        let failed = slots.iter().filter(|s| matches!(s, Some(Err(())))).count();
+        if failed > 0 {
+            return Err(format!("{failed} dari {} jalur gagal", slots.len()));
+        }
+        Ok(to_json_array(
+            slots.into_iter().flatten().filter_map(Result::ok).collect(),
+        ))
+    }
+}
+
+/// Penanda putaran ForEach untuk label langkah: "3", atau "2.3" kalau
+/// berada di dalam putaran ke-2 ForEach lain.
+fn item_tag(parent: Option<&str>, index: usize) -> String {
+    match parent {
+        Some(parent) => format!("{parent}.{}", index + 1),
+        None => (index + 1).to_string(),
+    }
+}
+
+/// Memecah data masuk ForEach jadi item: array JSON (teks apa adanya,
+/// nilai lain jadi JSON-nya), atau satu item per baris yang tidak kosong.
+fn split_items(input: &str) -> Vec<String> {
+    if let Ok(serde_json::Value::Array(values)) = serde_json::from_str::<serde_json::Value>(input)
+    {
+        return values
+            .into_iter()
+            .map(|value| match value {
+                serde_json::Value::String(text) => text,
+                other => other.to_string(),
+            })
+            .collect();
+    }
+    input
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Menggabungkan output jadi array JSON. Output yang berupa JSON valid
+/// (angka, objek, array...) disisipkan sebagai nilainya; selain itu jadi
+/// string.
+fn to_json_array(outputs: Vec<String>) -> String {
+    let values: Vec<serde_json::Value> = outputs
+        .into_iter()
+        .map(|output| {
+            serde_json::from_str(&output).unwrap_or(serde_json::Value::String(output))
+        })
+        .collect();
+    serde_json::to_string(&values).unwrap_or_else(|_| "[]".to_string())
 }
 
 #[cfg(test)]
@@ -446,5 +735,213 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let vars = VariableStore::new(tmp.path());
         assert_eq!(render("teks biasa saja", "x", &vars).unwrap(), "teks biasa saja");
+    }
+
+    fn simpul(id: &str, label: &str, kind: NodeKind, next: Option<&str>) -> Node {
+        Node {
+            id: id.to_string(),
+            label: label.to_string(),
+            kind,
+            next: next.map(str::to_string),
+            position: NodePosition { x: 0.0, y: 0.0 },
+            run: Default::default(),
+        }
+    }
+
+    fn graf(entry: &str, nodes: Vec<Node>) -> Workflow {
+        let mut wf = Workflow::new_empty("Tes");
+        wf.nodes.clear();
+        wf.entry_node = entry.to_string();
+        for node in nodes {
+            wf.nodes.insert(node.id.clone(), node);
+        }
+        wf
+    }
+
+    fn foreach_wf(concurrency: u8, label_isi: &str) -> Workflow {
+        graf(
+            "f",
+            vec![
+                simpul(
+                    "f",
+                    "f",
+                    NodeKind::ForEach {
+                        body: Some("b".into()),
+                        concurrency,
+                    },
+                    Some("akhir"),
+                ),
+                simpul("b", label_isi, NodeKind::TriggerManual, None),
+                simpul("akhir", "akhir", NodeKind::TriggerManual, None),
+            ],
+        )
+    }
+
+    fn parallel_wf(label_b: &str) -> Workflow {
+        graf(
+            "p",
+            vec![
+                simpul(
+                    "p",
+                    "p",
+                    NodeKind::Parallel {
+                        branches: vec!["a".into(), "b".into()],
+                    },
+                    Some("akhir"),
+                ),
+                simpul("a", "a", NodeKind::TriggerManual, None),
+                simpul("b", label_b, NodeKind::TriggerManual, None),
+                simpul("akhir", "akhir", NodeKind::TriggerManual, None),
+            ],
+        )
+    }
+
+    #[test]
+    fn foreach_menjalankan_isi_per_item_berurutan() {
+        let run = execute_with(&foreach_wf(1, "b"), &FakeRunner, "a\nb\nc").unwrap();
+        assert_eq!(run.status, Status::Success);
+        assert_eq!(
+            run.steps.last().unwrap().output,
+            r#"["a>b","b>b","c>b"]>akhir"#
+        );
+        let labels: Vec<&str> = run.steps.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(&labels[..3], &["b [1]", "b [2]", "b [3]"]);
+    }
+
+    #[test]
+    fn foreach_bersamaan_urutan_hasil_tetap() {
+        let run = execute_with(&foreach_wf(3, "b"), &FakeRunner, "a\nb\nc\nd").unwrap();
+        assert_eq!(run.status, Status::Success);
+        assert_eq!(
+            run.steps.last().unwrap().output,
+            r#"["a>b","b>b","c>b","d>b"]>akhir"#
+        );
+        assert_eq!(run.steps.len(), 4 + 2);
+    }
+
+    #[test]
+    fn foreach_menerima_array_json() {
+        let run = execute_with(&foreach_wf(1, "b"), &FakeRunner, r#"["x", 2, {"k":1}]"#).unwrap();
+        assert_eq!(
+            run.steps.last().unwrap().output,
+            r#"["x>b","2>b","{\"k\":1}>b"]>akhir"#
+        );
+    }
+
+    #[test]
+    fn foreach_input_kosong_menghasilkan_array_kosong() {
+        let run = execute_with(&foreach_wf(1, "b"), &FakeRunner, "").unwrap();
+        assert_eq!(run.status, Status::Success);
+        assert_eq!(run.steps.last().unwrap().output, "[]>akhir");
+    }
+
+    #[test]
+    fn foreach_gagal_menghentikan_alur() {
+        let run = execute_with(&foreach_wf(1, "gagal"), &FakeRunner, "a\nb").unwrap();
+        assert_eq!(run.status, Status::Failed);
+        // Hanya item pertama yang dicoba, lalu ForEach gagal; "akhir" tidak jalan.
+        assert_eq!(run.steps.len(), 2);
+        assert_eq!(run.steps[1].label, "f");
+        assert_eq!(run.steps[1].status, Status::Failed);
+    }
+
+    #[test]
+    fn foreach_bersamaan_gagal_menghentikan_alur() {
+        let run = execute_with(&foreach_wf(2, "gagal"), &FakeRunner, "a\nb\nc\nd").unwrap();
+        assert_eq!(run.status, Status::Failed);
+        assert_eq!(run.steps.last().unwrap().label, "f");
+        assert!(!run.steps.iter().any(|s| s.node_id == "akhir"));
+    }
+
+    #[test]
+    fn foreach_tanpa_isi_gagal_dengan_pesan_jelas() {
+        let wf = graf(
+            "f",
+            vec![simpul(
+                "f",
+                "f",
+                NodeKind::ForEach {
+                    body: None,
+                    concurrency: 1,
+                },
+                None,
+            )],
+        );
+        let run = execute_with(&wf, &FakeRunner, "a").unwrap();
+        assert_eq!(run.status, Status::Failed);
+        assert!(run.steps[0].output.contains("jalur isi"));
+    }
+
+    #[test]
+    fn parallel_menunggu_semua_jalur_lalu_lanjut() {
+        let run = execute_with(&parallel_wf("b"), &FakeRunner, "in").unwrap();
+        assert_eq!(run.status, Status::Success);
+        assert_eq!(
+            run.steps.last().unwrap().output,
+            r#"["in>a","in>b"]>akhir"#
+        );
+    }
+
+    #[test]
+    fn parallel_satu_jalur_gagal_jalur_lain_tetap_selesai() {
+        let run = execute_with(&parallel_wf("gagal"), &FakeRunner, "in").unwrap();
+        assert_eq!(run.status, Status::Failed);
+        assert!(run
+            .steps
+            .iter()
+            .any(|s| s.node_id == "a" && s.status == Status::Success));
+        assert!(!run.steps.iter().any(|s| s.node_id == "akhir"));
+    }
+
+    /// Mencatat berapa node yang sedang jalan bersamaan (puncaknya).
+    struct Penghitung {
+        aktif: AtomicUsize,
+        puncak: AtomicUsize,
+    }
+
+    impl Penghitung {
+        fn baru() -> Self {
+            Self {
+                aktif: AtomicUsize::new(0),
+                puncak: AtomicUsize::new(0),
+            }
+        }
+    }
+
+    impl NodeRunner for Penghitung {
+        fn run(&self, node: &Node, prev: &str) -> Result<Outcome, String> {
+            let sekarang = self.aktif.fetch_add(1, Ordering::SeqCst) + 1;
+            self.puncak.fetch_max(sekarang, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(200));
+            self.aktif.fetch_sub(1, Ordering::SeqCst);
+            Ok(Outcome {
+                output: prev.to_string(),
+                next: node.next.clone(),
+            })
+        }
+    }
+
+    #[test]
+    fn parallel_benar_benar_berjalan_bersamaan() {
+        let runner = Penghitung::baru();
+        let run = execute_with(&parallel_wf("b"), &runner, "in").unwrap();
+        assert_eq!(run.status, Status::Success);
+        assert!(runner.puncak.load(Ordering::SeqCst) >= 2);
+    }
+
+    #[test]
+    fn foreach_bersamaan_benar_benar_berjalan_bersamaan() {
+        let runner = Penghitung::baru();
+        let run = execute_with(&foreach_wf(3, "b"), &runner, "a\nb\nc").unwrap();
+        assert_eq!(run.status, Status::Success);
+        assert!(runner.puncak.load(Ordering::SeqCst) >= 2);
+    }
+
+    #[test]
+    fn foreach_concurrency_satu_tetap_berurutan() {
+        let runner = Penghitung::baru();
+        let run = execute_with(&foreach_wf(1, "b"), &runner, "a\nb\nc").unwrap();
+        assert_eq!(run.status, Status::Success);
+        assert_eq!(runner.puncak.load(Ordering::SeqCst), 1);
     }
 }

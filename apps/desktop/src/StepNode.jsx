@@ -1,16 +1,29 @@
-import { Handle, Position } from "@xyflow/react";
-import { KINDS, summary } from "./kinds";
+import { useEffect } from "react";
+import { Handle, Position, useUpdateNodeInternals } from "@xyflow/react";
+import { KINDS, outputsOf, summary } from "./kinds";
 import Icon from "./icons";
 
 const STATUS_ICON = { success: "check", failed: "x" };
 const STATUS_TITLE = { running: "Sedang berjalan", success: "Berhasil", failed: "Gagal" };
 
-export default function StepNode({ data, selected }) {
+export default function StepNode({ id, data, selected }) {
   const kind = KINDS[data.form.type];
   const text = summary(data.form);
   const status = data.status;
+  const outputs = outputsOf(data.form);
+  const branched = outputs.length > 1;
+  const many = outputs.length > 2;
+  // Jumlah handle bisa berubah (jalur Parallel, nilai Pilih jalur); beri tahu React Flow.
+  const updateNodeInternals = useUpdateNodeInternals();
+  const handleKey = outputs.map((o) => o.id).join("|");
+  useEffect(() => {
+    updateNodeInternals(id);
+  }, [id, handleKey, updateNodeInternals]);
   return (
-    <div className={`step step-${kind.group} ${data.form.type === "Condition" ? "has-branches" : ""} ${selected ? "is-selected" : ""} ${status ? `is-${status}` : ""}`}>
+    <div
+      className={`step step-${kind.group} ${branched ? "has-branches" : ""} ${many ? "has-many-branches" : ""} ${selected ? "is-selected" : ""} ${status ? `is-${status}` : ""}`}
+      style={many ? { minHeight: 48 + outputs.length * 24 } : undefined}
+    >
       {!data.isEntry && <Handle type="target" position={Position.Left} />}
 
       <div className="step-head">
@@ -33,13 +46,19 @@ export default function StepNode({ data, selected }) {
         </div>
       )}
 
-      {data.form.type === "Condition" ? (
-        <>
-          <Handle id="true" type="source" position={Position.Right} style={{ top: "34%" }} />
-          <span className="branch branch-true">ya</span>
-          <Handle id="false" type="source" position={Position.Right} style={{ top: "74%" }} />
-          <span className="branch branch-false">tidak</span>
-        </>
+      {branched ? (
+        outputs.map((o, i) => {
+          // Condition punya posisi tetap (34% / 74%); jalur lain dibagi rata.
+          const top = data.form.type === "Condition" ? (i === 0 ? 34 : 74) : ((i + 1) / (outputs.length + 1)) * 100;
+          return (
+            <span key={o.id}>
+              <Handle id={o.id} type="source" position={Position.Right} style={{ top: `${top}%` }} />
+              <span className={`branch branch-${o.id}`} style={{ top: `${top + 2}%` }} title={o.label}>
+                {o.label}
+              </span>
+            </span>
+          );
+        })
       ) : (
         <Handle id="out" type="source" position={Position.Right} />
       )}

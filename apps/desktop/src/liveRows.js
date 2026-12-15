@@ -19,7 +19,9 @@ export function buildRows(events) {
 
   for (const e of events) {
     const at = ms(e.at);
-    const key = `${e.run_id}:${e.node_id}`;
+    // Label ikut jadi kunci: putaran ForEach memakai node yang sama berkali-kali,
+    // dan daemon menandai tiap putaran lewat label ("Nama [2]").
+    const key = `${e.run_id}:${e.node_id}:${e.label}`;
     switch (e.kind) {
       case "run_started":
         runStart.set(e.run_id, at);
@@ -70,9 +72,12 @@ export function latestLiveRun(events, baseline) {
   let running = true;
   for (const e of events) {
     if (e.run_id !== runId) continue;
-    if (e.kind === "step_started" || e.kind === "step_retry") statuses[e.node_id] = "running";
-    else if (e.kind === "step_finished") statuses[e.node_id] = e.status;
-    else if (e.kind === "run_finished") running = false;
+    // Node yang pernah gagal (di salah satu putaran) tetap tampil gagal.
+    if (e.kind === "step_started" || e.kind === "step_retry") {
+      if (statuses[e.node_id] !== "failed") statuses[e.node_id] = "running";
+    } else if (e.kind === "step_finished") {
+      if (e.status === "failed" || statuses[e.node_id] !== "failed") statuses[e.node_id] = e.status;
+    } else if (e.kind === "run_finished") running = false;
   }
   return { runId, running, statuses };
 }

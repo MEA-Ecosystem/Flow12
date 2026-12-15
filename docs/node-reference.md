@@ -33,11 +33,15 @@ Node yang memulai eksekusi sebuah workflow. Setiap workflow harus diawali dengan
 |---|---|
 | **Condition** | Mengevaluasi kondisi (if/else) berdasarkan output node sebelumnya, menentukan cabang mana yang dijalankan selanjutnya |
 | **Transform** | Mengolah data memakai expression JavaScript atau skrip Python kecil (misal: mengubah format JSON hasil HTTP Request) |
+| **Pilih jalur (Switch)** | Bercabang ke banyak jalur: hasil ekspresi dicocokkan dengan daftar nilai, tiap nilai punya jalur sendiri, ditambah jalur "lainnya" |
+| **Tunggu (Delay)** | Berhenti beberapa detik (0 sampai 3600), lalu meneruskan data apa adanya |
+| **Ulangi tiap item (ForEach)** | Menjalankan satu jalur untuk setiap item data, satu per satu atau beberapa sekaligus (thread terpisah) |
+| **Jalankan bersamaan (Parallel)** | Menjalankan beberapa jalur sekaligus (thread terpisah), menunggu semuanya selesai, lalu menggabungkan hasilnya |
 
 ## Perilaku Node
 
 - Tiap node bisa diulang saat gagal (`retries`, maksimal 10, jeda 2, 4, 6 detik dan seterusnya). Hati-hati untuk aksi yang tidak aman diulang, misalnya kirim data lewat POST.
-- Node berjalan berurutan. Kalau satu node gagal, eksekusi berhenti.
+- Node berjalan berurutan, kecuali jalur di dalam **Ulangi tiap item** (kalau diatur sekaligus) dan **Jalankan bersamaan**. Kalau satu node gagal, eksekusi berhenti (lihat bagian **Alur Lanjutan** untuk perilaku di jalur yang berjalan bersamaan).
 - `{{prev.output}}` berlaku di argumen dan folder kerja Shell Command, path dan konten node file, serta URL, header, dan body HTTP.
 - `{{var.NAMA}}` berlaku di tempat yang sama dengan `{{prev.output}}` di atas — mengambil nilai variable global bernama `NAMA` (lihat bagian **Secret & Variable Global** di bawah). Kalau `NAMA` salah ketik atau belum didaftarkan, node langsung gagal dengan pesan error yang menyebut nama variable tersebut — bukan diganti string kosong secara diam-diam.
 - Awalan `~` pada path dibuka ke folder home.
@@ -50,6 +54,38 @@ Node yang memulai eksekusi sebuah workflow. Setiap workflow harus diawali dengan
 - **HTTP Request** punya batas waktu 30 detik.
 - **Condition** dan **Transform** menyediakan `prev` (teks) dan `json` (hasil parse, atau `null`). Condition harus menghasilkan boolean dan meneruskan data apa adanya. Hasil Transform selain string diubah jadi JSON. Putaran JavaScript dibatasi 1.000.000 kali.
 - **Transform Python** memakai Python 3 di komputermu (`python3`; di Windows `py` atau `python`). `prev` dan `json` sama seperti JavaScript (`None` kalau bukan JSON). Baris terakhir harus expression dan menjadi hasil; `print()` tidak ikut jadi hasil. Batas waktu 60 detik. Skrip Python punya akses penuh ke komputer, jadi periksa dulu workflow hasil impor sebelum menjalankannya.
+
+## Alur Lanjutan
+
+### Pilih jalur (Switch)
+
+`expression` (JavaScript, tersedia `prev` dan `json`) menghasilkan teks; hasil non-teks diubah jadi JSON, sama seperti Transform. Hasilnya dicocokkan **persis** dengan tiap `value` di `cases`; yang pertama cocok menentukan jalur. Kalau tidak ada yang cocok, alur lewat `default`; kalau `default` juga kosong, alur berhenti di node ini (berhasil). Data diteruskan utuh. Di editor, nilai ditulis satu per baris dan tiap baris jadi satu jalur keluar di kartu node.
+
+### Tunggu (Delay)
+
+`seconds` dibatasi 3600. Data dari node sebelumnya diteruskan apa adanya.
+
+### Ulangi tiap item (ForEach)
+
+- **Data masuk**: array JSON (item teks dipakai apa adanya, nilai lain dikirim sebagai teksnya JSON), atau, kalau bukan array JSON, satu item per baris (baris kosong dilewati). Maksimal 10.000 item.
+- **Jalur `isi`** (`body`): dijalankan sekali per item; node pertamanya menerima item sebagai `{{prev.output}}`/`prev`. Jalur berhenti di node yang tidak punya `next`, dan output node terakhirnya jadi hasil item itu.
+- **Hasil**: array JSON berisi hasil tiap item, urutannya sama dengan urutan item. Hasil yang berupa JSON valid (angka, objek, array) disisipkan sebagai nilainya; selain itu jadi string. Hasil ini diteruskan ke jalur `lanjut` (`next`), jadi bisa langsung dibaca sebagai `json` di node sesudahnya.
+- **`concurrency`** (1 sampai 16, bawaan 1): 1 berarti satu per satu berurutan, item berikutnya tidak dijalankan kalau ada yang gagal. Lebih dari 1 berarti beberapa item diproses bersamaan di thread terpisah; kalau ada yang gagal, item yang belum dimulai tidak dijalankan, tapi yang sedang berjalan diselesaikan.
+- Satu item gagal = node ForEach gagal dan eksekusi berhenti.
+- Coba ulang per node tetap berlaku untuk node di dalam jalur `isi`, tapi tidak untuk ForEach itu sendiri.
+- Di log, langkah di dalam jalur `isi` diberi nomor putaran, misalnya `Kali [3]`; kalau ForEach bersarang, `Kali [2.3]`.
+
+### Jalankan bersamaan (Parallel)
+
+- Tiap jalur di `branches` berjalan di thread sendiri dan menerima data yang sama dengan node Parallel. Editor mendukung 2 sampai 8 jalur (batas engine 32).
+- Setelah semua jalur selesai, hasilnya digabung jadi array JSON (urut sesuai nomor jalur, aturan sisip nilai sama seperti ForEach) dan diteruskan ke jalur `lanjut` (`next`).
+- Kalau satu jalur gagal, jalur lain tetap diselesaikan, lalu node Parallel gagal dan eksekusi berhenti.
+
+### Aturan jalur anak
+
+- Jalur `isi` ForEach dan jalur-jalur Parallel berjalan sendiri sampai habis, jadi **tidak boleh berbagi node** satu sama lain, dan tidak boleh tersambung ke jalur `lanjut` node pemiliknya. Workflow yang melanggar ditolak saat disimpan atau dijalankan, dan editor menolak sambungan seperti itu sejak awal. Untuk menggabungkan hasil, pakai jalur `lanjut`.
+- Jalur anak boleh berisi Condition, Switch, atau ForEach/Parallel lain.
+- Thread berjalan sungguhan bersamaan, jadi hati-hati dengan aksi yang menyentuh file atau sumber yang sama: dua jalur yang menulis ke file yang sama bisa saling menimpa atau tercampur. Pakai path berbeda per jalur/item (misalnya sisipkan nama item dengan `{{prev.output}}`), atau atur `concurrency` ke 1.
 
 ## Secret & Variable Global
 

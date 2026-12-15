@@ -37,6 +37,21 @@ export const TEMPLATES = [
     ],
   },
   {
+    title: "Proses banyak item bersamaan",
+    badge: "Multi-thread",
+    desc: "Tiga item diolah sekaligus (masing-masing menunggu 2 detik), hasilnya ditulis ke file. Coba ubah \"Berapa item sekaligus\" jadi 1 dan lihat bedanya.",
+    enabled: true,
+    entry: "n1",
+    nodes: [
+      n("n1", "Manual", { type: "TriggerManual" }, "n2", 40, 120),
+      n("n2", "Daftar item", { type: "Transform", expression: "JSON.stringify(['apel', 'jeruk', 'mangga'])" }, "n3", 320, 120),
+      n("n3", "Ulangi tiap item", { type: "ForEach", body: "n4", concurrency: 3 }, "n6", 600, 120),
+      n("n4", "Tunggu", { type: "Delay", seconds: 2 }, "n5", 600, 320),
+      n("n5", "Huruf besar", { type: "Transform", expression: "prev.toUpperCase()" }, null, 880, 320),
+      n("n6", "Simpan hasil", { type: "WriteFile", path: "~/flow12-buah.txt", content: "{{prev.output}}" }, null, 900, 120),
+    ],
+  },
+  {
     title: "Daftar unduhan tiap pagi",
     badge: "Terjadwal",
     desc: "Hari kerja jam 9 pagi, mencatat isi folder Downloads ke sebuah file. Nonaktif sampai kamu aktifkan.",

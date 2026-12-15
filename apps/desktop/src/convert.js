@@ -1,7 +1,7 @@
 // Konversi antara workflow di disk dan node/edge React Flow.
 // Teks bebas (argumen, header) disimpan mentah di formulir dan baru di-parse saat menyimpan.
 
-import { KINDS } from "./kinds";
+import { KINDS, caseValues, clampConcurrency, parallelCount } from "./kinds";
 
 const orNull = (text) => (text && text.trim() !== "" ? text : null);
 
@@ -28,6 +28,12 @@ function toForm(kind) {
     case "TriggerFileWatch":
     case "ListFiles":
       return { type, path: rest.path, pattern: rest.pattern ?? "" };
+    case "Switch":
+      return { type, expression: rest.expression, casesText: (rest.cases || []).map((c) => c.value).join("\n") };
+    case "ForEach":
+      return { type, concurrency: rest.concurrency ?? 1 };
+    case "Parallel":
+      return { type, count: Math.max(2, (rest.branches || []).length) };
     default:
       return { type, ...rest };
   }
@@ -59,6 +65,22 @@ function fromForm(form, links) {
         on_true: links.true ?? null,
         on_false: links.false ?? null,
       };
+    case "Switch":
+      return {
+        type,
+        expression: form.expression,
+        cases: caseValues(form.casesText).map((value, i) => ({ value, next: links[`c${i}`] ?? null })),
+        default: links.default ?? null,
+      };
+    case "ForEach":
+      return { type, body: links.body ?? null, concurrency: clampConcurrency(form.concurrency) };
+    case "Parallel":
+      return {
+        type,
+        branches: Array.from({ length: parallelCount(form) }, (_, i) => links[`b${i}`]).filter(Boolean),
+      };
+    case "Delay":
+      return { type, seconds: Math.min(3600, Math.max(0, Math.floor(Number(form.seconds)) || 0)) };
     default:
       return { ...form };
   }
@@ -89,9 +111,17 @@ export function toFlow(workflow) {
         target,
       });
     link(node.next, "out");
-    if (node.kind.type === "Condition") {
-      link(node.kind.on_true, "true");
-      link(node.kind.on_false, "false");
+    const k = node.kind;
+    if (k.type === "Condition") {
+      link(k.on_true, "true");
+      link(k.on_false, "false");
+    } else if (k.type === "Switch") {
+      (k.cases || []).forEach((c, i) => link(c.next, `c${i}`));
+      link(k.default, "default");
+    } else if (k.type === "ForEach") {
+      link(k.body, "body");
+    } else if (k.type === "Parallel") {
+      (k.branches || []).forEach((target, i) => link(target, `b${i}`));
     }
   }
   return { nodes, edges };
@@ -108,7 +138,8 @@ export function toWorkflow(base, nodes, edges) {
       id: node.id,
       label: node.data.label,
       kind: fromForm(node.data.form, links),
-      next: node.data.form.type === "Condition" ? null : (links.out ?? null),
+      // Condition dan Switch memilih jalur lewat isi kind-nya, bukan `next`.
+      next: ["Condition", "Switch"].includes(node.data.form.type) ? null : (links.out ?? null),
       ...node.data.run,
       position: { x: Math.round(node.position.x), y: Math.round(node.position.y) },
     };
@@ -137,4 +168,45 @@ export function wouldCycle(edges, source, target) {
     for (const edge of edges) if (edge.source === id) stack.push(edge.target);
   }
   return false;
+}
+
+/**
+ * Mencari node yang dipakai bersama oleh dua jalur yang berjalan sendiri-sendiri
+ * (isi ForEach, jalur Parallel, atau jalur lanjutannya). Daemon menolak yang
+ * seperti ini saat menyimpan; fungsi ini membuatnya tertolak sejak disambung.
+ * Mengembalikan { owner, node } atau null.
+ */
+export function findSharedBranch(nodes, edges) {
+  const out = new Map();
+  for (const edge of edges) {
+    if (!out.has(edge.source)) out.set(edge.source, []);
+    out.get(edge.source).push(edge);
+  }
+  const reach = (start) => {
+    const seen = new Set();
+    const stack = [start];
+    while (stack.length) {
+      const id = stack.pop();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      for (const edge of out.get(id) || []) stack.push(edge.target);
+    }
+    return seen;
+  };
+  for (const node of nodes) {
+    const type = node.data.form.type;
+    if (type !== "ForEach" && type !== "Parallel") continue;
+    const own = out.get(node.id) || [];
+    const claimed = new Set();
+    for (const edge of own.filter((e) => e.sourceHandle === "out")) {
+      for (const id of reach(edge.target)) claimed.add(id);
+    }
+    for (const edge of own.filter((e) => e.sourceHandle !== "out")) {
+      for (const id of reach(edge.target)) {
+        if (claimed.has(id)) return { owner: node.id, node: id };
+        claimed.add(id);
+      }
+    }
+  }
+  return null;
 }

@@ -6,6 +6,16 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 
 ## [Unreleased]
 
+### Ditambahkan
+- Eksekusi multi-thread: node **Ulangi tiap item** (ForEach, satu jalur untuk tiap item, bisa 1 sampai 16 item sekaligus) dan **Jalankan bersamaan** (Parallel, beberapa jalur sekaligus lalu digabung jadi array JSON)
+- Node **Pilih jalur** (Switch, bercabang ke banyak jalur menurut sebuah nilai) dan **Tunggu** (Delay)
+- Editor: kartu node mendukung banyak jalur keluar; sambungan yang membuat dua jalur berjalan berbagi node ditolak sejak awal
+- Log langsung dan riwayat memberi nomor putaran pada langkah di dalam ForEach (misalnya `Kali [3]`)
+
+### Diubah
+- `NodeRunner` kini harus `Sync` dan pengamat peristiwa eksekusi harus `Send` (jalur anak berjalan di thread terpisah)
+- Node di kanvas yang gagal di salah satu putaran ForEach tetap tampil gagal, dan tab Hasil menampilkan langkah yang gagal
+
 ## [0.2.1] - 2026-12-15
 
 ### Ditambahkan

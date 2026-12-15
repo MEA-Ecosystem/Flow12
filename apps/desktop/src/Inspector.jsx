@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
-import { KINDS, TRIGGERS } from "./kinds";
+import { KINDS, TRIGGERS, clampConcurrency, parallelCount } from "./kinds";
 import Icon from "./icons";
 import TemplateField from "./TemplateField";
 
@@ -119,7 +119,7 @@ export default function Inspector({ node, onChange, onRetype, step }) {
           <Field label="Nama node">
             <input value={node.data.label} onChange={(e) => onChange({ label: e.target.value })} />
           </Field>
-          {!node.data.isEntry && (
+          {!node.data.isEntry && form.type !== "ForEach" && form.type !== "Parallel" && (
             <Field label="Coba ulang kalau gagal" hint="0 sampai 10 kali, jedanya makin lama.">
               <input type="number" min="0" max="10" value={node.data.run?.retries ?? 0}
                 onChange={(e) => onChange({ run: { ...node.data.run, retries: Math.min(10, Math.max(0, Number(e.target.value) || 0)) } })} />
@@ -278,6 +278,44 @@ export default function Inspector({ node, onChange, onRetype, step }) {
             <Field as="div" label="Ekspresi JavaScript (true/false)" hint={`${JS} Data diteruskan apa adanya ke cabang.`}>
               {templated("expression", { multiline: true, rows: 4, label: "Ekspresi", vars: false })}
             </Field>
+          )}
+          {form.type === "Delay" && (
+            <Field label="Lama tunggu (detik)" hint="0 sampai 3600 (1 jam). Data dari node sebelumnya diteruskan apa adanya.">
+              <input type="number" min="0" max="3600" value={form.seconds ?? 0}
+                onChange={(e) => set({ seconds: Math.min(3600, Math.max(0, Math.floor(Number(e.target.value)) || 0)) })} />
+            </Field>
+          )}
+          {form.type === "Switch" && (
+            <>
+              <Field as="div" label="Ekspresi JavaScript (hasilnya teks)" hint={`${JS} Hasil non-teks diubah jadi JSON, lalu dicocokkan persis dengan nilai jalur.`}>
+                {templated("expression", { multiline: true, rows: 3, label: "Ekspresi", vars: false })}
+              </Field>
+              <Field label="Nilai jalur (satu per baris)" hint="Tiap baris jadi satu jalur keluar di kartu node, urut dari atas. Kalau tidak ada yang cocok, alur lewat jalur lainnya. Data diteruskan utuh.">
+                <textarea className="mono" rows={4} value={form.casesText ?? ""} onChange={(e) => set({ casesText: e.target.value })} />
+              </Field>
+            </>
+          )}
+          {form.type === "ForEach" && (
+            <>
+              <Field label="Berapa item sekaligus" hint="1 = satu per satu, berurutan. Lebih dari 1 = beberapa item diproses bersamaan di thread terpisah (maksimal 16).">
+                <input type="number" min="1" max="16" value={form.concurrency ?? 1}
+                  onChange={(e) => set({ concurrency: clampConcurrency(e.target.value) })} />
+              </Field>
+              <p className="note">
+                Sambungkan jalur <strong>isi</strong> ke node yang dijalankan untuk tiap item (data masuk berupa array JSON, atau satu item per baris). Node di dalam jalur itu menerima item sebagai data. Jalur <strong>lanjut</strong> berjalan setelah semua item selesai dan menerima array JSON berisi hasil akhir tiap item. Satu item gagal = ForEach gagal. Node di jalur isi tidak boleh dipakai bersama jalur lain.
+              </p>
+            </>
+          )}
+          {form.type === "Parallel" && (
+            <>
+              <Field label="Jumlah jalur" hint="2 sampai 8. Tiap jalur berjalan di thread sendiri dan menerima data yang sama.">
+                <input type="number" min="2" max="8" value={form.count ?? 2}
+                  onChange={(e) => set({ count: parallelCount({ count: e.target.value }) })} />
+              </Field>
+              <p className="note">
+                Jalur <strong>lanjut</strong> berjalan setelah semua jalur selesai dan menerima array JSON berisi hasil akhir tiap jalur (urut sesuai nomor jalur). Kalau satu jalur gagal, jalur lain tetap diselesaikan, lalu node ini gagal. Node di satu jalur tidak boleh dipakai bersama jalur lain.
+              </p>
+            </>
           )}
           {form.type === "Transform" && (
             <>

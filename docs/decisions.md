@@ -110,3 +110,13 @@ Detail lebih lanjut akan ditambahkan mendekati waktu pengerjaan v2 — lihat [ro
 **Alasan:** workflow bisa menjalankan program dan menulis file. URL publik tanpa autentikasi yang kuat berarti orang lain bisa mengendalikan komputer user.
 
 **Konsekuensi:** AI berbasis web belum bisa terhubung. Dukungan HTTP, kalau dibuat, harus opsional, mati secara bawaan, dan berautentikasi.
+
+---
+
+## 11. Paralelisme lewat node ForEach dan Parallel, bukan graph bebas
+
+**Keputusan:** satu node hanya punya satu `next`. Percabangan yang berjalan bersamaan dilakukan oleh dua node khusus: **ForEach** (satu jalur, banyak item) dan **Parallel** (banyak jalur sekaligus). Keduanya menjalankan jalur anak di thread terpisah (`std::thread::scope`), menunggu semuanya selesai, lalu meneruskan array JSON berisi hasilnya lewat `next`.
+
+**Alasan:** model "satu `next` per node" membuat arti `{{prev.output}}` selalu jelas. Kalau satu node boleh punya banyak penerus atau banyak masukan, harus ada aturan baru untuk "prev yang mana", kapan node penggabung boleh jalan, dan apa yang terjadi kalau sebagian jalur gagal. Dengan fork/join eksplisit, semua itu tertulis di satu node dan terlihat di kanvas. Thread biasa dipilih karena node memanggil kode yang memblokir (proses, file, HTTP, skrip), bukan async.
+
+**Konsekuensi:** jalur anak tidak boleh berbagi node satu sama lain atau dengan jalur lanjutan pemiliknya (ditolak saat validasi). `NodeRunner` harus `Sync`. User yang menulis ke file yang sama dari beberapa jalur bertanggung jawab atas urutannya.

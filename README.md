@@ -66,7 +66,8 @@ cd apps/desktop && pnpm install && pnpm tauri dev   # aplikasi desktop
 - 🖱️ **Kanvas drag-and-drop**: susun workflow tanpa nulis kode berulang
 - 🔄 **Jalan di background**: daemon terpisah, tetap aktif walau jendela ditutup
 - ⏰ **Pemicu fleksibel**: manual, jadwal (cron), atau pantau perubahan file/folder
-- 🧩 **Node siap pakai**: HTTP Request, Shell Command, Baca/Tulis File, Transform (JS), Condition
+- 🧩 **Node siap pakai**: HTTP Request, Shell Command, Baca/Tulis File, Transform (JS/Python), Condition, Pilih jalur, Tunggu
+- 🧵 **Multi-thread**: Ulangi tiap item (beberapa item sekaligus) dan Jalankan bersamaan (beberapa jalur sekaligus)
 - 🔔 **Peringatan saat gagal**: notifikasi, alarm, atau perintah sendiri (misalnya kirim ke HP)
 - ⏱️ **Tahan gangguan**: coba ulang per node dan batas waktu Shell Command
 - 🖥️ **Ikon tray (opsional)**: lihat status daemon dan jalankan workflow tanpa buka aplikasi
@@ -142,7 +143,8 @@ Flow12 dirilis di bawah lisensi [Apache 2.0](LICENSE).
 
 - **Drag-and-drop editor** for building workflows
 - **Triggers:** manual, cron schedule, or file and folder watch
-- **Nodes:** HTTP Request, Shell Command, file operations, JavaScript or Python Transform, data query, and Condition
+- **Nodes:** HTTP Request, Shell Command, file operations, JavaScript or Python Transform, data query, Condition, Switch, and Delay
+- **Multi-threading:** ForEach (process several items at once) and Parallel (run several branches at once, then join their results)
 - **Failure alerts:** desktop notification, repeating alarm, or your own command
 - **Reliability:** per-node retries and Shell Command timeouts
 - **Tray icon (optional)** to check the daemon and run workflows

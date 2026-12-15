@@ -99,3 +99,27 @@ test("daemon lama dikenali dari kode error, gangguan lain tidak", () => {
   assert.equal(isOutdatedDaemon(undefined), false);
   assert.equal(isOutdatedDaemon(null), false);
 });
+
+test("putaran ForEach pada node yang sama menjadi baris terpisah", () => {
+  seq = 0;
+  const rows = buildRows([
+    ev("step_started", { node_id: "b", label: "Kali [1]" }),
+    ev("step_started", { node_id: "b", label: "Kali [2]" }),
+    ev("step_finished", { node_id: "b", label: "Kali [2]", status: "success", output: "4" }),
+    ev("step_finished", { node_id: "b", label: "Kali [1]", status: "success", output: "2" }),
+  ]);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map((r) => r.output), ["2", "4"]);
+});
+
+test("node yang gagal di satu putaran tetap tampil gagal di kanvas", () => {
+  seq = 0;
+  const events = [
+    ev("run_started", {}, "r"),
+    ev("step_started", { node_id: "b", label: "Kali [1]" }, "r"),
+    ev("step_finished", { node_id: "b", label: "Kali [1]", status: "failed", output: "rusak" }, "r"),
+    ev("step_started", { node_id: "b", label: "Kali [2]" }, "r"),
+    ev("step_finished", { node_id: "b", label: "Kali [2]", status: "success", output: "ok" }, "r"),
+  ];
+  assert.equal(latestLiveRun(events, 0).statuses.b, "failed");
+});
