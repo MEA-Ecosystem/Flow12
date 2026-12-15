@@ -406,7 +406,7 @@ impl Engine<'_> {
                         output,
                         next: node.next.clone(),
                     }),
-                _ => run_with_retry(self.runner, shown, &prev_output, &mut |attempt, error| {
+                _ => run_with_retry(self.runner, node, &prev_output, &mut |attempt, error| {
                     let error = self.runner.redact(error);
                     self.emit(RunEvent::StepRetry {
                         node: shown,
