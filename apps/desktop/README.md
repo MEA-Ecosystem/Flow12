@@ -6,7 +6,7 @@ Aplikasi UI Flow12 — dibangun dengan **Tauri + React**.
 
 - Kanvas drag-and-drop untuk menyusun workflow (pakai [React Flow](https://reactflow.dev/))
 - Menyimpan workflow ke file JSON, dan meminta daemon menjalankannya lewat IPC (Tauri command)
-- Menampilkan riwayat dan status eksekusi per node (belum real-time)
+- Menampilkan status eksekusi per node secara langsung (tab Langsung) dan riwayat eksekusi
 - Menyalakan dan menghentikan daemon
 - Contoh workflow, pratinjau cron, serta impor dan ekspor file `.json`
 - Tray icon untuk kontrol cepat (belum ada)

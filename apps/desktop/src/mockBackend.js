@@ -14,6 +14,18 @@ let autostart = false;
 let loggedIn = false;
 let profile = null;
 
+// Tiruan log real-time daemon: eksekusi menerbitkan peristiwa bernomor urut,
+// dibaca lewat live_events({ since }) seperti polling asli.
+const liveEpoch = Date.now();
+const liveBus = [];
+let liveSeq = 0;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function emit(wf, runId, kind, extra = {}) {
+  liveBus.push({ seq: ++liveSeq, at: now(), workflow_id: wf.id, workflow_name: wf.name, run_id: runId, kind, ...extra });
+  if (liveBus.length > 500) liveBus.shift();
+}
+
 function blank(name) {
   const id = crypto.randomUUID();
   const entry = crypto.randomUUID();
@@ -129,21 +141,13 @@ export default async function call(name, args) {
     case "stop_daemon":
       up = false;
       return null;
+    case "live_events": {
+      const since = args.since > liveSeq ? 0 : args.since;
+      return { epoch: liveEpoch, next: liveSeq, events: liveBus.filter((e) => e.seq > since) };
+    }
     case "run_workflow": {
       const wf = db.get(args.id);
       const steps = [];
-      let id = wf.entry_node;
-      while (id) {
-        const node = wf.nodes[id];
-        steps.push({
-          node_id: id,
-          label: node.label,
-          status: "success",
-          output: "(contoh output)",
-          finished_at: now(),
-        });
-        id = node.next;
-      }
       const execution = {
         id: crypto.randomUUID(),
         workflow_id: wf.id,
@@ -151,6 +155,18 @@ export default async function call(name, args) {
         started_at: now(),
         steps,
       };
+      emit(wf, execution.id, "run_started");
+      let id = wf.entry_node;
+      while (id) {
+        const node = wf.nodes[id];
+        emit(wf, execution.id, "step_started", { node_id: id, label: node.label });
+        await sleep(600); // supaya kemajuan sempat terlihat
+        const output = "(contoh output)";
+        steps.push({ node_id: id, label: node.label, status: "success", output, finished_at: now() });
+        emit(wf, execution.id, "step_finished", { node_id: id, label: node.label, status: "success", output });
+        id = node.next;
+      }
+      emit(wf, execution.id, "run_finished", { status: "success" });
       runs.set(wf.id, [execution, ...(runs.get(wf.id) || [])]);
       return execution;
     }

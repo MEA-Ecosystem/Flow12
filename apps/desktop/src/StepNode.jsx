@@ -3,6 +3,7 @@ import { KINDS, summary } from "./kinds";
 import Icon from "./icons";
 
 const STATUS_ICON = { success: "check", failed: "x" };
+const STATUS_TITLE = { running: "Sedang berjalan", success: "Berhasil", failed: "Gagal" };
 
 export default function StepNode({ data, selected }) {
   const kind = KINDS[data.form.type];
@@ -22,8 +23,8 @@ export default function StepNode({ data, selected }) {
         </div>
       </div>
       {status && (
-        <span className={`step-badge badge-${status}`} title={status === "success" ? "Berhasil" : "Gagal"}>
-          <Icon name={STATUS_ICON[status]} size={12} strokeWidth={3} />
+        <span className={`step-badge badge-${status}`} title={STATUS_TITLE[status]}>
+          {status === "running" ? <Icon name="loader" size={12} strokeWidth={3} className="spin" /> : <Icon name={STATUS_ICON[status]} size={12} strokeWidth={3} />}
         </span>
       )}
       {text && (

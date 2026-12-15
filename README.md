@@ -45,7 +45,7 @@ Flow yang biasanya butuh script custom, sekarang disusun lewat node yang tinggal
 
 ## Status
 
-Masih tahap awal (seri 0.x). Daemon dan aplikasi desktop sudah jalan: kanvas drag-and-drop, jadwal cron, pantau file, riwayat eksekusi, peringatan saat gagal, ikon tray, dan nyala otomatis saat login. Belum ada log real-time.
+Masih tahap awal (seri 0.x). Daemon dan aplikasi desktop sudah jalan: kanvas drag-and-drop, jadwal cron, pantau file, riwayat eksekusi, peringatan saat gagal, ikon tray, nyala otomatis saat login, dan log eksekusi langsung (node berputar saat berjalan, langkah muncul seketika).
 
 Installer ada di halaman [Releases](https://github.com/MEA-Ecosystem/Flow12/releases). Kalau halaman itu masih kosong, ambil dari tab *Actions*: pilih run **Build & Test** terbaru, lalu unduh dari bagian *Artifacts*. Installer belum ditandatangani, jadi Windows (SmartScreen) dan macOS (Gatekeeper) akan memberi peringatan.
 

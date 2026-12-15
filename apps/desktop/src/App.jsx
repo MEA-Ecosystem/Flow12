@@ -15,6 +15,8 @@ import { newNode, toFlow, toWorkflow, wouldCycle } from "./convert";
 import { KINDS, PALETTE, TRIGGERS } from "./kinds";
 import StepNode from "./StepNode";
 import Inspector from "./Inspector";
+import LiveLog, { useLiveLog } from "./LiveLog";
+import { latestLiveRun } from "./liveRows";
 import { TEMPLATES } from "./templates";
 import { AlarmBanner } from "./Alerts";
 import Settings from "./Settings";
@@ -92,6 +94,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
   const [message, setMessage] = useState(null);
   const [busy, setBusy] = useState(false);
   const [runs, setRuns] = useState([]);
+  const live = useLiveLog(workflow.id);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [hist, setHist] = useState({ u: 0, r: 0 });
   const [libQuery, setLibQuery] = useState("");
@@ -285,12 +288,13 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
     setMessage(null);
     try {
       if (dirty && !(await save())) return;
+      // Buka log langsung supaya kemajuan terlihat selama workflow berjalan.
+      setConsoleTab("live");
+      setConsoleHeight((h) => (h < CONSOLE_OPEN ? CONSOLE_OPEN : h));
       const result = await api.run_workflow({ id: workflow.id });
       const status = Object.fromEntries(result.steps.map((s) => [s.node_id, s.status]));
       setNodes((all) => all.map((n) => ({ ...n, data: { ...n.data, status: status[n.id] } })));
       setRuns(await api.history({ id: workflow.id }));
-      setConsoleTab("overview");
-      setConsoleHeight((h) => (h < CONSOLE_OPEN ? CONSOLE_OPEN : h));
       setMessage({
         kind: result.status === "success" ? "ok" : "error",
         text: result.status === "success" ? "Selesai tanpa error." : "Eksekusi berhenti karena ada node yang gagal.",
@@ -320,6 +324,15 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
 
   const labels = useMemo(() => Object.fromEntries(nodes.map((n) => [n.id, n.data.label])), [nodes]);
   const lastRun = runs[0];
+
+  // Eksekusi yang disaksikan sesi ini (termasuk yang dipicu jadwal/pantau file)
+  // mewarnai node selagi berjalan: berputar saat jalan, hijau/merah saat selesai.
+  const liveRun = useMemo(() => latestLiveRun(live.events, live.baseline), [live.events, live.baseline]);
+  const liveSig = liveRun ? `${liveRun.runId}|${JSON.stringify(liveRun.statuses)}` : "";
+  useEffect(() => {
+    if (!liveRun) return;
+    setNodes((all) => all.map((n) => ({ ...n, data: { ...n.data, status: liveRun.statuses[n.id] } })));
+  }, [liveSig]); // eslint-disable-line react-hooks/exhaustive-deps
   const stepOf = (id) => lastRun?.steps.find((s) => s.node_id === id);
 
   // Garis ikut hijau untuk jalur yang baru saja berhasil dilewati.
@@ -913,13 +926,18 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
         <div className="console-grip" onPointerDown={startConsoleResize} title="Seret untuk mengubah tinggi" />
         <header className="console-head">
           <button className="console-toggle" onClick={toggleConsole} title="Execution Console (Ctrl+J)" aria-expanded={consoleExpanded}>
-            <span className={`status-orb ${lastRun ? `orb-${lastRun.status}` : ""}`}>
-              <Icon name={lastRun?.status === "failed" ? "x" : lastRun ? "check" : "terminalSquare"} size={lastRun ? 13 : 15} strokeWidth={lastRun ? 3 : 1.8} />
+            <span className={`status-orb ${liveRun?.running ? "orb-running" : lastRun ? `orb-${lastRun.status}` : ""}`}>
+              {liveRun?.running ? (
+                <Icon name="loader" size={14} className="spin" />
+              ) : (
+                <Icon name={lastRun?.status === "failed" ? "x" : lastRun ? "check" : "terminalSquare"} size={lastRun ? 13 : 15} strokeWidth={lastRun ? 3 : 1.8} />
+              )}
             </span>
             <strong>Execution Console</strong>
             <Icon name={consoleExpanded ? "chevronDown" : "chevronUp"} size={16} />
           </button>
-          {lastRun && (
+          {liveRun?.running && <span className="console-status st-running">Berjalan…</span>}
+          {lastRun && !liveRun?.running && (
             <span className={`console-status st-${lastRun.status}`}>
               {lastRun.status === "success" ? "Berhasil" : "Gagal"}
               <i>·</i>
@@ -929,6 +947,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
           <div className="tabs tabs-inline" role="tablist">
             {[
               ["overview", "Ringkasan"],
+              ["live", "Langsung"],
               ["history", "Riwayat"],
             ].map(([id, label]) => (
               <button
@@ -949,8 +968,10 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
           <kbd>J</kbd>
         </header>
         {consoleExpanded && (
-          <div className="console-body">
-            {consoleTab === "overview" ? <ConsoleOverview run={lastRun} labels={labels} /> : <History runs={runs} labels={labels} />}
+          <div className={`console-body ${consoleTab === "live" ? "is-live" : ""}`}>
+            {consoleTab === "overview" && <ConsoleOverview run={lastRun} labels={labels} />}
+            {consoleTab === "live" && <LiveLog events={live.events} onClear={live.clear} />}
+            {consoleTab === "history" && <History runs={runs} labels={labels} />}
           </div>
         )}
       </section>

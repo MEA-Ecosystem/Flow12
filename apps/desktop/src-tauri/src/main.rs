@@ -15,7 +15,7 @@ use flow12d::ipc::{send, Request, Response};
 use flow12d::model::Workflow;
 use flow12d::storage::{data_dir, WorkflowStore};
 use flow12d::variables::{Variable, VariableStore};
-use flow12d::{daemon, mcp, run_log, scheduler, transfer};
+use flow12d::{daemon, live_log, mcp, run_log, scheduler, transfer};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -119,6 +119,22 @@ fn check_cron(expr: String) -> CmdResult<Vec<String>> {
 #[tauri::command]
 fn history(id: Uuid) -> CmdResult<Vec<Execution>> {
     run_log::recent(&root()?, id, 20).map_err(|e| e.to_string())
+}
+
+/// Log real-time: peristiwa eksekusi dengan nomor urut di atas `since`.
+/// Tidak menyalakan daemon; kalau daemon mati, balasannya kosong.
+#[tauri::command]
+async fn live_events(since: u64) -> CmdResult<live_log::Batch> {
+    tauri::async_runtime::spawn_blocking(move || {
+        match send(&root()?, &Request::Events { since }) {
+            Ok(Response::Events { epoch, next, events }) => Ok(live_log::Batch { epoch, next, events }),
+            Ok(Response::Error { message }) => Err(message),
+            Ok(_) => Err("balasan daemon tidak dikenal".into()),
+            Err(_) => Ok(live_log::Batch { epoch: 0, next: 0, events: Vec::new() }),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -478,6 +494,7 @@ fn main() {
             import_workflow,
             check_cron,
             history,
+            live_events,
             daemon_running,
             list_variables,
             set_variable,
