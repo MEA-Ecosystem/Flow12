@@ -3,6 +3,7 @@
 use flow12d::daemon;
 use flow12d::executor::Status;
 use flow12d::ipc::{send, Request, Response};
+use flow12d::live_log::LiveKind;
 use flow12d::model::Workflow;
 use flow12d::run_log;
 use flow12d::storage::WorkflowStore;
@@ -32,6 +33,28 @@ fn ping_run_dan_stop_lewat_ipc() {
         other => panic!("{other:?}"),
     }
     assert_eq!(run_log::recent(&root, wf.id, 5).unwrap().len(), 1);
+
+    // Log real-time: eksekusi tadi terlihat lewat IPC, lalu polling
+    // berikutnya dengan `next` tidak mengembalikan peristiwa yang sama.
+    let (next, epoch) = match send(&root, &Request::Events { since: 0 }).unwrap() {
+        Response::Events { epoch, next, events } => {
+            let milik: Vec<_> = events.iter().filter(|e| e.workflow_id == wf.id).collect();
+            assert!(matches!(milik.first().unwrap().kind, LiveKind::RunStarted));
+            assert!(matches!(
+                milik.last().unwrap().kind,
+                LiveKind::RunFinished { status: Status::Success }
+            ));
+            (next, epoch)
+        }
+        other => panic!("{other:?}"),
+    };
+    match send(&root, &Request::Events { since: next }).unwrap() {
+        Response::Events { epoch: e2, events, .. } => {
+            assert_eq!(e2, epoch);
+            assert!(events.iter().all(|e| e.workflow_id != wf.id));
+        }
+        other => panic!("{other:?}"),
+    }
 
     send(&root, &Request::Stop).unwrap();
     thread.join().unwrap().unwrap();
