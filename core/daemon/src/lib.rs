@@ -10,6 +10,7 @@ pub mod daemon;
 pub mod executor;
 pub mod http;
 pub mod ipc;
+pub mod live_log;
 pub mod mcp;
 pub mod model;
 pub mod nodes;

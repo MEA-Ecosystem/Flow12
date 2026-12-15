@@ -3,6 +3,7 @@
 
 use crate::auth::Profile;
 use crate::executor::Execution;
+use crate::live_log::LiveEvent;
 use interprocess::local_socket::{prelude::*, ListenerOptions, Name, Stream};
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, BufReader, Write};
@@ -29,6 +30,9 @@ pub enum Request {
     AuthStatus,
     /// Hapus sesi tersimpan (logout).
     AuthLogout,
+    /// Log real-time: peristiwa eksekusi dengan nomor urut di atas `since`
+    /// (0 untuk semuanya). Lihat modul `live_log`.
+    Events { since: u64 },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -37,6 +41,13 @@ pub enum Response {
     Ok,
     Alarm { ringing: bool },
     Run { execution: Execution },
+    /// Balasan untuk `Events`. Kirim `next` sebagai `since` berikutnya;
+    /// kalau `epoch` berubah, daemon restart dan UI harus mulai dari awal.
+    Events {
+        epoch: u64,
+        next: u64,
+        events: Vec<LiveEvent>,
+    },
     Error { message: String },
     /// Balasan untuk `AuthStatus`. `profile` berisi data tampilan
     /// (nama/avatar) kalau sudah pernah berhasil diambil sebelumnya --

@@ -181,13 +181,36 @@ pub struct Execution {
     pub steps: Vec<Step>,
 }
 
+/// Peristiwa selama satu eksekusi berjalan, untuk log real-time.
+/// Hanya dipinjam oleh pengamat; engine tidak menyimpannya.
+pub enum RunEvent<'a> {
+    Started { run_id: Uuid },
+    StepStarted { node: &'a Node },
+    /// Percobaan sebelumnya gagal dan node akan diulang.
+    StepRetry {
+        node: &'a Node,
+        /// Nomor percobaan ulang yang akan dijalankan (1, 2, ...).
+        attempt: u8,
+        error: &'a str,
+    },
+    StepFinished { node: &'a Node, step: &'a Step },
+    Finished { execution: &'a Execution },
+}
+
 /// Mengulang node yang gagal, dengan jeda 2, 4, 6, ... detik.
-fn run_with_retry(runner: &dyn NodeRunner, node: &Node, prev: &str) -> Result<Outcome, String> {
+/// `on_retry` dipanggil sebelum jeda, supaya kegagalan sementara terlihat.
+fn run_with_retry(
+    runner: &dyn NodeRunner,
+    node: &Node,
+    prev: &str,
+    on_retry: &mut dyn FnMut(u8, &str),
+) -> Result<Outcome, String> {
     let retries = node.run.retries.min(10);
     let mut result = runner.run(node, prev);
     for attempt in 1..=retries {
-        if result.is_ok() {
-            break;
+        match &result {
+            Ok(_) => break,
+            Err(e) => on_retry(attempt, e),
         }
         std::thread::sleep(std::time::Duration::from_secs(2 * u64::from(attempt)));
         result = runner.run(node, prev);
@@ -213,6 +236,17 @@ pub fn execute_with(
     runner: &dyn NodeRunner,
     input: &str,
 ) -> Result<Execution, ValidationError> {
+    execute_observed(workflow, runner, input, &mut |_| {})
+}
+
+/// Seperti [`execute_with`], dan memberi tahu `observe` tiap kali ada
+/// kemajuan (eksekusi mulai, node mulai/diulang/selesai, eksekusi selesai).
+pub fn execute_observed(
+    workflow: &Workflow,
+    runner: &dyn NodeRunner,
+    input: &str,
+    observe: &mut dyn FnMut(RunEvent<'_>),
+) -> Result<Execution, ValidationError> {
     workflow.validate()?;
 
     let mut execution = Execution {
@@ -222,6 +256,7 @@ pub fn execute_with(
         started_at: Utc::now(),
         steps: Vec::new(),
     };
+    observe(RunEvent::Started { run_id: execution.id });
 
     let mut current = Some(workflow.entry_node.clone());
     let mut prev_output = input.to_string();
@@ -229,7 +264,11 @@ pub fn execute_with(
     // Aman dari loop tanpa henti: `validate` sudah menolak alur berputar.
     while let Some(id) = current {
         let node = &workflow.nodes[&id];
-        let (status, output) = match run_with_retry(runner, node, &prev_output) {
+        observe(RunEvent::StepStarted { node });
+        let result = run_with_retry(runner, node, &prev_output, &mut |attempt, error| {
+            observe(RunEvent::StepRetry { node, attempt, error });
+        });
+        let (status, output) = match result {
             Ok(outcome) => {
                 current = outcome.next;
                 prev_output = outcome.output.clone();
@@ -249,8 +288,11 @@ pub fn execute_with(
             output,
             finished_at: Utc::now(),
         });
+        let step = execution.steps.last().expect("langkah baru saja ditambahkan");
+        observe(RunEvent::StepFinished { node, step });
     }
 
+    observe(RunEvent::Finished { execution: &execution });
     Ok(execution)
 }
 
