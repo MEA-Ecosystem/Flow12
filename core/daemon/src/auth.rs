@@ -22,6 +22,7 @@ use crate::storage::data_dir;
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 use ureq::http::Request;
 use ureq::Agent;
@@ -64,6 +65,9 @@ pub enum AuthError {
     #[error("belum login")]
     NotLoggedIn,
 
+    #[error("sesi login sudah berakhir, silakan login lagi")]
+    SessionExpired,
+
     #[error("tukar kode gagal: {0}")]
     Exchange(String),
 
@@ -82,6 +86,10 @@ impl From<crate::storage::StorageError> for AuthError {
 pub struct Session {
     pub access_token: String,
     pub refresh_token: String,
+    /// Kapan `access_token` habis (detik Unix). Kosong untuk sesi dari versi
+    /// lama atau tepat setelah login; waktunya lalu dibaca dari token itu sendiri.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
     /// Profil ditambahkan belakangan oleh `refresh_profile()` setelah
     /// token didapat -- `None` sampai fetch itu selesai (lihat
     /// `docs/architecture.md`: UI tampilkan inisial dulu sebagai
@@ -129,9 +137,32 @@ pub fn load(root: &Path) -> Result<Option<Session>, AuthError> {
     Ok(Some(session))
 }
 
+/// Mencegah dua penulisan sesi berjalan bersamaan di proses ini.
+static SAVE_LOCK: Mutex<()> = Mutex::new(());
+
 /// Menyimpan sesi ke disk. Permission dikunci hanya pemilik (0600 di Unix),
 /// mengikuti pola yang sama dengan socket IPC di `ipc.rs`.
 fn save(root: &Path, session: &Session) -> Result<(), AuthError> {
+    let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    write_session(root, session)
+}
+
+/// Membaca sesi, mengubahnya, lalu menyimpannya tanpa celah di antaranya,
+/// supaya perubahan satu pihak (mis. profil) tidak menimpa token baru milik pihak lain.
+fn update_session(
+    root: &Path,
+    change: impl FnOnce(&mut Session),
+) -> Result<Session, AuthError> {
+    let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut session = load(root)?.ok_or(AuthError::NotLoggedIn)?;
+    change(&mut session);
+    write_session(root, &session)?;
+    Ok(session)
+}
+
+/// Menulis ke file sementara lalu mengganti file asli, jadi sesi tidak
+/// pernah setengah tertulis. File sementara dibuat langsung 0600.
+fn write_session(root: &Path, session: &Session) -> Result<(), AuthError> {
     std::fs::create_dir_all(root).map_err(|source| AuthError::Write {
         path: root.to_path_buf(),
         source,
@@ -141,26 +172,32 @@ fn save(root: &Path, session: &Session) -> Result<(), AuthError> {
         path: path.clone(),
         source,
     })?;
-    std::fs::write(&path, json).map_err(|source| AuthError::Write {
-        path: path.clone(),
+    let tmp = root.join("auth-session.json.tmp");
+    let _ = std::fs::remove_file(&tmp);
+    write_private(&tmp, &json).map_err(|source| AuthError::Write {
+        path: tmp.clone(),
         source,
     })?;
+    std::fs::rename(&tmp, &path).map_err(|source| AuthError::Write { path, source })
+}
 
+fn write_private(path: &Path, content: &str) -> io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let only_owner = std::fs::Permissions::from_mode(0o600);
-        std::fs::set_permissions(&path, only_owner).map_err(|source| AuthError::Write {
-            path: path.clone(),
-            source,
-        })?;
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
-
-    Ok(())
+    let mut file = options.open(path)?;
+    file.write_all(content.as_bytes())?;
+    file.sync_all()
 }
 
 /// Menghapus sesi tersimpan (logout). Tidak error kalau memang belum login.
 pub fn logout(root: &Path) -> Result<(), AuthError> {
+    let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = session_path(root);
     match std::fs::remove_file(&path) {
         Ok(()) => Ok(()),
@@ -185,6 +222,12 @@ struct ExchangeErrorBody {
 /// jalur tipe pasti dari re-export `ureq::http` -- cukup `status.is_success()`
 /// yang sudah dievaluasi di sini, persis pola yang dipakai `http.rs`.
 fn run_request(request: Request<String>) -> Result<(bool, String), AuthError> {
+    let (status, text) = run_request_status(request)?;
+    Ok(((200..300).contains(&status), text))
+}
+
+/// Seperti `run_request`, tapi mengembalikan kode status HTTP-nya.
+fn run_request_status(request: Request<String>) -> Result<(u16, String), AuthError> {
     let agent: Agent = Agent::config_builder()
         .timeout_global(Some(TIMEOUT))
         .http_status_as_error(false)
@@ -195,12 +238,12 @@ fn run_request(request: Request<String>) -> Result<(bool, String), AuthError> {
         .run(request)
         .map_err(|e| AuthError::Exchange(format!("tidak bisa menghubungi server: {e}")))?;
 
-    let ok = response.status().is_success();
+    let status = response.status().as_u16();
     let text = response
         .body_mut()
         .read_to_string()
         .map_err(|e| AuthError::Exchange(e.to_string()))?;
-    Ok((ok, text))
+    Ok((status, text))
 }
 
 fn post_exchange(action: &str, body: &str) -> Result<String, AuthError> {
@@ -258,6 +301,7 @@ pub fn exchange_code(root: &Path, code: &str) -> Result<Session, AuthError> {
     let session = Session {
         access_token: parsed.access_token,
         refresh_token: parsed.refresh_token,
+        expires_at: None,
         profile: None,
     };
     save(root, &session)?;
@@ -298,10 +342,10 @@ struct PublicUserRow {
 /// hanya saja UI tetap pakai fallback inisial sampai percobaan
 /// berikutnya berhasil.
 pub fn refresh_profile(root: &Path) -> Result<Profile, AuthError> {
-    let mut session = load(root)?.ok_or(AuthError::NotLoggedIn)?;
+    let access_token = valid_access_token(root)?;
 
     let auth_user_url = format!("{SUPABASE_URL}/auth/v1/user");
-    let auth_text = get_authed(&auth_user_url, &session.access_token)?;
+    let auth_text = get_authed(&auth_user_url, &access_token)?;
     let auth_user: AuthUserResponse =
         serde_json::from_str(&auth_text).map_err(|e| AuthError::Exchange(e.to_string()))?;
     let metadata = auth_user.user_metadata.unwrap_or_default();
@@ -311,7 +355,7 @@ pub fn refresh_profile(root: &Path) -> Result<Profile, AuthError> {
         "{SUPABASE_URL}/rest/v1/users?select=display_name,username,email,avatar_url&auth_id=eq.{}",
         urlencode_eq_value(&auth_user.id)
     );
-    let users_text = get_authed(&users_url, &session.access_token)?;
+    let users_text = get_authed(&users_url, &access_token)?;
     let rows: Vec<PublicUserRow> =
         serde_json::from_str(&users_text).map_err(|e| AuthError::Exchange(e.to_string()))?;
     let row = rows.into_iter().next();
@@ -329,9 +373,118 @@ pub fn refresh_profile(root: &Path) -> Result<Profile, AuthError> {
             .or(google_avatar),
     };
 
-    session.profile = Some(profile.clone());
-    save(root, &session)?;
+    update_session(root, |session| session.profile = Some(profile.clone()))?;
     Ok(profile)
+}
+
+/// Sisa waktu (detik) di bawah ini membuat access token dianggap perlu diperbarui.
+const REFRESH_MARGIN_SECS: i64 = 60;
+
+/// Satu pembaruan token dalam satu waktu. Supabase memutar refresh token
+/// (yang lama langsung tidak berlaku), jadi dua pembaruan bersamaan bisa
+/// membatalkan sesi. Hanya daemon yang boleh memanggil `valid_access_token`;
+/// proses lain (mis. `flow12d mcp`) tidak berbagi kunci ini.
+static REFRESH_LOCK: Mutex<()> = Mutex::new(());
+
+#[derive(Deserialize)]
+struct RefreshResponse {
+    access_token: String,
+    refresh_token: String,
+    #[serde(default)]
+    expires_at: Option<i64>,
+    #[serde(default)]
+    expires_in: Option<i64>,
+}
+
+/// Access token yang masih berlaku; diperbarui lewat refresh token bila
+/// hampir habis. Kalau Supabase menolak refresh token-nya, sesi dihapus dan
+/// hasilnya [`AuthError::SessionExpired`]. Gangguan jaringan atau server
+/// mengembalikan error biasa dan sesi dibiarkan, supaya bisa dicoba lagi.
+pub fn valid_access_token(root: &Path) -> Result<String, AuthError> {
+    valid_access_token_at(root, SUPABASE_URL, chrono::Utc::now().timestamp())
+}
+
+fn valid_access_token_at(root: &Path, base_url: &str, now: i64) -> Result<String, AuthError> {
+    let session = load(root)?.ok_or(AuthError::NotLoggedIn)?;
+    if is_fresh(&session, now) {
+        return Ok(session.access_token);
+    }
+
+    let _guard = REFRESH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // Thread lain mungkin sudah memperbarui selagi kita menunggu kunci.
+    let session = load(root)?.ok_or(AuthError::NotLoggedIn)?;
+    if is_fresh(&session, now) {
+        return Ok(session.access_token);
+    }
+    refresh(root, base_url, &session.refresh_token, now).map(|s| s.access_token)
+}
+
+fn is_fresh(session: &Session, now: i64) -> bool {
+    session
+        .expires_at
+        .or_else(|| jwt_exp(&session.access_token))
+        .is_some_and(|exp| exp - now > REFRESH_MARGIN_SECS)
+}
+
+fn refresh(
+    root: &Path,
+    base_url: &str,
+    refresh_token: &str,
+    now: i64,
+) -> Result<Session, AuthError> {
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!("{base_url}/auth/v1/token?grant_type=refresh_token"))
+        .header("Content-Type", "application/json")
+        .header("apikey", SUPABASE_ANON_KEY)
+        .body(serde_json::json!({ "refresh_token": refresh_token }).to_string())
+        .map_err(|e| AuthError::Exchange(e.to_string()))?;
+
+    let (status, text) = run_request_status(request)?;
+    if matches!(status, 400 | 401) {
+        logout(root)?;
+        return Err(AuthError::SessionExpired);
+    }
+    if !(200..300).contains(&status) {
+        return Err(AuthError::Exchange(format!("server membalas {status}")));
+    }
+    let parsed: RefreshResponse =
+        serde_json::from_str(&text).map_err(|e| AuthError::Exchange(e.to_string()))?;
+    update_session(root, |session| {
+        session.access_token = parsed.access_token;
+        session.refresh_token = parsed.refresh_token;
+        session.expires_at = parsed.expires_at.or(parsed.expires_in.map(|s| now + s));
+    })
+}
+
+/// Waktu habis (`exp`) dari sebuah JWT, tanpa memeriksa tanda tangannya.
+/// Hanya dipakai untuk memutuskan kapan memperbarui token, bukan untuk percaya padanya.
+fn jwt_exp(token: &str) -> Option<i64> {
+    let payload = b64url_decode(token.split('.').nth(1)?)?;
+    serde_json::from_slice::<serde_json::Value>(&payload).ok()?["exp"].as_i64()
+}
+
+fn b64url_decode(input: &str) -> Option<Vec<u8>> {
+    let (mut out, mut buf, mut bits) = (Vec::new(), 0u32, 0u32);
+    for c in input.bytes() {
+        let value = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'-' => 62,
+            b'_' => 63,
+            b'=' => break,
+            _ => return None,
+        };
+        buf = (buf << 6) | u32::from(value);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buf >> bits) as u8);
+            buf &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
 }
 
 fn urlencode_eq_value(value: &str) -> String {
@@ -364,4 +517,177 @@ fn urlencode_eq_value(value: &str) -> String {
 /// IPC, sama seperti `storage::data_dir` dipakai modul lain).
 pub fn default_root() -> Result<PathBuf, AuthError> {
     data_dir().map_err(|_| AuthError::NoDataDir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+
+    const JWT: &str = "eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjE3MDAwMDAwMDB9.sig";
+
+    fn login(root: &Path, access: &str, expires_at: Option<i64>) {
+        let session = Session {
+            access_token: access.into(),
+            refresh_token: "rt-lama".into(),
+            expires_at,
+            profile: Some(Profile {
+                display_name: Some("Kudo".into()),
+                username: None,
+                email: None,
+                avatar_url: None,
+            }),
+        };
+        save(root, &session).unwrap();
+    }
+
+    /// Server palsu yang melayani tepat satu permintaan, lalu mengirim
+    /// permintaan yang diterimanya lewat channel.
+    fn fake_server(status: u16, body: &'static str) -> (String, mpsc::Receiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut data = Vec::new();
+            let mut chunk = [0u8; 2048];
+            loop {
+                let n = stream.read(&mut chunk).unwrap();
+                data.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&data).to_string();
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let length = text
+                        .lines()
+                        .find_map(|l| l.to_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+                        .unwrap_or(0);
+                    if data.len() >= end + 4 + length || n == 0 {
+                        let _ = tx.send(text);
+                        break;
+                    }
+                }
+            }
+            let reply = format!(
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).unwrap();
+        });
+        (url, rx)
+    }
+
+    const NEW_TOKENS: &str = r#"{"access_token":"baru","refresh_token":"rt-baru","expires_in":3600}"#;
+    const NO_NETWORK: &str = "http://127.0.0.1:1";
+
+    #[test]
+    fn jwt_dibaca_waktu_habisnya() {
+        assert_eq!(jwt_exp(JWT), Some(1_700_000_000));
+        assert_eq!(jwt_exp("bukan-jwt"), None);
+        assert_eq!(jwt_exp("a.%%.c"), None);
+    }
+
+    #[test]
+    fn token_yang_masih_berlaku_dipakai_tanpa_jaringan() {
+        let tmp = tempfile::tempdir().unwrap();
+        login(tmp.path(), "masih-baik", Some(10_000));
+        let token = valid_access_token_at(tmp.path(), NO_NETWORK, 1_000).unwrap();
+        assert_eq!(token, "masih-baik");
+
+        // Tanpa expires_at (sesi lama): waktunya dibaca dari JWT.
+        login(tmp.path(), JWT, None);
+        let token = valid_access_token_at(tmp.path(), NO_NETWORK, 1_699_999_000).unwrap();
+        assert_eq!(token, JWT);
+    }
+
+    #[test]
+    fn sesi_lama_tanpa_expires_at_tetap_terbaca() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            session_path(tmp.path()),
+            r#"{"access_token":"a","refresh_token":"r"}"#,
+        )
+        .unwrap();
+        let session = load(tmp.path()).unwrap().unwrap();
+        assert_eq!(session.expires_at, None);
+    }
+
+    #[test]
+    fn token_hampir_habis_diperbarui_dan_profil_tetap() {
+        let tmp = tempfile::tempdir().unwrap();
+        login(tmp.path(), "lama", Some(1_030)); // sisa 30 detik < batas 60
+        let (url, request) = fake_server(200, NEW_TOKENS);
+
+        let token = valid_access_token_at(tmp.path(), &url, 1_000).unwrap();
+        assert_eq!(token, "baru");
+
+        let sent = request.recv().unwrap();
+        assert!(sent.starts_with("POST /auth/v1/token?grant_type=refresh_token"), "{sent}");
+        assert!(sent.contains("rt-lama"), "{sent}");
+        assert!(sent.to_lowercase().contains("apikey:"), "{sent}");
+
+        let saved = load(tmp.path()).unwrap().unwrap();
+        assert_eq!(saved.refresh_token, "rt-baru");
+        assert_eq!(saved.expires_at, Some(4_600));
+        assert_eq!(saved.profile.unwrap().display_name.as_deref(), Some("Kudo"));
+    }
+
+    #[test]
+    fn refresh_token_ditolak_menghapus_sesi() {
+        let tmp = tempfile::tempdir().unwrap();
+        login(tmp.path(), "lama", Some(0));
+        let (url, _) = fake_server(400, r#"{"error":"invalid_grant"}"#);
+
+        let result = valid_access_token_at(tmp.path(), &url, 1_000);
+        assert!(matches!(result, Err(AuthError::SessionExpired)));
+        assert!(load(tmp.path()).unwrap().is_none());
+    }
+
+    #[test]
+    fn server_error_tidak_menghapus_sesi() {
+        let tmp = tempfile::tempdir().unwrap();
+        login(tmp.path(), "lama", Some(0));
+        let (url, _) = fake_server(503, "maintenance");
+
+        let result = valid_access_token_at(tmp.path(), &url, 1_000);
+        assert!(matches!(result, Err(AuthError::Exchange(_))));
+        assert_eq!(load(tmp.path()).unwrap().unwrap().refresh_token, "rt-lama");
+    }
+
+    #[test]
+    fn belum_login_ditolak() {
+        let tmp = tempfile::tempdir().unwrap();
+        let result = valid_access_token_at(tmp.path(), NO_NETWORK, 1_000);
+        assert!(matches!(result, Err(AuthError::NotLoggedIn)));
+    }
+
+    /// Server hanya melayani satu permintaan. Kalau kunci tidak bekerja, thread
+    /// lain akan mencoba refresh juga dan gagal.
+    #[test]
+    fn pembaruan_bersamaan_hanya_sekali() {
+        let tmp = tempfile::tempdir().unwrap();
+        login(tmp.path(), "lama", Some(0));
+        let (url, _) = fake_server(200, NEW_TOKENS);
+
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let (root, url) = (tmp.path().to_path_buf(), url.clone());
+                std::thread::spawn(move || valid_access_token_at(&root, &url, 1_000))
+            })
+            .collect();
+        for handle in handles {
+            assert_eq!(handle.join().unwrap().unwrap(), "baru");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_sesi_hanya_bisa_dibaca_pemilik() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        login(tmp.path(), "a", None);
+        let mode = std::fs::metadata(session_path(tmp.path())).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(!tmp.path().join("auth-session.json.tmp").exists());
+    }
 }

@@ -7,11 +7,12 @@
 //!   flow12d daemon       jalankan jadwal & pantau file sampai dihentikan
 //!   flow12d alarm test|off  coba atau matikan alarm di daemon
 //!   flow12d mcp          server MCP lewat stdio untuk asisten AI
+//!   flow12d remote [list|allow <id>|deny <id>]  workflow yang boleh dipakai AI dari jarak jauh
 
 use anyhow::{bail, Context};
 use flow12d::executor::{execute, DefaultRunner, Execution, Status};
 use flow12d::ipc::{send, Request};
-use flow12d::{daemon, mcp};
+use flow12d::{daemon, mcp, remote};
 use flow12d::model::Workflow;
 use flow12d::storage::{data_dir, WorkflowStore};
 use flow12d::variables::VariableStore;
@@ -93,8 +94,34 @@ fn main() -> anyhow::Result<()> {
             };
             send(&root, &request).context("daemon tidak aktif")?;
         }
+        ["remote"] | ["remote", "list"] => {
+            let access = remote::load(&root)?;
+            for id in access.ids() {
+                let name = store.load(id).map_or_else(|_| "(tidak ditemukan)".into(), |wf| wf.name);
+                println!("{id}  {name}");
+            }
+            if access.ids().next().is_none() {
+                println!("belum ada workflow yang diizinkan untuk akses jarak jauh");
+            }
+        }
+        ["remote", action @ ("allow" | "deny"), id] => {
+            let id = Uuid::parse_str(id).context("ID workflow tidak valid")?;
+            let mut access = remote::load(&root)?;
+            if *action == "allow" {
+                let wf = store.load(id)?;
+                access.allow(id);
+                println!("diizinkan: {}", wf.name);
+                if !wf.enabled {
+                    eprintln!("catatan: workflow ini nonaktif; aktifkan dulu di Flow12 supaya AI bisa menjalankannya");
+                }
+            } else {
+                access.deny(id);
+                println!("dicabut: {id}");
+            }
+            remote::save(&root, &access)?;
+        }
         ["mcp"] => mcp::serve(&root, std::io::stdin().lock(), std::io::stdout().lock())?,
-        _ => bail!("pemakaian: flow12d [new <nama> | run <id> | daemon | alarm test|off | mcp]"),
+        _ => bail!("pemakaian: flow12d [new <nama> | run <id> | daemon | alarm test|off | mcp | remote [list|allow <id>|deny <id>]]"),
     }
 
     Ok(())

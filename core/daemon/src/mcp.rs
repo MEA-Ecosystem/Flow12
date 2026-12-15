@@ -5,6 +5,7 @@
 
 use crate::executor::{execute, DefaultRunner, Execution};
 use crate::ipc::{send, Request, Response};
+use crate::remote::{self, RemoteAccess};
 use crate::storage::WorkflowStore;
 use crate::variables::VariableStore;
 use crate::{daemon, run_log};
@@ -33,8 +34,24 @@ pub fn serve(root: &Path, input: impl BufRead, mut output: impl Write) -> std::i
     Ok(())
 }
 
-/// Balasan untuk satu pesan. Notifikasi (tanpa `id`) tidak dibalas.
+/// Siapa yang memanggil. `Local`: aplikasi AI di komputer ini lewat stdio,
+/// boleh memakai semua workflow aktif. `Remote`: AI dari jauh, hanya boleh
+/// memakai workflow yang diizinkan di `remote-access.json` (lihat `remote.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    Local,
+    Remote,
+}
+
+const NOT_ALLOWED: &str = "workflow ini tidak tersedia untuk akses jarak jauh. Minta user mengizinkannya di Flow12.";
+
+/// Balasan untuk satu pesan dari AI lokal. Notifikasi (tanpa `id`) tidak dibalas.
 pub fn handle(root: &Path, line: &str) -> Option<Value> {
+    handle_as(root, line, Access::Local)
+}
+
+/// Seperti [`handle`], dengan hak akses penelepon yang ditentukan pemanggil.
+pub fn handle_as(root: &Path, line: &str, access: Access) -> Option<Value> {
     let Ok(message) = serde_json::from_str::<Value>(line) else {
         return Some(error(Value::Null, -32700, "pesan bukan JSON"));
     };
@@ -51,7 +68,8 @@ pub fn handle(root: &Path, line: &str) -> Option<Value> {
         "ping" => json!({}),
         "tools/list" => json!({ "tools": tools() }),
         "tools/call" => {
-            let outcome = call(root, params["name"].as_str().unwrap_or(""), &params["arguments"]);
+            let name = params["name"].as_str().unwrap_or("");
+            let outcome = call(root, access, name, &params["arguments"]);
             let (text, is_error) = match outcome {
                 Ok(text) => (text, false),
                 Err(text) => (text, true),
@@ -92,13 +110,31 @@ fn tools() -> Value {
     ])
 }
 
-fn call(root: &Path, name: &str, arguments: &Value) -> Result<String, String> {
+fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<String, String> {
     let store = WorkflowStore::new(root);
+    // Daftar yang tidak terbaca berarti tidak ada yang boleh.
+    let allowed = (access == Access::Remote).then(|| {
+        remote::load(root).unwrap_or_else(|e| {
+            tracing::warn!("daftar akses jarak jauh tidak terbaca, semua ditolak: {e}");
+            RemoteAccess::default()
+        })
+    });
+    let is_allowed = |id| allowed.as_ref().is_none_or(|list| list.allows(id));
     let id = || {
         arguments["id"]
             .as_str()
             .and_then(|text| Uuid::parse_str(text).ok())
             .ok_or_else(|| "argumen 'id' harus ID workflow yang valid".to_string())
+    };
+    // Diperiksa sebelum workflow dibaca, jadi ID yang tidak ada dan ID yang
+    // tidak diizinkan dijawab sama persis; penelepon tidak bisa mengintip.
+    let permitted = || {
+        let id = id()?;
+        if is_allowed(id) {
+            Ok(id)
+        } else {
+            Err(NOT_ALLOWED.to_string())
+        }
     };
     let pretty = |value: Value| serde_json::to_string_pretty(&value).map_err(|e| e.to_string());
 
@@ -107,6 +143,7 @@ fn call(root: &Path, name: &str, arguments: &Value) -> Result<String, String> {
             let all = store.load_all().map_err(|e| e.to_string())?;
             pretty(
                 all.iter()
+                    .filter(|wf| is_allowed(wf.id))
                     .map(|wf| {
                         let mut nodes: Vec<String> = wf
                             .nodes
@@ -120,7 +157,7 @@ fn call(root: &Path, name: &str, arguments: &Value) -> Result<String, String> {
             )
         }
         "run_workflow" => {
-            let id = id()?;
+            let id = permitted()?;
             let workflow = store.load(id).map_err(|e| e.to_string())?;
             // Hasil impor selalu nonaktif; AI tidak boleh melewati pemeriksaan itu.
             if !workflow.enabled {
@@ -146,7 +183,7 @@ fn call(root: &Path, name: &str, arguments: &Value) -> Result<String, String> {
             pretty(shorten(&run)?)
         }
         "workflow_history" => {
-            let runs = run_log::recent(root, id()?, 5).map_err(|e| e.to_string())?;
+            let runs = run_log::recent(root, permitted()?, 5).map_err(|e| e.to_string())?;
             pretty(runs.iter().map(shorten).collect::<Result<_, _>>()?)
         }
         _ => Err(format!("alat '{name}' tidak ada")),

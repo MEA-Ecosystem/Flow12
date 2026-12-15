@@ -120,3 +120,14 @@ Detail lebih lanjut akan ditambahkan mendekati waktu pengerjaan v2 — lihat [ro
 **Alasan:** model "satu `next` per node" membuat arti `{{prev.output}}` selalu jelas. Kalau satu node boleh punya banyak penerus atau banyak masukan, harus ada aturan baru untuk "prev yang mana", kapan node penggabung boleh jalan, dan apa yang terjadi kalau sebagian jalur gagal. Dengan fork/join eksplisit, semua itu tertulis di satu node dan terlihat di kanvas. Thread biasa dipilih karena node memanggil kode yang memblokir (proses, file, HTTP, skrip), bukan async.
 
 **Konsekuensi:** jalur anak tidak boleh berbagi node satu sama lain atau dengan jalur lanjutan pemiliknya (ditolak saat validasi). `NodeRunner` harus `Sync`. User yang menulis ke file yang sama dari beberapa jalur bertanggung jawab atas urutannya.
+
+---
+
+## 12. Akses MCP jarak jauh hanya untuk workflow yang diizinkan
+
+**Keputusan:** panggilan MCP dari luar komputer user (`Access::Remote`) hanya boleh melihat dan menjalankan workflow yang tercantum di `remote-access.json`. Daftar kosong secara bawaan, disimpan terpisah dari file workflow, dan diatur lewat `flow12d remote`. AI lokal lewat stdio (`Access::Local`) tidak berubah.
+
+**Alasan:** workflow bisa menjalankan perintah shell dan menulis file. Kalau akun yang terhubung bocor, "semua workflow aktif" berarti penyerang bisa menjalankan semuanya di komputer user. Daftar terpisah tidak ikut ekspor, dan impor selalu membuat ID baru, jadi workflow kiriman orang lain tidak pernah otomatis diizinkan.
+
+**Konsekuensi:** daftar yang rusak diperlakukan sebagai kosong (semua ditolak). ID yang tidak ada dan ID yang tidak diizinkan dijawab sama persis. Transport jarak jauh sendiri belum ada.
+

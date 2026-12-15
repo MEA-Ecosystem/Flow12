@@ -11,6 +11,8 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 - Node **Pilih jalur** (Switch, bercabang ke banyak jalur menurut sebuah nilai) dan **Tunggu** (Delay)
 - Editor: kartu node mendukung banyak jalur keluar; sambungan yang membuat dua jalur berjalan berbagi node ditolak sejak awal
 - Log langsung dan riwayat memberi nomor putaran pada langkah di dalam ForEach (misalnya `Kali [3]`)
+- Akses MCP jarak jauh dibatasi daftar izin per workflow (`remote-access.json`, kosong secara bawaan): `flow12d remote list|allow <id>|deny <id>`. Persiapan untuk MCP lewat HTTP; belum ada yang membuka akses jarak jauh
+- Sesi login MEA diperbarui otomatis lewat refresh token dan ditulis atomik; sesi yang ditolak server dihapus supaya UI meminta login ulang
 
 ### Diubah
 - `NodeRunner` kini harus `Sync` dan pengamat peristiwa eksekusi harus `Send` (jalur anak berjalan di thread terpisah)
