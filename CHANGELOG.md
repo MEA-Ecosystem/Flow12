@@ -6,6 +6,8 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
 ### Ditambahkan
 - Log eksekusi langsung: tab Langsung di Execution Console menampilkan tiap node saat mulai, diulang, dan selesai; node di kanvas berputar selagi berjalan. Berlaku juga untuk eksekusi dari jadwal dan pantau file. Permintaan IPC baru `Events` (polling); isinya hanya di memori daemon (500 peristiwa terakhir), riwayat tetap di `flow12d.log`
 - Pasang dan perbarui lewat terminal (`install.sh`, `install.ps1`)
