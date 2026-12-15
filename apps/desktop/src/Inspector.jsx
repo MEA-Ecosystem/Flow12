@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import { KINDS, TRIGGERS } from "./kinds";
 import Icon from "./icons";
+import TemplateField from "./TemplateField";
 
 const PRESETS = [
   ["Tiap hari jam 9", "0 9 * * *"],
@@ -57,13 +58,13 @@ function CronField({ value, onChange }) {
   );
 }
 
-function Field({ label, hint, children }) {
+function Field({ label, hint, children, as: Tag = "label" }) {
   return (
-    <label className="field">
+    <Tag className="field">
       <span className="field-label">{label}</span>
       {children}
       {hint && <span className="field-hint">{hint}</span>}
-    </label>
+    </Tag>
   );
 }
 
@@ -74,11 +75,11 @@ export default function Inspector({ node, onChange, onRetype, step }) {
   const [tab, setTab] = useState("settings");
   const { form } = node.data;
   const set = (patch) => onChange({ form: { ...form, ...patch } });
+  const templated = (key, props) => (
+    <TemplateField value={form[key] ?? ""} onChange={(v) => set({ [key]: v })} {...props} />
+  );
   const text = (key, props = {}) => (
     <input value={form[key] ?? ""} onChange={(e) => set({ [key]: e.target.value })} {...props} />
-  );
-  const area = (key, rows = 3, props = {}) => (
-    <textarea rows={rows} value={form[key] ?? ""} onChange={(e) => set({ [key]: e.target.value })} {...props} />
   );
 
   return (
@@ -148,8 +149,8 @@ export default function Inspector({ node, onChange, onRetype, step }) {
           )}
           {form.type === "TriggerFileWatch" && (
             <>
-              <Field label="Folder" hint="Output node ini: path file yang baru, berubah, atau terhapus.">
-                {text("path", { placeholder: "~/Downloads" })}
+              <Field as="div" label="Folder" hint="Output node ini: path file yang baru, berubah, atau terhapus.">
+                {templated("path", { label: "Folder", placeholder: "~/Downloads", prev: false })}
               </Field>
               <Field label="Pola nama file" hint="Opsional, contoh: *.jpg">
                 {text("pattern")}
@@ -165,33 +166,33 @@ export default function Inspector({ node, onChange, onRetype, step }) {
               <Field label="Program" hint="Dijalankan langsung, bukan lewat shell. Untuk pipe pakai sh -c (Linux/macOS) atau cmd /C (Windows).">
                 {text("command", { className: "mono", placeholder: "git" })}
               </Field>
-              <Field label="Argumen (satu per baris)" hint={PREV}>
-                {area("argsText", 4)}
+              <Field as="div" label="Argumen (satu per baris)" hint={PREV}>
+                {templated("argsText", { multiline: true, rows: 4, label: "Argumen" })}
               </Field>
-              <Field label="Folder kerja" hint="Opsional.">
-                {text("working_dir")}
+              <Field as="div" label="Folder kerja" hint="Opsional.">
+                {templated("working_dir", { label: "Folder kerja" })}
               </Field>
             </>
           )}
           {form.type === "ReadFile" && (
-            <Field label="Path file" hint={PREV}>
-              {text("path")}
+            <Field as="div" label="Path file" hint={PREV}>
+              {templated("path", { label: "Path" })}
             </Field>
           )}
           {form.type === "WriteFile" && (
             <>
-              <Field label="Path file" hint="Menimpa file lama; folder dibuat otomatis.">
-                {text("path")}
+              <Field as="div" label="Path file" hint="Menimpa file lama; folder dibuat otomatis.">
+                {templated("path", { label: "Path" })}
               </Field>
-              <Field label="Isi" hint={PREV}>
-                {area("content", 5)}
+              <Field as="div" label="Isi" hint={PREV}>
+                {templated("content", { multiline: true, rows: 5, label: "Isi" })}
               </Field>
             </>
           )}
           {form.type === "ListFiles" && (
             <>
-              <Field label="Folder" hint={PREV}>
-                {text("path")}
+              <Field as="div" label="Folder" hint={PREV}>
+                {templated("path", { label: "Path" })}
               </Field>
               <Field label="Pola nama file" hint="Opsional, contoh: *.pdf. Output: satu path per baris.">
                 {text("pattern")}
@@ -200,28 +201,28 @@ export default function Inspector({ node, onChange, onRetype, step }) {
           )}
           {form.type === "AppendFile" && (
             <>
-              <Field label="Path file" hint="Dibuat kalau belum ada; folder dibuat otomatis.">
-                {text("path")}
+              <Field as="div" label="Path file" hint="Dibuat kalau belum ada; folder dibuat otomatis.">
+                {templated("path", { label: "Path" })}
               </Field>
-              <Field label="Isi yang ditambahkan" hint={PREV}>
-                {area("content", 5)}
+              <Field as="div" label="Isi yang ditambahkan" hint={PREV}>
+                {templated("content", { multiline: true, rows: 5, label: "Isi" })}
               </Field>
             </>
           )}
           {(form.type === "MoveFile" || form.type === "CopyFile") && (
             <>
-              <Field label="Dari" hint={PREV}>
-                {text("from")}
+              <Field as="div" label="Dari" hint={PREV}>
+                {templated("from", { label: "Dari" })}
               </Field>
-              <Field label="Ke" hint="Folder tujuan dibuat otomatis kalau belum ada.">
-                {text("to")}
+              <Field as="div" label="Ke" hint="Folder tujuan dibuat otomatis kalau belum ada.">
+                {templated("to", { label: "Ke" })}
               </Field>
             </>
           )}
           {form.type === "DeleteFile" && (
             <>
-              <Field label="Path file/folder" hint={PREV}>
-                {text("path")}
+              <Field as="div" label="Path file/folder" hint={PREV}>
+                {templated("path", { label: "Path" })}
               </Field>
               <label className="field field-checkbox">
                 <input
@@ -241,7 +242,7 @@ export default function Inspector({ node, onChange, onRetype, step }) {
                   <option value="csv">CSV</option>
                 </select>
               </Field>
-              <Field
+              <Field as="div"
                 label="Jalur nilai"
                 hint={
                   form.format === "csv"
@@ -249,7 +250,7 @@ export default function Inspector({ node, onChange, onRetype, step }) {
                     : "Dipisah titik, angka berarti index array. Contoh: items.0.name. Kosongkan untuk ambil semua."
                 }
               >
-                {text("path", { className: "mono", placeholder: form.format === "csv" ? "0.nama" : "items.0.name" })}
+                {templated("path", { label: "Jalur nilai", className: "mono", placeholder: form.format === "csv" ? "0.nama" : "items.0.name" })}
               </Field>
             </>
           )}
@@ -264,18 +265,18 @@ export default function Inspector({ node, onChange, onRetype, step }) {
                   </select>
                 </Field>
               </div>
-              <Field label="URL" hint={PREV}>
-                {text("url")}
+              <Field as="div" label="URL" hint={PREV}>
+                {templated("url", { label: "URL" })}
               </Field>
-              <Field label="Header (Nama: nilai, satu per baris)">{area("headersText", 3)}</Field>
-              <Field label="Body" hint="Opsional. Output node: isi respons. Status bukan 2xx dianggap gagal.">
-                {area("body", 4)}
+              <Field as="div" label="Header (Nama: nilai, satu per baris)">{templated("headersText", { multiline: true, rows: 3, label: "Header" })}</Field>
+              <Field as="div" label="Body" hint="Opsional. Output node: isi respons. Status bukan 2xx dianggap gagal.">
+                {templated("body", { multiline: true, rows: 4, label: "Body" })}
               </Field>
             </>
           )}
           {form.type === "Condition" && (
-            <Field label="Ekspresi JavaScript (true/false)" hint={`${JS} Data diteruskan apa adanya ke cabang.`}>
-              {area("expression", 4, { spellCheck: false })}
+            <Field as="div" label="Ekspresi JavaScript (true/false)" hint={`${JS} Data diteruskan apa adanya ke cabang.`}>
+              {templated("expression", { multiline: true, rows: 4, label: "Ekspresi", vars: false })}
             </Field>
           )}
           {form.type === "Transform" && (
@@ -286,7 +287,7 @@ export default function Inspector({ node, onChange, onRetype, step }) {
                   <option value="python">Python 3</option>
                 </select>
               </Field>
-              <Field
+              <Field as="div"
                 label={form.language === "python" ? "Skrip Python" : "Ekspresi JavaScript"}
                 hint={
                   form.language === "python"
@@ -294,7 +295,7 @@ export default function Inspector({ node, onChange, onRetype, step }) {
                     : `${JS} Hasil non-teks diubah jadi JSON.`
                 }
               >
-                {area("expression", 4, { spellCheck: false })}
+                {templated("expression", { multiline: true, rows: 4, label: "Ekspresi", vars: false })}
               </Field>
             </>
           )}

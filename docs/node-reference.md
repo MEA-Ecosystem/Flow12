@@ -55,6 +55,12 @@ Node yang memulai eksekusi sebuah workflow. Setiap workflow harus diawali dengan
 
 Dikelola dari menu **Secret** (ikon kunci) di sidebar aplikasi, terpisah dari workflow manapun. Sekali didaftarkan, dipanggil dari workflow mana saja lewat `{{var.NAMA}}` — tidak perlu ditulis ulang tiap workflow, dan otomatis memakai nilai terbaru tiap kali workflow dijalankan.
 
+### Menyisipkan variable di editor
+
+Tidak perlu mengetik `{{var.NAMA}}` sendiri. Di isian yang mendukung variable, klik tombol `{ }` atau ketik `{{`, lalu pilih dari daftar (panah atas/bawah, lalu Tab atau Enter; Esc untuk menutup). Kurung yang sudah diketik tidak digandakan. Variable baru bisa dibuat langsung dari daftar itu.
+
+Editor juga memasangkan `()`, `[]`, `{}`, `""`, dan `''` otomatis: teks terpilih ikut dibungkus, Backspace menghapus pasangan kosong, dan Tab melompati penutup.
+
 Dua jenis:
 
 - **Plaintext** — nilai tersimpan apa adanya, boleh dilihat dan diedit kembali lewat UI. Cocok untuk nilai yang bukan rahasia, misalnya chat ID bot Telegram atau nama folder.

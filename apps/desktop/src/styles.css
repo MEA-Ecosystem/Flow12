@@ -731,3 +731,23 @@ body.resizing { cursor: ns-resize; user-select: none; }
 .about ul { padding-left: 18px; }
 .about h3 { margin-top: 14px; }
 .about code { display: block; white-space: pre-wrap; margin: 4px 0 8px; padding: 8px 10px; border: 1px solid var(--c-border); border-radius: 8px; font-size: 12.5px; overflow-x: auto; user-select: text; }
+
+/* Isian bertemplate: tombol { } dan daftar variable */
+.tfield { display: flex; flex-direction: column; gap: 4px; }
+.tfield-row { display: flex; gap: 6px; align-items: flex-start; }
+.tfield-row > input, .tfield-row > textarea { flex: 1; min-width: 0; }
+.tfield-btn { font-family: var(--font-mono); flex: none; }
+.tfield-menu { background: var(--c-surface-raised); border: 1px solid var(--c-border-strong); border-radius: 10px; padding: 4px; }
+.tfield-menu ul { list-style: none; margin: 0; padding: 0; max-height: 180px; overflow-y: auto; }
+.tfield-menu li button, .tfield-add {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%;
+  border: 0; border-radius: 6px; background: transparent; padding: 6px 8px; cursor: pointer; text-align: left;
+}
+.tfield-menu li[aria-selected="true"] button, .tfield-menu li button:hover, .tfield-add:hover { background: var(--c-accent-muted); }
+.tfield-menu small, .tfield-empty { color: var(--c-text-muted); font-size: 11.5px; }
+.tfield-empty, .tfield-error { margin: 0; padding: 6px 8px; }
+.tfield-add { color: var(--c-accent-text); font-size: 12.5px; }
+.tfield-new { display: flex; flex-direction: column; gap: 6px; padding: 4px; }
+.tfield-check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.tfield-check input { width: 15px; height: 15px; }
+.tfield-error { color: var(--c-danger-text); font-size: 12px; }
