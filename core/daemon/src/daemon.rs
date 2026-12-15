@@ -2,8 +2,9 @@
 
 use crate::alert;
 use crate::auth;
-use crate::executor::{execute, execute_with, DefaultRunner, Execution, Status};
+use crate::executor::{DefaultRunner, Execution, Status};
 use crate::ipc::{self, Request, Response};
+use crate::live_log::{self, execute_live};
 use crate::run_log;
 use crate::scheduler::Scheduler;
 use crate::storage::WorkflowStore;
@@ -61,7 +62,7 @@ pub fn serve(root: &Path) -> anyhow::Result<()> {
             let id = job.workflow.id;
             let name = job.workflow.name.clone();
             let runner = DefaultRunner::new(VariableStore::new(root));
-            let handle = thread::spawn(move || execute_with(&job.workflow, &runner, &job.input));
+            let handle = thread::spawn(move || execute_live(&job.workflow, &runner, &job.input));
             running.push((id, name, handle));
         }
         thread::sleep(TICK);
@@ -93,6 +94,14 @@ fn answer(root: &Path, stop: &AtomicBool, request: Request) -> Response {
         Request::Stop => {
             stop.store(true, Ordering::SeqCst);
             Response::Ok
+        }
+        Request::Events { since } => {
+            let batch = live_log::poll(since);
+            Response::Events {
+                epoch: batch.epoch,
+                next: batch.next,
+                events: batch.events,
+            }
         }
         Request::AuthCallback { code } => match auth::exchange_code(root, &code) {
             Ok(_session) => {
@@ -142,7 +151,7 @@ fn answer(root: &Path, stop: &AtomicBool, request: Request) -> Response {
             let result = WorkflowStore::new(root)
                 .load(id)
                 .map_err(|e| e.to_string())
-                .and_then(|wf| execute(&wf, &runner).map_err(|e| e.to_string()));
+                .and_then(|wf| execute_live(&wf, &runner, "").map_err(|e| e.to_string()));
             match result {
                 Ok(execution) => {
                     record(root, &execution);
