@@ -9,6 +9,12 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 ### Ditambahkan
 - Log eksekusi langsung: tab Langsung di Execution Console menampilkan tiap node saat mulai, diulang, dan selesai; node di kanvas berputar selagi berjalan. Berlaku juga untuk eksekusi dari jadwal dan pantau file. Permintaan IPC baru `Events` (polling); isinya hanya di memori daemon (500 peristiwa terakhir), riwayat tetap di `flow12d.log`
 - Pasang dan perbarui lewat terminal (`install.sh`, `install.ps1`)
+- Menu Secret: variable global `{{var.NAMA}}`, nilai secret disimpan di penyimpanan kredensial OS
+- Nilai secret disensor di riwayat, log, peringatan, dan jawaban MCP
+
+### Diperbaiki
+- `{{var.NAMA}}` yang berasal dari output node sebelumnya tidak lagi diganti dengan nilai variable
+- Keterangan yang keliru bahwa variable plaintext ikut diekspor bersama workflow
 
 ## [0.1.1] - 2026-12-13
 

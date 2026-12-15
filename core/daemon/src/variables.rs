@@ -2,8 +2,8 @@
 //!
 //! Dua jenis:
 //! - **Plaintext**: nilai tersimpan apa adanya di `variables.json` bersama
-//!   metadatanya. Boleh dilihat, diubah, dan dihapus lewat UI. Ikut terbawa
-//!   kalau workflow yang memakainya dibaca/diekspor sebagai teks biasa.
+//!   metadatanya. Boleh dilihat, diubah, dan dihapus lewat UI. Ekspor
+//!   workflow hanya membawa teks `{{var.NAMA}}`, bukan nilainya.
 //! - **Secret**: hanya metadata (nama) yang tersimpan di `variables.json`.
 //!   Nilai aslinya tersimpan di penyimpanan kredensial OS (Keychain di
 //!   macOS, Credential Manager di Windows, Secret Service/libsecret di
@@ -234,6 +234,20 @@ impl VariableStore {
         self.write_file(&file)
     }
 
+    /// Mengganti setiap nilai secret di `text` dengan `•••`. Dipakai untuk
+    /// semua yang dicatat atau ditampilkan (riwayat, log langsung,
+    /// peringatan, MCP). Secret yang tidak bisa dibaca dilewati.
+    pub fn redact(&self, text: &str) -> String {
+        let secrets: Vec<String> = self
+            .list()
+            .unwrap_or_default()
+            .iter()
+            .filter(|v| v.is_secret)
+            .filter_map(|v| self.resolve(&v.name).ok())
+            .collect();
+        redact_values(text, &secrets)
+    }
+
     /// Mengambil nilai asli satu variable untuk dipakai saat eksekusi
     /// node (resolusi `{{var.NAMA}}`). Ini satu-satunya jalan nilai
     /// secret terbaca — dipanggil daemon saat menjalankan node, tidak
@@ -259,6 +273,29 @@ impl VariableStore {
     }
 }
 
+/// Nilai yang lebih pendek dari ini tidak disensor, supaya output tidak
+/// rusak gara-gara secret seperti "1" cocok di mana-mana.
+const MIN_REDACT_CHARS: usize = 4;
+
+fn redact_values(text: &str, secrets: &[String]) -> String {
+    let mut forms: Vec<String> = Vec::new();
+    for secret in secrets {
+        if secret.chars().count() < MIN_REDACT_CHARS {
+            continue;
+        }
+        forms.push(secret.clone());
+        // Bentuk yang sudah di-escape, mis. di dalam respons JSON.
+        if let Ok(quoted) = serde_json::to_string(secret) {
+            forms.push(quoted[1..quoted.len() - 1].to_string());
+        }
+    }
+    // Yang terpanjang dulu, supaya tidak tersisa potongan secret lain.
+    forms.sort_by_key(|f| std::cmp::Reverse(f.len()));
+    forms
+        .iter()
+        .fold(text.to_string(), |out, form| out.replace(form, "•••"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,6 +313,15 @@ mod tests {
                 Err(e) => Err(e),
             })
             .is_ok()
+    }
+
+    #[test]
+    fn nilai_secret_disensor() {
+        let secrets = vec!["abc123".to_string(), "abc123-panjang".to_string(), "xy".to_string()];
+        assert_eq!(
+            redact_values("/botabc123-panjang/x abc123 xy", &secrets),
+            "/bot•••/x ••• xy"
+        );
     }
 
     #[test]

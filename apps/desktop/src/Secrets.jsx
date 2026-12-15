@@ -143,7 +143,8 @@ export default function Secrets({ onClose, onError }) {
             Dipasang sekali di sini, lalu dipanggil dari workflow mana pun lewat <code className="mono">{"{{var.NAMA}}"}</code> —
             tidak perlu diketik ulang tiap workflow. <b>Secret</b> (mis. password, API key) tersimpan di Keychain/Credential
             Manager bawaan OS dan tidak pernah bisa dibaca kembali lewat Flow12, hanya diperbarui atau dihapus.{" "}
-            <b>Plaintext</b> (mis. chat ID, nama folder) boleh dilihat kembali dan ikut terbawa kalau workflow diekspor.
+            <b>Plaintext</b> (mis. chat ID, nama folder) boleh dilihat kembali. Ekspor workflow hanya membawa teks{" "}
+            <code className="mono">{"{{var.NAMA}}"}</code>, bukan nilainya.
           </p>
 
           {editing !== undefined ? (

@@ -128,7 +128,7 @@ fn check_files(state: &mut State, path: &str, pattern: Option<&str>, vars: &Vari
     let current = match snapshot(path, pattern, vars) {
         Ok(current) => current,
         Err(e) => {
-            warn_once(state, e);
+            warn_once(state, vars.redact(&e));
             return None;
         }
     };

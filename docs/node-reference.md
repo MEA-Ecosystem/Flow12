@@ -57,10 +57,19 @@ Dikelola dari menu **Secret** (ikon kunci) di sidebar aplikasi, terpisah dari wo
 
 Dua jenis:
 
-- **Plaintext** — nilai tersimpan apa adanya, boleh dilihat dan diedit kembali lewat UI. Ikut terbawa kalau workflow yang memakainya diekspor sebagai file `.json`. Cocok untuk nilai yang bukan rahasia, misalnya chat ID bot Telegram atau nama folder.
+- **Plaintext** — nilai tersimpan apa adanya, boleh dilihat dan diedit kembali lewat UI. Cocok untuk nilai yang bukan rahasia, misalnya chat ID bot Telegram atau nama folder.
 - **Secret** — nilai tersimpan di penyimpanan kredensial bawaan OS (Keychain di macOS, Credential Manager di Windows, Secret Service di Linux), **bukan** di file workflow maupun `variables.json`. Hanya bisa **diperbarui** (timpa dengan nilai baru) atau **dihapus** lewat UI — tidak pernah bisa ditampilkan lagi setelah disimpan, bahkan oleh Flow12 sendiri. Cocok untuk password, API key, token, dan sejenisnya.
 
 Mengekspor workflow yang memakai `{{var.API_KEY}}` hanya membawa teks template itu apa adanya — nilai sesungguhnya tidak pernah ikut, baik variable-nya plaintext maupun secret.
+
+Nilai Secret diganti `•••` di riwayat, log langsung, `flow12d.log`, peringatan, dan jawaban MCP. Node berikutnya tetap menerima nilai asli. Batasannya:
+
+- Hanya nilai yang didaftarkan sebagai **Secret** yang disensor. Token yang diketik langsung di node tidak dikenali.
+- Nilai di bawah 4 karakter tidak disensor.
+- Nilai yang sudah diubah bentuk (misalnya base64 atau dipotong) tidak dikenali.
+- Catatan lama di `flow12d.log` tidak ikut disensor.
+
+`{{var.NAMA}}` yang muncul di dalam output node sebelumnya tidak diproses, hanya yang ditulis di isian node.
 
 Jenis variable (plaintext/secret) ditentukan sekali saat dibuat. Untuk mengganti jenis, hapus variable tersebut lalu buat ulang.
 

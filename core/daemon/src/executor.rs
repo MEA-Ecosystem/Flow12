@@ -24,6 +24,11 @@ pub struct Outcome {
 /// dites tanpa menyentuh filesystem, shell, atau jaringan.
 pub trait NodeRunner {
     fn run(&self, node: &Node, prev_output: &str) -> Result<Outcome, String>;
+
+    /// Menyensor nilai rahasia dari teks sebelum dicatat atau ditampilkan.
+    fn redact(&self, text: &str) -> String {
+        text.to_string()
+    }
 }
 
 /// Runner bawaan.
@@ -47,6 +52,10 @@ impl DefaultRunner {
 }
 
 impl NodeRunner for DefaultRunner {
+    fn redact(&self, text: &str) -> String {
+        self.vars.redact(text)
+    }
+
     fn run(&self, node: &Node, prev_output: &str) -> Result<Outcome, String> {
         let vars = &self.vars;
 
@@ -123,30 +132,36 @@ impl NodeRunner for DefaultRunner {
 
 /// Mengganti `{{prev.output}}` dengan output node sebelumnya, dan
 /// `{{var.NAMA}}` dengan nilai variable global bernama `NAMA` (lihat
-/// modul `variables`). Gagal (bukan diam-diam dikosongkan) kalau
-/// `{{var.NAMA}}` dipakai tapi `NAMA` tidak terdaftar atau gagal diakses
-/// (mis. keychain OS tidak bisa dibuka) — supaya typo nama variable
-/// ketahuan saat workflow jalan, bukan lolos dengan isi kosong.
+/// modul `variables`). Gagal (bukan diam-diam dikosongkan) kalau `NAMA`
+/// tidak terdaftar atau gagal diakses.
+///
+/// Template dibaca **sekali jalan**: nilai yang disisipkan tidak pernah
+/// dipindai lagi. Jadi teks `{{var.TOKEN}}` yang datang dari isi file atau
+/// respons HTTP (lewat `{{prev.output}}`) tetap teks biasa, bukan secret.
 pub fn render(template: &str, prev_output: &str, vars: &VariableStore) -> Result<String, String> {
-    let with_prev = template.replace("{{prev.output}}", prev_output);
+    const PREV: &str = "{{prev.output}}";
+    const VAR: &str = "{{var.";
 
-    let mut result = String::with_capacity(with_prev.len());
-    let mut rest = with_prev.as_str();
-    while let Some(start) = rest.find("{{var.") {
+    let mut result = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(start) = rest.find("{{") {
         result.push_str(&rest[..start]);
-        let after_marker = &rest[start + "{{var.".len()..];
-        let Some(end) = after_marker.find("}}") else {
-            // Tidak ada `}}` penutup: sisanya bukan placeholder, salin apa adanya.
-            result.push_str(&rest[start..]);
-            rest = "";
-            break;
-        };
-        let name = &after_marker[..end];
-        let value = vars
-            .resolve(name)
-            .map_err(|e| format!("gagal membaca {{{{var.{name}}}}}: {e}"))?;
-        result.push_str(&value);
-        rest = &after_marker[end + "}}".len()..];
+        rest = &rest[start..];
+
+        if let Some(after) = rest.strip_prefix(PREV) {
+            result.push_str(prev_output);
+            rest = after;
+        } else if let Some((name, after)) = rest.strip_prefix(VAR).and_then(|r| r.split_once("}}")) {
+            let value = vars
+                .resolve(name)
+                .map_err(|e| format!("gagal membaca {{{{var.{name}}}}}: {e}"))?;
+            result.push_str(&value);
+            rest = after;
+        } else {
+            // Bukan placeholder: salin satu `{` lalu lanjut mencari.
+            result.push('{');
+            rest = &rest[1..];
+        }
     }
     result.push_str(rest);
 
@@ -266,7 +281,8 @@ pub fn execute_observed(
         let node = &workflow.nodes[&id];
         observe(RunEvent::StepStarted { node });
         let result = run_with_retry(runner, node, &prev_output, &mut |attempt, error| {
-            observe(RunEvent::StepRetry { node, attempt, error });
+            let error = runner.redact(error);
+            observe(RunEvent::StepRetry { node, attempt, error: &error });
         });
         let (status, output) = match result {
             Ok(outcome) => {
@@ -285,7 +301,9 @@ pub fn execute_observed(
             node_id: id,
             label: node.label.clone(),
             status,
-            output,
+            // Hanya catatannya yang disensor; node berikutnya tetap
+            // menerima `prev_output` yang asli.
+            output: runner.redact(&output),
             finished_at: Utc::now(),
         });
         let step = execution.steps.last().expect("langkah baru saja ditambahkan");
@@ -399,6 +417,28 @@ mod tests {
         let vars = VariableStore::new(tmp.path());
         let err = render("{{var.TIDAK_ADA}}", "", &vars).unwrap_err();
         assert!(err.contains("TIDAK_ADA"), "pesan error harus menyebut nama variable: {err}");
+    }
+
+    #[test]
+    fn render_tidak_memproses_placeholder_dari_output_sebelumnya() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vars = VariableStore::new(tmp.path());
+        vars.set("TOKEN", false, "rahasia").unwrap();
+        assert_eq!(
+            render("isi: {{prev.output}}", "{{var.TOKEN}}", &vars).unwrap(),
+            "isi: {{var.TOKEN}}"
+        );
+    }
+
+    #[test]
+    fn render_membiarkan_kurung_kurawal_biasa() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vars = VariableStore::new(tmp.path());
+        vars.set("ID", false, "7").unwrap();
+        assert_eq!(
+            render(r#"{{"id":{{var.ID}}}} {{lain}} {{var.putus"#, "", &vars).unwrap(),
+            r#"{{"id":7}} {{lain}} {{var.putus"#
+        );
     }
 
     #[test]
