@@ -5,6 +5,7 @@ use crate::auth;
 use crate::executor::{DefaultRunner, Execution, Status};
 use crate::ipc::{self, Request, Response};
 use crate::live_log::{self, execute_live};
+use crate::mcp_http::Supervisor;
 use crate::run_log;
 use crate::scheduler::Scheduler;
 use crate::storage::WorkflowStore;
@@ -31,6 +32,7 @@ pub fn serve(root: &Path) -> anyhow::Result<()> {
 
     let mut scheduler = Scheduler::default();
     let mut running = Vec::new();
+    let mut remote_http = Supervisor::new(root);
 
     while !stop.load(Ordering::SeqCst) {
         let (done, still): (Vec<_>, Vec<_>) = running
@@ -65,6 +67,8 @@ pub fn serve(root: &Path) -> anyhow::Result<()> {
             let handle = thread::spawn(move || execute_live(&job.workflow, &runner, &job.input));
             running.push((id, name, handle));
         }
+        // Menyalakan/mematikan server MCP jarak jauh sesuai remote-access.json.
+        remote_http.tick();
         thread::sleep(TICK);
     }
     Ok(())

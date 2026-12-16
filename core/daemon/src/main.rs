@@ -7,11 +7,12 @@
 //!   flow12d daemon       jalankan jadwal & pantau file sampai dihentikan
 //!   flow12d alarm test|off  coba atau matikan alarm di daemon
 //!   flow12d mcp          server MCP lewat stdio untuk asisten AI
-//!   flow12d remote [list|allow <id>|deny <id>]  workflow yang boleh dipakai AI dari jarak jauh
+//!   flow12d remote ...   akses MCP jarak jauh (jalankan `flow12d remote help`)
 
 use anyhow::{bail, Context};
 use flow12d::executor::{execute, DefaultRunner, Execution, Status};
 use flow12d::ipc::{send, Request};
+use flow12d::mcp_http::Supervisor;
 use flow12d::{daemon, mcp, remote};
 use flow12d::model::Workflow;
 use flow12d::storage::{data_dir, WorkflowStore};
@@ -94,8 +95,29 @@ fn main() -> anyhow::Result<()> {
             };
             send(&root, &request).context("daemon tidak aktif")?;
         }
-        ["remote"] | ["remote", "list"] => {
-            let access = remote::load(&root)?;
+        ["remote", rest @ ..] => remote_cli(&root, &store, rest)?,
+        ["mcp"] => mcp::serve(&root, std::io::stdin().lock(), std::io::stdout().lock())?,
+        _ => bail!("pemakaian: flow12d [new <nama> | run <id> | daemon | alarm test|off | mcp | remote ...]"),
+    }
+
+    Ok(())
+}
+
+fn report(root: &Path, run: &Execution) {
+    for step in &run.steps {
+        println!("[{:?}] {}: {}", step.status, step.label, step.output);
+    }
+    daemon::record(root, run);
+}
+
+const REMOTE_USAGE: &str = "pemakaian: flow12d remote [list | status | enable | disable | token [new] | port <n> | host <host|none> | serve | allow <id> | deny <id>]";
+
+/// Pengaturan akses MCP jarak jauh. Perubahan berlaku dalam beberapa detik
+/// di daemon yang sedang berjalan (daemon membaca ulang berkas ini tiap putaran).
+fn remote_cli(root: &Path, store: &WorkflowStore, args: &[&str]) -> anyhow::Result<()> {
+    let mut access = remote::load(root)?;
+    match args {
+        [] | ["list"] => {
             for id in access.ids() {
                 let name = store.load(id).map_or_else(|_| "(tidak ditemukan)".into(), |wf| wf.name);
                 println!("{id}  {name}");
@@ -104,9 +126,69 @@ fn main() -> anyhow::Result<()> {
                 println!("belum ada workflow yang diizinkan untuk akses jarak jauh");
             }
         }
-        ["remote", action @ ("allow" | "deny"), id] => {
+        ["status"] => {
+            println!("akses jarak jauh: {}", if access.enabled() { "aktif" } else { "mati" });
+            println!("port lokal:       {} (hanya 127.0.0.1)", access.port());
+            match access.connector_url() {
+                Some(url) => println!("URL konektor:     {url}"),
+                None => println!("URL konektor:     belum ada (atur dengan `flow12d remote host <host-publik>`)"),
+            }
+            println!("token:            {}", if access.token().is_some() { "ada (`flow12d remote token`)" } else { "belum dibuat" });
+            println!("workflow diizinkan: {}", access.ids().count());
+        }
+        ["enable"] => {
+            access.set_enabled(true);
+            access.ensure_token();
+            remote::save(root, &access)?;
+            println!("akses jarak jauh dinyalakan; daemon menyalakan server di 127.0.0.1:{} dalam beberapa detik", access.port());
+            println!("(tanpa daemon: jalankan `flow12d remote serve`)");
+            if access.public_host().is_none() {
+                println!("langkah berikutnya: pasang tunnel ke port itu, lalu `flow12d remote host <host-publik>`");
+            }
+        }
+        ["disable"] => {
+            access.set_enabled(false);
+            remote::save(root, &access)?;
+            println!("akses jarak jauh dimatikan");
+        }
+        ["token"] => {
+            let had = access.token().is_some();
+            let token = access.ensure_token().to_string();
+            if !had {
+                remote::save(root, &access)?;
+            }
+            println!("{token}");
+        }
+        ["token", "new"] => {
+            let token = access.new_token().to_string();
+            remote::save(root, &access)?;
+            println!("{token}");
+            eprintln!("catatan: token lama tidak berlaku lagi; hapus lalu tambah ulang konektor di sisi AI");
+        }
+        ["port", port] => {
+            access.set_port(port.parse().context("port harus berupa angka")?).map_err(anyhow::Error::msg)?;
+            remote::save(root, &access)?;
+            println!("port lokal: {}", access.port());
+        }
+        ["host", host] => {
+            access.set_public_host((*host != "none").then_some(*host)).map_err(anyhow::Error::msg)?;
+            remote::save(root, &access)?;
+            match access.connector_url() {
+                Some(url) => println!("URL konektor: {url}"),
+                None => println!("host publik dihapus"),
+            }
+        }
+        ["serve"] => {
+            println!("server MCP jarak jauh berjalan di latar depan, tekan Ctrl+C untuk berhenti");
+            println!("(hanya melayani kalau `flow12d remote enable` sudah dijalankan)");
+            let mut supervisor = Supervisor::new(root);
+            loop {
+                supervisor.tick();
+                std::thread::sleep(std::time::Duration::from_secs(2));
+            }
+        }
+        [action @ ("allow" | "deny"), id] => {
             let id = Uuid::parse_str(id).context("ID workflow tidak valid")?;
-            let mut access = remote::load(&root)?;
             if *action == "allow" {
                 let wf = store.load(id)?;
                 access.allow(id);
@@ -118,18 +200,9 @@ fn main() -> anyhow::Result<()> {
                 access.deny(id);
                 println!("dicabut: {id}");
             }
-            remote::save(&root, &access)?;
+            remote::save(root, &access)?;
         }
-        ["mcp"] => mcp::serve(&root, std::io::stdin().lock(), std::io::stdout().lock())?,
-        _ => bail!("pemakaian: flow12d [new <nama> | run <id> | daemon | alarm test|off | mcp | remote [list|allow <id>|deny <id>]]"),
+        _ => bail!(REMOTE_USAGE),
     }
-
     Ok(())
-}
-
-fn report(root: &Path, run: &Execution) {
-    for step in &run.steps {
-        println!("[{:?}] {}: {}", step.status, step.label, step.output);
-    }
-    daemon::record(root, run);
 }

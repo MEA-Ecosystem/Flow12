@@ -1,14 +1,24 @@
-//! Daftar workflow yang boleh dipakai AI dari jarak jauh (MCP remote).
+//! Pengaturan akses MCP jarak jauh: nyala/mati, port, host publik, token, dan
+//! daftar workflow yang boleh dipakai AI dari luar komputer ini.
 //!
-//! Bawaannya kosong: tidak ada workflow yang boleh. Daftar disimpan di
-//! `<data_dir>/remote-access.json`, terpisah dari file workflow, jadi tidak
-//! ikut terekspor atau terimpor. Impor selalu membuat ID baru, sehingga
-//! workflow kiriman orang lain tidak pernah otomatis masuk daftar ini.
+//! Semuanya disimpan di `<data_dir>/remote-access.json` (0600 di Unix),
+//! terpisah dari file workflow, jadi tidak ikut terekspor atau terimpor.
+//! Bawaannya mati, tanpa token, dan tanpa workflow yang diizinkan. Impor
+//! selalu membuat ID baru, sehingga workflow kiriman orang lain tidak pernah
+//! otomatis masuk daftar ini.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
+
+/// Port lokal bawaan server MCP jarak jauh (hanya 127.0.0.1).
+pub const DEFAULT_PORT: u16 = 7821;
+
+fn default_port() -> u16 {
+    DEFAULT_PORT
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum RemoteError {
@@ -34,13 +44,97 @@ pub enum RemoteError {
     },
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteAccess {
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default = "default_port")]
+    port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    public_host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    token: Option<String>,
     #[serde(default)]
     workflows: BTreeSet<Uuid>,
 }
 
+impl Default for RemoteAccess {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: DEFAULT_PORT,
+            public_host: None,
+            token: None,
+            workflows: BTreeSet::new(),
+        }
+    }
+}
+
+/// Token tidak pernah ikut tercetak ke log atau pesan tes.
+impl fmt::Debug for RemoteAccess {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RemoteAccess")
+            .field("enabled", &self.enabled)
+            .field("port", &self.port)
+            .field("public_host", &self.public_host)
+            .field("token", &self.token.as_ref().map(|_| "<tersembunyi>"))
+            .field("workflows", &self.workflows)
+            .finish()
+    }
+}
+
 impl RemoteAccess {
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// Port di bawah 1024 ditolak: butuh hak istimewa dan bentrok dengan layanan sistem.
+    pub fn set_port(&mut self, port: u16) -> Result<(), String> {
+        if port < 1024 {
+            return Err("port harus antara 1024 dan 65535".into());
+        }
+        self.port = port;
+        Ok(())
+    }
+
+    /// Host publik dari tunnel, tanpa skema dan path (mis. `mesin.tailnet.ts.net`).
+    pub fn public_host(&self) -> Option<&str> {
+        self.public_host.as_deref()
+    }
+
+    /// Menerima URL lengkap maupun host saja; `None` menghapusnya.
+    pub fn set_public_host(&mut self, input: Option<&str>) -> Result<(), String> {
+        self.public_host = input.map(normalize_public_host).transpose()?;
+        Ok(())
+    }
+
+    /// URL yang dimasukkan ke konektor AI, kalau host publik sudah diatur.
+    pub fn connector_url(&self) -> Option<String> {
+        self.public_host.as_ref().map(|host| format!("https://{host}/mcp"))
+    }
+
+    pub fn token(&self) -> Option<&str> {
+        self.token.as_deref()
+    }
+
+    /// Membuat token bila belum ada.
+    pub fn ensure_token(&mut self) -> &str {
+        self.token.get_or_insert_with(generate_token)
+    }
+
+    /// Mengganti token. Konektor di sisi AI harus dihapus dan ditambah ulang.
+    pub fn new_token(&mut self) -> &str {
+        self.token.insert(generate_token())
+    }
+
     pub fn allows(&self, id: Uuid) -> bool {
         self.workflows.contains(&id)
     }
@@ -60,11 +154,53 @@ impl RemoteAccess {
     }
 }
 
+/// `f12_` + dua UUID v4 tanpa tanda hubung: 244 bit acak dari RNG sistem operasi.
+fn generate_token() -> String {
+    format!("f12_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+
+/// Mengubah masukan user (URL atau host) menjadi host huruf kecil yang siap
+/// dibandingkan dengan header `Host`. Hanya https; port 443 dibuang karena
+/// klien tidak mencantumkannya.
+pub fn normalize_public_host(input: &str) -> Result<String, String> {
+    let lower = input.trim().to_ascii_lowercase();
+    if lower.starts_with("http://") {
+        return Err("URL publik harus https".into());
+    }
+    let rest = lower.strip_prefix("https://").unwrap_or(&lower);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let (name, port) = match host.split_once(':') {
+        Some((name, port)) => (name, Some(port)),
+        None => (host, None),
+    };
+    if let Some(port) = port {
+        let valid = port.len() <= 5
+            && port.bytes().all(|b| b.is_ascii_digit())
+            && port.parse::<u16>().is_ok_and(|p| p > 0);
+        if !valid {
+            return Err("port pada URL publik tidak valid".into());
+        }
+    }
+    let valid_name = !name.is_empty()
+        && name.len() <= 253
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        });
+    if !valid_name {
+        return Err("nama host tidak valid".into());
+    }
+    Ok(if port == Some("443") { name.to_string() } else { host.to_string() })
+}
+
 fn path(root: &Path) -> PathBuf {
     root.join("remote-access.json")
 }
 
-/// File belum ada berarti daftar kosong. File rusak adalah error; pemanggil
+/// File belum ada berarti pengaturan bawaan. File rusak adalah error; pemanggil
 /// yang melayani AI harus menganggapnya sebagai "tidak ada yang boleh".
 pub fn load(root: &Path) -> Result<RemoteAccess, RemoteError> {
     let path = path(root);
@@ -76,7 +212,8 @@ pub fn load(root: &Path) -> Result<RemoteAccess, RemoteError> {
     serde_json::from_str(&text).map_err(|source| RemoteError::Parse { path, source })
 }
 
-/// Ditulis lewat file sementara lalu diganti, supaya tidak pernah setengah tertulis.
+/// Ditulis lewat file sementara (0600) lalu diganti, supaya tidak pernah
+/// setengah tertulis dan token tidak pernah sempat terbaca pihak lain.
 pub fn save(root: &Path, access: &RemoteAccess) -> Result<(), RemoteError> {
     let path = path(root);
     let write_err = |source| RemoteError::Write {
@@ -89,7 +226,8 @@ pub fn save(root: &Path, access: &RemoteAccess) -> Result<(), RemoteError> {
         source,
     })?;
     let tmp = root.join("remote-access.json.tmp");
-    std::fs::write(&tmp, json).map_err(write_err)?;
+    let _ = std::fs::remove_file(&tmp);
+    crate::auth::write_private(&tmp, &json).map_err(write_err)?;
     std::fs::rename(&tmp, &path).map_err(write_err)
 }
 
@@ -98,11 +236,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bawaannya_kosong_dan_menolak_semua() {
+    fn bawaannya_mati_kosong_dan_menolak_semua() {
         let tmp = tempfile::tempdir().unwrap();
         let access = load(tmp.path()).unwrap();
+        assert!(!access.enabled());
+        assert_eq!(access.port(), DEFAULT_PORT);
+        assert!(access.token().is_none() && access.public_host().is_none());
         assert!(!access.allows(Uuid::new_v4()));
         assert_eq!(access.ids().count(), 0);
+    }
+
+    #[test]
+    fn file_dari_fase_1_hanya_berisi_daftar_dan_tetap_terbaca() {
+        let tmp = tempfile::tempdir().unwrap();
+        let id = Uuid::new_v4();
+        std::fs::write(path(tmp.path()), format!(r#"{{"workflows":["{id}"]}}"#)).unwrap();
+        let access = load(tmp.path()).unwrap();
+        assert!(access.allows(id));
+        assert!(!access.enabled());
+        assert_eq!(access.port(), DEFAULT_PORT);
     }
 
     #[test]
@@ -124,9 +276,67 @@ mod tests {
     }
 
     #[test]
-    fn file_rusak_adalah_error_bukan_daftar_kosong_diam_diam() {
+    fn pengaturan_tersimpan_utuh() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut access = RemoteAccess::default();
+        access.set_enabled(true);
+        access.set_port(9000).unwrap();
+        access.set_public_host(Some("https://Mesin.Tailnet.ts.net/mcp")).unwrap();
+        let token = access.ensure_token().to_string();
+        save(tmp.path(), &access).unwrap();
+
+        let loaded = load(tmp.path()).unwrap();
+        assert!(loaded.enabled());
+        assert_eq!(loaded.port(), 9000);
+        assert_eq!(loaded.public_host(), Some("mesin.tailnet.ts.net"));
+        assert_eq!(loaded.connector_url().as_deref(), Some("https://mesin.tailnet.ts.net/mcp"));
+        assert_eq!(loaded.token(), Some(token.as_str()));
+    }
+
+    #[test]
+    fn token_acak_berformat_tetap_dan_tidak_bocor_lewat_debug() {
+        let mut access = RemoteAccess::default();
+        let first = access.ensure_token().to_string();
+        assert!(first.starts_with("f12_") && first.len() == 68, "{first}");
+        assert!(first[4..].bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(access.ensure_token(), first, "ensure_token tidak mengganti token yang ada");
+        let second = access.new_token().to_string();
+        assert_ne!(first, second);
+        assert!(!format!("{access:?}").contains(&second));
+    }
+
+    #[test]
+    fn host_publik_dinormalkan_dan_masukan_aneh_ditolak() {
+        assert_eq!(normalize_public_host("https://Demo.Example.com/mcp").unwrap(), "demo.example.com");
+        assert_eq!(normalize_public_host("demo.example.com").unwrap(), "demo.example.com");
+        assert_eq!(normalize_public_host("a.ts.net:8443").unwrap(), "a.ts.net:8443");
+        assert_eq!(normalize_public_host("https://a.ts.net:443").unwrap(), "a.ts.net");
+        for bad in ["", "http://x.com", "a b.com", "-x.com", "x..com", "x.com:0", "x.com:abc", "x.com:99999", "user@x.com"] {
+            assert!(normalize_public_host(bad).is_err(), "seharusnya ditolak: {bad:?}");
+        }
+    }
+
+    #[test]
+    fn port_di_bawah_1024_ditolak() {
+        let mut access = RemoteAccess::default();
+        assert!(access.set_port(80).is_err());
+        assert!(access.set_port(1024).is_ok() && access.set_port(65535).is_ok());
+    }
+
+    #[test]
+    fn file_rusak_adalah_error_bukan_pengaturan_bawaan_diam_diam() {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(path(tmp.path()), "{ rusak").unwrap();
         assert!(matches!(load(tmp.path()), Err(RemoteError::Parse { .. })));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_pengaturan_hanya_bisa_dibaca_pemilik() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        save(tmp.path(), &RemoteAccess::default()).unwrap();
+        let mode = std::fs::metadata(path(tmp.path())).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 }

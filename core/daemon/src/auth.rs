@@ -181,7 +181,7 @@ fn write_session(root: &Path, session: &Session) -> Result<(), AuthError> {
     std::fs::rename(&tmp, &path).map_err(|source| AuthError::Write { path, source })
 }
 
-fn write_private(path: &Path, content: &str) -> io::Result<()> {
+pub(crate) fn write_private(path: &Path, content: &str) -> io::Result<()> {
     use std::io::Write;
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);

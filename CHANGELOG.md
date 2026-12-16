@@ -11,7 +11,7 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 - Node **Pilih jalur** (Switch, bercabang ke banyak jalur menurut sebuah nilai) dan **Tunggu** (Delay)
 - Editor: kartu node mendukung banyak jalur keluar; sambungan yang membuat dua jalur berjalan berbagi node ditolak sejak awal
 - Log langsung dan riwayat memberi nomor putaran pada langkah di dalam ForEach (misalnya `Kali [3]`)
-- Akses MCP jarak jauh dibatasi daftar izin per workflow (`remote-access.json`, kosong secara bawaan): `flow12d remote list|allow <id>|deny <id>`. Persiapan untuk MCP lewat HTTP; belum ada yang membuka akses jarak jauh
+- Server MCP lewat HTTP untuk AI berbasis web (mis. konektor kustom Claude): mati secara bawaan, hanya mendengarkan 127.0.0.1, dijangkau lewat tunnel buatan user (Cloudflare Tunnel, Tailscale Funnel, dll.) dan dijaga token `Bearer` acak, pemeriksaan `Host`/`Origin`, serta daftar izin per workflow. Diatur lewat `flow12d remote status|enable|disable|token [new]|port|host|serve|list|allow|deny` (`remote-access.json`, 0600); daemon menyesuaikan server tiap beberapa detik
 - Sesi login MEA diperbarui otomatis lewat refresh token dan ditulis atomik; sesi yang ditolak server dihapus supaya UI meminta login ulang
 
 ### Diubah

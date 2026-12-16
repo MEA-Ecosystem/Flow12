@@ -129,5 +129,19 @@ Detail lebih lanjut akan ditambahkan mendekati waktu pengerjaan v2 — lihat [ro
 
 **Alasan:** workflow bisa menjalankan perintah shell dan menulis file. Kalau akun yang terhubung bocor, "semua workflow aktif" berarti penyerang bisa menjalankan semuanya di komputer user. Daftar terpisah tidak ikut ekspor, dan impor selalu membuat ID baru, jadi workflow kiriman orang lain tidak pernah otomatis diizinkan.
 
-**Konsekuensi:** daftar yang rusak diperlakukan sebagai kosong (semua ditolak). ID yang tidak ada dan ID yang tidak diizinkan dijawab sama persis. Transport jarak jauh sendiri belum ada.
+**Konsekuensi:** daftar yang rusak diperlakukan sebagai kosong (semua ditolak). ID yang tidak ada dan ID yang tidak diizinkan dijawab sama persis. Transportnya dijelaskan di keputusan 13.
+
+---
+
+## 13. MCP jarak jauh: server HTTP lokal + tunnel buatan user + token Bearer
+
+**Keputusan:** daemon melayani MCP lewat HTTP di 127.0.0.1 (bawaan mati, port 7821, dinyalakan dengan `flow12d remote enable`). AI web mencapainya lewat tunnel yang dipasang user sendiri (Cloudflare Tunnel, Tailscale Funnel, dll.); Flow12 tidak membundel atau menjalankan tunnel. Autentikasinya token acak `Bearer` buatan Flow12 sendiri, bukan token login MEA. Pemeriksaan lain: header `Host` (hanya localhost dan host publik yang diatur user), `Origin` (ditolak kecuali milik host publik), dan daftar izin workflow (keputusan 12). Login MEA tidak disyaratkan.
+
+**Alasan:** konektor AI web menghubungi server dari cloud penyedianya, bukan dari komputer user, jadi server harus terjangkau dari internet. Jalur ini tidak butuh server MEA, perubahan Supabase, atau biaya, dan token tetap lokal. Token MEA tidak dipakai sebagai bearer karena akan ikut melewati tunnel pihak ketiga. Servernya ditulis kecil di atas `std::net` + `httparse`: satu permintaan per koneksi, batas ukuran header/isi, jumlah koneksi, dan waktu baca, tanpa chunked, keep-alive, atau SSE. Balasan JSON biasa (diizinkan Streamable HTTP) supaya jalan juga di tunnel yang tidak mendukung SSE. Kerangka web lengkap sengaja tidak dipakai agar permukaan serangan dan dependensinya kecil.
+
+**Konsekuensi:**
+- Login MEA tidak berperan di fitur ini. Kalau suatu hari login harus wajib, yang bisa memaksanya hanya server MEA yang berada di jalur koneksi (jalur relay + OAuth), karena pengecekan di daemon open source bisa dilepas siapa pun.
+- Menurut dokumentasi Claude saat ini, jenis autentikasi sebuah konektor tidak bisa diubah setelah dibuat, jadi mengganti token berarti menghapus lalu menambah ulang konektor.
+- Autentikasi lewat request header di konektor Claude masih beta untuk sebagian organisasi. Kalau tidak tersedia, hanya `authorized` di `mcp_http.rs` yang perlu diganti.
+- Workflow yang berjalan lama menahan satu koneksi sampai selesai; batas waktu tunnel atau klien bisa memutusnya.
 

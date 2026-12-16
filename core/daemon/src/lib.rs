@@ -12,6 +12,7 @@ pub mod http;
 pub mod ipc;
 pub mod live_log;
 pub mod mcp;
+pub mod mcp_http;
 pub mod model;
 pub mod nodes;
 pub mod python;
