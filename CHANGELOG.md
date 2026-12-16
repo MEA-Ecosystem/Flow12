@@ -6,6 +6,16 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 
 ## [Unreleased]
 
+### Diubah (tampilan)
+- Tombol **Jalankan** berupa pil tonal tipis dengan lingkaran play, petunjuk `Ctrl ↵`, dan garis progres tipis saat berjalan
+- Titik koneksi node tidak lagi berkedut saat di-hover: pembesaran dipindah ke lapisan visual (`::before`) sehingga `transform` bawaan React Flow tidak tertimpa; area sentuh diperlebar dan `connectionRadius` dinaikkan agar sambungan menempel dari jarak lebih jauh
+- Scrollbar tipis dan baru terlihat saat area yang bisa digulir disentuh mouse
+- Rail kiri hanya berisi ikon (nama muncul sebagai tooltip). Tombol **Daemon** memakai warna ikon (hijau menyala, merah mati) tanpa titik, dan langsung menyalakan atau mematikan tanpa pop up. Pengaturan baru **Minta konfirmasi sebelum menyalakan atau mematikan daemon** mengembalikan dialog konfirmasi
+- Pengaturan, Secret, dan Tentang menjadi panel melayang yang menutup saat klik di luar (form variable yang sedang terbuka dipertahankan)
+- Status workflow berupa kontrol segmented **Aktif | Nonaktif**; menu di samping judul workflow memuat Simpan, Impor, Ekspor, Pintasan, dan Hapus
+- Beranda: **Workflow baru** menjadi satu tombol dengan menu (kosong, dari contoh, impor dari file)
+- Memperbaiki ukuran kotak centang "Ikuti terbaru" di log langsung
+
 ### Ditambahkan
 - Eksekusi multi-thread: node **Ulangi tiap item** (ForEach, satu jalur untuk tiap item, bisa 1 sampai 16 item sekaligus) dan **Jalankan bersamaan** (Parallel, beberapa jalur sekaligus lalu digabung jadi array JSON)
 - Node **Pilih jalur** (Switch, bercabang ke banyak jalur menurut sebuah nilai) dan **Tunggu** (Delay)

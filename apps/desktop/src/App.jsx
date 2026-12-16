@@ -49,7 +49,7 @@ function runSeconds(run) {
 /* ===================================================================
    Menu titik tiga (dropdown kecil)
    =================================================================== */
-function Menu({ children, label = "Menu lain" }) {
+function Menu({ children, label = "Menu lain", icon = "more", align = "right", className = "" }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   useEffect(() => {
@@ -66,11 +66,11 @@ function Menu({ children, label = "Menu lain" }) {
   }, [open]);
   return (
     <div className="menu" ref={ref}>
-      <button className="icon-btn" onClick={() => setOpen((v) => !v)} title={label} aria-label={label} aria-expanded={open}>
-        <Icon name="more" size={18} />
+      <button className={`icon-btn ${className}`} onClick={() => setOpen((v) => !v)} title={label} aria-label={label} aria-haspopup="menu" aria-expanded={open}>
+        <Icon name={icon} size={icon === "more" ? 18 : 16} />
       </button>
       {open && (
-        <div className="menu-pop" role="menu" onClick={() => setOpen(false)}>
+        <div className={`menu-pop ${align === "left" ? "menu-pop-left" : ""}`} role="menu" onClick={() => setOpen(false)}>
           {children}
         </div>
       )}
@@ -81,7 +81,7 @@ function Menu({ children, label = "Menu lain" }) {
 /* ===================================================================
    Editor
    =================================================================== */
-function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShortcuts }) {
+function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShortcuts, onImport }) {
   const flow = useReactFlow();
   const zoom = useStore((s) => s.transform[2]);
   const [canvasEl, setCanvasEl] = useState(null);
@@ -649,22 +649,29 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
   };
   const sv = saveMap[saveState];
 
+  const setStatus = (v) => {
+    if (v === enabled) return;
+    setEnabled(v);
+    touch();
+  };
+
   const topbar = (
     <>
       <div className="bar-title">
-        <button
-          className={`state-pill ${enabled ? "is-on" : ""}`}
-          role="switch"
-          aria-checked={enabled}
-          onClick={() => {
-            setEnabled((v) => !v);
-            touch();
-          }}
+        <div
+          className={`state-seg ${enabled ? "is-on" : ""}`}
+          role="radiogroup"
+          aria-label="Status workflow"
           title="Jadwal dan pantau folder hanya berjalan saat workflow aktif"
         >
-          <span className="state-dot" />
-          {enabled ? "Aktif" : "Nonaktif"}
-        </button>
+          <i className="state-thumb" />
+          <button role="radio" aria-checked={enabled} className={enabled ? "on" : ""} onClick={() => setStatus(true)}>
+            Aktif
+          </button>
+          <button role="radio" aria-checked={!enabled} className={!enabled ? "on" : ""} onClick={() => setStatus(false)}>
+            Nonaktif
+          </button>
+        </div>
         <label className="title-field">
           <input
             className="title-input"
@@ -678,6 +685,42 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
           />
           <Icon name="pencil" size={14} />
         </label>
+          <Menu label="Menu workflow" icon="chevronDown" align="left" className="icon-btn-sm">
+            <button role="menuitem" onClick={save} disabled={saveState === "saving" || saveState === "saved"}>
+              <Icon name="check" size={16} />
+              Simpan
+              <kbd>Ctrl</kbd>
+              <kbd>S</kbd>
+            </button>
+            <button role="menuitem" onClick={onImport}>
+              <Icon name="download" size={16} />
+              Impor dari file…
+              <kbd>Ctrl</kbd>
+              <kbd>O</kbd>
+            </button>
+            <button role="menuitem" onClick={exportIt}>
+              <Icon name="upload" size={16} />
+              Ekspor sebagai .json
+            </button>
+            <button role="menuitem" onClick={onShortcuts}>
+              <Icon name="keyboard" size={16} />
+              Pintasan keyboard
+              <kbd>Ctrl</kbd>
+              <kbd>/</kbd>
+            </button>
+            <hr />
+        {confirmDelete ? (
+          <button role="menuitem" className="danger" onClick={(e) => { e.stopPropagation(); onDeleted(workflow.id); }}>
+            <Icon name="trash" size={16} />
+            Klik lagi untuk menghapus
+          </button>
+        ) : (
+          <button role="menuitem" className="danger" onClick={(e) => { e.stopPropagation(); setConfirmDelete(true); }}>
+            <Icon name="trash" size={16} />
+            Hapus workflow
+          </button>
+        )}
+          </Menu>
       </div>
 
       <span className="bar-drag" data-tauri-drag-region />
@@ -693,38 +736,15 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
         <Icon name={sv.icon} size={15} className={saveState === "saving" ? "spin" : ""} />
         {sv.label}
       </button>
-      <button className="btn btn-run" onClick={run} disabled={busy} title="Jalankan workflow (Ctrl+Enter)">
-        <Icon name="play" size={13} />
-        {busy ? "Berjalan…" : "Jalankan"}
+      <button className={`btn btn-go ${busy ? "is-busy" : ""}`} onClick={run} disabled={busy} title="Jalankan workflow (Ctrl+Enter)">
+        <span className="run-play"><Icon name="play" size={11} /></span>
+        <span>{busy ? "Berjalan" : "Jalankan"}</span>
+        <kbd className="run-kbd">Ctrl ↵</kbd>
       </button>
       <button className="btn" disabled title="Debug — segera hadir">
         <Icon name="bug" size={15} />
         Debug
       </button>
-      <Menu>
-        <button role="menuitem" onClick={exportIt}>
-          <Icon name="upload" size={16} />
-          Ekspor sebagai .json
-        </button>
-        <button role="menuitem" onClick={onShortcuts}>
-          <Icon name="keyboard" size={16} />
-          Pintasan keyboard
-          <kbd>Ctrl</kbd>
-          <kbd>/</kbd>
-        </button>
-        <hr />
-        {confirmDelete ? (
-          <button role="menuitem" className="danger" onClick={(e) => { e.stopPropagation(); onDeleted(workflow.id); }}>
-            <Icon name="trash" size={16} />
-            Klik lagi untuk menghapus
-          </button>
-        ) : (
-          <button role="menuitem" className="danger" onClick={(e) => { e.stopPropagation(); setConfirmDelete(true); }}>
-            <Icon name="trash" size={16} />
-            Hapus workflow
-          </button>
-        )}
-      </Menu>
     </>
   );
 
@@ -750,6 +770,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
             if (c.some((x) => x.type === "remove")) touch();
           }}
           onConnect={onConnect}
+          connectionRadius={36}
           onNodeClick={() => {
             setInspectorOpen(true);
             bringToFront("inspector");
@@ -1082,6 +1103,55 @@ function History({ runs, labels }) {
 /* ===================================================================
    Beranda (pengganti halaman Welcome)
    =================================================================== */
+/* Tombol "Workflow baru" dengan menu kecil: kosong, dari contoh, atau impor dari file. */
+function NewSplit({ onNew, onImport }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const off = (e) => {
+      if (e.type === "keydown" ? e.key === "Escape" : !ref.current?.contains(e.target)) setOpen(false);
+    };
+    window.addEventListener("pointerdown", off);
+    window.addEventListener("keydown", off);
+    return () => {
+      window.removeEventListener("pointerdown", off);
+      window.removeEventListener("keydown", off);
+    };
+  }, [open]);
+  return (
+    <div className="new-split" ref={ref}>
+      <button className="new-main" onClick={onNew}>
+        <span className="new-plus">
+          <Icon name="plus" size={15} strokeWidth={2.6} />
+        </span>
+        Workflow baru
+      </button>
+      <button className="new-more" onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open} aria-label="Opsi lainnya" title="Dari contoh atau impor">
+        <Icon name="chevronDown" size={16} />
+      </button>
+      {open && (
+        <div className="menu-pop menu-pop-left" role="menu" onClick={() => setOpen(false)}>
+          <button role="menuitem" onClick={onNew}>
+            <Icon name="plus" size={16} />
+            Workflow kosong
+          </button>
+          <button role="menuitem" onClick={() => document.getElementById("contoh")?.scrollIntoView({ behavior: "smooth", block: "center" })}>
+            <Icon name="library" size={16} />
+            Dari contoh
+          </button>
+          <button role="menuitem" onClick={onImport}>
+            <Icon name="download" size={16} />
+            Impor dari file…
+            <kbd>Ctrl</kbd>
+            <kbd>O</kbd>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Home({ list, onOpen, onTemplate, onNew, onImport }) {
   return (
     <div className="home">
@@ -1090,14 +1160,7 @@ function Home({ list, onOpen, onTemplate, onNew, onImport }) {
           <h1>Otomatisasi yang jalan di komputermu sendiri</h1>
           <p>Susun langkah di kanvas, sambungkan, lalu jalankan. Semua data tetap di perangkat ini.</p>
           <div className="hero-actions">
-            <button className="btn btn-run btn-lg" onClick={onNew}>
-              <Icon name="plus" size={16} strokeWidth={2.4} />
-              Workflow baru
-            </button>
-            <button className="btn btn-lg" onClick={onImport}>
-              <Icon name="download" size={16} />
-              Impor dari file
-            </button>
+            <NewSplit onNew={onNew} onImport={onImport} />
           </div>
           <p className="hero-tip">
             Tekan <kbd>Ctrl</kbd>
@@ -1178,7 +1241,7 @@ function Home({ list, onOpen, onTemplate, onNew, onImport }) {
       )}
 
       <section className="home-section">
-        <h2>Mulai dari contoh</h2>
+        <h2 id="contoh">Mulai dari contoh</h2>
         <div className="tpl-grid">
           {TEMPLATES.map((t) => (
             <button key={t.title} className="tpl" onClick={() => onTemplate(t)}>
@@ -1223,6 +1286,8 @@ function initialsOf(profile) {
 // Google dari daemon) kalau ada, kalau tidak ada/belum selesai diambil
 // -> inisial. Avatar TIDAK PERNAH tampil kosong/blank setelah login,
 // minimal selalu ada inisial sebagai penanda "sudah masuk".
+const PAGE_TITLES = { settings: "Pengaturan", secrets: "Secret", about: "Tentang" };
+
 function AccountAvatar({ account, busy, size = 21 }) {
   if (busy) return <Icon name="loader" size={size} className="spin" />;
   if (!account?.loggedIn) return <Icon name="user" size={size} />;
@@ -1281,6 +1346,33 @@ export default function App() {
   const [pendingId, setPendingId] = useState(undefined);
   const [drawer, setDrawer] = useState(false);
   const [daemonPop, setDaemonPop] = useState(false);
+  // Preferensi UI: minta konfirmasi sebelum menyalakan/mematikan daemon (bawaan: langsung).
+  const [confirmDaemon, setConfirmDaemon] = useState(() => {
+    try {
+      return localStorage.getItem("flow12.confirmDaemon") === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("flow12.confirmDaemon", confirmDaemon ? "1" : "0");
+    } catch {
+      /* abaikan */
+    }
+  }, [confirmDaemon]);
+
+  // Panel melayang (Pengaturan, Secret, Tentang) menutup saat klik di luar. Kalau form variable sedang
+  // terbuka, panel dipertahankan (dan bergetar sebentar) supaya isian tidak hilang karena salah klik.
+  const [nudge, setNudge] = useState(false);
+  const closePage = () => {
+    if (document.querySelector(".panel-float form")) {
+      setNudge(true);
+      setTimeout(() => setNudge(false), 320);
+      return;
+    }
+    setPage(null);
+  };
   const [page, setPage] = useState(null); // "settings" | "about" | "secrets" | null
   // Membuka atau membuat workflow (termasuk dari drawer) menutup Pengaturan.
   useEffect(() => setPage(null), [currentId]);
@@ -1567,20 +1659,20 @@ export default function App() {
           <Icon name="home" size={21} />
           <span>Beranda</span>
         </button>
-        <button className={`rail-btn ${drawer ? "is-active" : ""}`} onClick={() => setDrawer((v) => !v)} title="Daftar workflow (Ctrl+B)" aria-expanded={drawer}>
+        <button className={`rail-btn ${drawer ? "is-active" : ""}`} onClick={() => { setPage(null); setDrawer((v) => !v); }} title="Daftar workflow (Ctrl+B)" aria-expanded={drawer}>
           <Icon name="workflows" size={21} />
           <span>Workflow</span>
         </button>
 
-        <button className={`rail-btn ${page === "secrets" ? "is-active" : ""}`} onClick={() => { setDrawer(false); setPage("secrets"); }} title="Secret: variable global untuk workflow (mis. password SMTP, API key)">
+        <button className={`rail-btn ${page === "secrets" ? "is-active" : ""}`} onClick={() => { setDrawer(false); setPage((p) => (p === "secrets" ? null : "secrets")); }} title="Secret: variable global untuk workflow (mis. password SMTP, API key)">
           <Icon name="key" size={21} />
           <span>Secret</span>
         </button>
-        <button className={`rail-btn ${page === "settings" ? "is-active" : ""}`} onClick={() => { setDrawer(false); setPage("settings"); }} title="Pengaturan">
+        <button className={`rail-btn ${page === "settings" ? "is-active" : ""}`} onClick={() => { setDrawer(false); setPage((p) => (p === "settings" ? null : "settings")); }} title="Pengaturan">
           <Icon name="settings" size={21} />
           <span>Pengaturan</span>
         </button>
-        <button className={`rail-btn ${page === "about" ? "is-active" : ""}`} onClick={() => { setDrawer(false); setPage("about"); }} title="Tentang">
+        <button className={`rail-btn ${page === "about" ? "is-active" : ""}`} onClick={() => { setDrawer(false); setPage((p) => (p === "about" ? null : "about")); }} title="Tentang">
           <Icon name="about" size={21} />
           <span>Tentang</span>
         </button>
@@ -1605,25 +1697,27 @@ export default function App() {
           <AccountAvatar account={account} busy={accountBusy} size={21} />
           <span>{account?.loggedIn ? "Akun" : "Masuk"}</span>
         </button>
-        <button className={`rail-btn rail-daemon ${daemon ? "is-up" : daemon === false ? "is-down" : ""}`} onClick={() => setDaemonPop((v) => !v)} title="Status daemon" aria-expanded={daemonPop}>
-          <span className="rail-daemon-ico">
-            <Icon name="power" size={20} />
-            <i className="daemon-dot" />
-          </span>
+        <button
+          className={`rail-btn rail-daemon ${daemon ? "is-up" : daemon === false ? "is-down" : ""} ${daemonBusy ? "is-busy" : ""}`}
+          onClick={() => (confirmDaemon ? setDaemonPop((v) => !v) : toggleDaemon())}
+          disabled={daemon === null}
+          title={daemon === null ? "Memeriksa daemon…" : daemon ? "Daemon aktif. Klik untuk mematikan" : "Daemon mati. Klik untuk menyalakan"}
+          aria-label="Daemon"
+          aria-pressed={daemon === null ? undefined : daemon}
+          aria-expanded={confirmDaemon ? daemonPop : undefined}
+        >
+          <Icon name="power" size={21} />
           <span>Daemon</span>
         </button>
       </nav>
 
-      <div className={`main ${page ? "in-settings" : ""}`}>
+      <div className="main">
         <header className="titlebar" data-tauri-drag-region>
           <div className="bar-slot" ref={setBarSlot} data-tauri-drag-region />
           {!current && <span className="bar-drag" data-tauri-drag-region />}
           <WindowControls />
         </header>
         <div className="stage">
-          {page === "about" && <About onClose={() => setPage(null)} />}
-          {page === "secrets" && <Secrets onClose={() => setPage(null)} onError={fail} />}
-          {page === "settings" && <Settings onClose={() => setPage(null)} onError={fail} onCopyMcp={copyMcp} />}
           {current ? (
             <ReactFlowProvider>
               <Editor
@@ -1632,6 +1726,7 @@ export default function App() {
                 barSlot={barSlot}
                 onDirty={setDirty}
                 onShortcuts={() => setShortcuts(true)}
+                onImport={importFile}
                 onSaved={(saved) => setList((all) => all.map((w) => (w.id === saved.id ? saved : w)))}
                 onDeleted={async (id) => {
                   await api.delete_workflow({ id });
@@ -1722,18 +1817,29 @@ export default function App() {
       {daemonPop && (
         <>
           <div className="scrim scrim-clear" onClick={() => setDaemonPop(false)} />
-          <div className="pop daemon-pop" role="dialog" aria-label="Status daemon">
+          <div className="pop daemon-pop" role="alertdialog" aria-label="Konfirmasi daemon">
             <span className={`status-orb ${daemon ? "orb-success" : "orb-failed"}`}>
-              <Icon name={daemon ? "check" : "x"} size={13} strokeWidth={3} />
+              <Icon name="power" size={13} strokeWidth={3} />
             </span>
             <div>
-              <strong>{daemon === null ? "Memeriksa…" : daemon ? "Daemon aktif" : "Daemon mati"}</strong>
-              <small>{daemon ? "Jadwal & pantau folder berjalan." : "Jadwal & pantau folder berhenti."}</small>
+              <strong>{daemon ? "Matikan daemon?" : "Nyalakan daemon?"}</strong>
+              <small>{daemon ? "Jadwal dan pantau folder berhenti sampai daemon dinyalakan lagi." : "Jadwal dan pantau folder akan berjalan lagi."}</small>
             </div>
-            <button className="btn btn-small" onClick={toggleDaemon} disabled={daemonBusy}>
-              {daemonBusy && <Icon name="loader" size={13} className="spin" />}
-              {daemonBusy ? (daemon ? "Menyalakan…" : "Menghentikan…") : daemon ? "Hentikan" : "Mulai"}
-            </button>
+            <div className="pop-actions">
+              <button className="btn btn-small" onClick={() => setDaemonPop(false)}>
+                Batal
+              </button>
+              <button
+                className="btn btn-small btn-primary"
+                autoFocus
+                onClick={() => {
+                  setDaemonPop(false);
+                  toggleDaemon();
+                }}
+              >
+                {daemon ? "Matikan" : "Nyalakan"}
+              </button>
+            </div>
           </div>
         </>
       )}
@@ -1746,6 +1852,27 @@ export default function App() {
             <Icon name="x" size={14} />
           </button>
         </div>
+      )}
+
+      {page && (
+        <>
+          <div className="scrim scrim-clear panel-scrim" onClick={closePage} />
+          <aside className={`panel-float ${nudge ? "is-nudge" : ""}`} role="dialog" aria-label={PAGE_TITLES[page]}>
+            <header className="panel-float-head">
+              <strong>{PAGE_TITLES[page]}</strong>
+              <button className="icon-btn icon-btn-sm" onClick={closePage} aria-label="Tutup">
+                <Icon name="x" size={16} />
+              </button>
+            </header>
+            <div className="panel-float-body">
+              {page === "about" && <About onClose={() => setPage(null)} />}
+              {page === "secrets" && <Secrets onClose={() => setPage(null)} onError={fail} />}
+              {page === "settings" && (
+                <Settings onClose={() => setPage(null)} onError={fail} onCopyMcp={copyMcp} confirmDaemon={confirmDaemon} onConfirmDaemon={setConfirmDaemon} />
+              )}
+            </div>
+          </aside>
+        </>
       )}
 
       <AlarmBanner />

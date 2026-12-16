@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import { AlertSettings } from "./Alerts";
 
-export default function Settings({ onClose, onError, onCopyMcp }) {
+export default function Settings({ onClose, onError, onCopyMcp, confirmDaemon = false, onConfirmDaemon = () => {} }) {
   const [autostart, setAutostart] = useState(null); // null = belum diketahui
 
   const [toTray, setToTray] = useState(false);
@@ -45,6 +45,10 @@ export default function Settings({ onClose, onError, onCopyMcp }) {
           <label className="settings-check">
             <input type="checkbox" checked={autostart === true} disabled={autostart === null} onChange={(e) => toggle(e.target.checked)} />
             Nyalakan daemon (dan ikon tray) saat login
+          </label>
+          <label className="settings-check">
+            <input type="checkbox" checked={confirmDaemon} onChange={(e) => onConfirmDaemon(e.target.checked)} />
+            Minta konfirmasi sebelum menyalakan atau mematikan daemon
           </label>
           <label className="settings-check">
             <input type="checkbox" checked={showTray} onChange={(e) => toggleShow(e.target.checked)} />

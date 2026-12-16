@@ -41,7 +41,13 @@ button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
 .app { user-select: none; -webkit-user-select: none; }
 .app input, .app textarea, .app pre, .selectable { user-select: text; -webkit-user-select: text; }
-* { scrollbar-width: thin; scrollbar-color: var(--c-border-strong) transparent; }
+/* Scrollbar tipis: tersembunyi sampai area yang bisa digulir disentuh mouse. */
+* { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+*:hover { scrollbar-color: var(--c-border-strong) transparent; }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-thumb { background: transparent; border-radius: 6px; }
+:hover::-webkit-scrollbar-thumb { background: var(--c-border-strong); }
+::-webkit-scrollbar-corner { background: transparent; }
 .spacer { flex: 1; }
 .ico { flex: none; }
 .spin { animation: spin 0.9s linear infinite; }
@@ -61,7 +67,7 @@ kbd {
    Kerangka: rail kiri + (titlebar, panggung)
    ====================================================================== */
 .app {
-  display: grid; grid-template-columns: 76px minmax(0, 1fr); height: 100%; position: relative;
+  display: grid; grid-template-columns: 60px minmax(0, 1fr); height: 100%; position: relative;
   background:
     radial-gradient(760px 420px at 4% -8%, var(--c-accent-muted), transparent 70%),
     var(--c-bg);
@@ -74,20 +80,19 @@ kbd {
 .rail-logo img { width: 36px; height: 36px; border-radius: 11px; pointer-events: none; }
 .rail-spacer { flex: 1; }
 .rail-btn {
-  width: 100%; display: flex; flex-direction: column; align-items: center; gap: 4px;
-  padding: 9px 0 7px; border: 0; border-radius: 14px; background: transparent;
-  color: var(--c-text-muted); font-size: 11px; font-weight: 600; transition: background 0.15s, color 0.15s;
+  width: 44px; height: 44px; margin: 0 auto; display: flex; align-items: center; justify-content: center; padding: 0;
+  border: 0; border-radius: 12px; background: transparent; color: var(--c-text-muted); transition: background 0.15s, color 0.15s;
 }
+/* Rail hanya berisi ikon: nama tombol muncul sebagai tooltip (atribut title). */
+.rail-btn > span:last-child { display: none; }
 .rail-btn:hover { background: var(--c-surface); color: var(--c-text-primary); }
 .rail-btn.is-active { background: var(--c-accent-muted); color: var(--c-accent-text); }
 .rail-daemon-ico { position: relative; display: inline-flex; }
-.daemon-dot {
-  position: absolute; right: -3px; bottom: -2px; width: 9px; height: 9px; border-radius: 50%;
-  background: var(--c-text-muted); border: 2px solid var(--c-bg);
-}
-.rail-daemon.is-up .daemon-dot { background: var(--c-success); }
-.rail-daemon.is-down .daemon-dot { background: var(--c-danger); }
-.rail-account.is-up { color: var(--c-success-text); }
+.rail-daemon { color: var(--c-danger-text); }
+.rail-daemon.is-up { color: var(--c-success-text); }
+.rail-daemon:not(.is-up):not(.is-down) { color: var(--c-text-muted); }
+.rail-daemon.is-busy { opacity: 0.5; pointer-events: none; }
+.rail-account.is-up .account-avatar-img, .rail-account.is-up .account-avatar-initials { outline: 2px solid var(--c-accent); outline-offset: 2px; }
 .account-avatar-img { border-radius: 50%; object-fit: cover; display: block; }
 .account-avatar-initials {
   display: flex; align-items: center; justify-content: center; border-radius: 50%;
@@ -128,6 +133,20 @@ kbd {
   box-shadow: 0 6px 20px var(--c-accent-muted);
 }
 .btn-run:hover:not(:disabled) { background: var(--c-brand-gradient); border-color: transparent; filter: brightness(1.1); transform: translateY(-1px); }
+/* Tombol Jalankan: pil tonal tipis dengan lingkaran play. Gradient penuh tidak dipakai di sini. */
+.btn-go {
+  position: relative; overflow: hidden; height: 34px; gap: 9px; padding: 0 10px 0 5px; border-radius: 999px;
+  background: var(--c-accent-muted); color: var(--c-accent-text); border-color: color-mix(in srgb, var(--c-accent) 35%, transparent);
+}
+.btn-go:hover:not(:disabled) { background: var(--c-accent-muted); border-color: var(--c-accent); }
+.btn-go:disabled { opacity: 1; cursor: default; }
+.run-play { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--c-accent); color: #fff; }
+.run-kbd { padding: 1px 6px; font-size: 11px; white-space: nowrap; margin-left: 0; }
+.btn-go.is-busy::after {
+  content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--c-accent);
+  transform-origin: left; animation: run-progress 1.8s ease-out forwards;
+}
+@keyframes run-progress { from { transform: scaleX(0); } to { transform: scaleX(0.92); } }
 .btn-primary { background: var(--c-accent-muted); color: var(--c-accent-text); border-color: transparent; }
 .btn-primary:hover:not(:disabled) { background: var(--c-accent-muted); border-color: var(--c-accent); }
 .btn-danger { color: var(--c-danger-text); }
@@ -187,14 +206,16 @@ input:focus, select:focus, textarea:focus { border-color: var(--c-accent); outli
 /* ======================================================================
    Topbar editor (di dalam titlebar)
    ====================================================================== */
-.state-pill {
-  display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; flex: none;
-  border-radius: 999px; font-size: 12.5px; font-weight: 700;
-  background: var(--c-surface); border: 1px solid var(--c-border); color: var(--c-text-secondary);
+.state-seg {
+  position: relative; display: inline-flex; flex: none; padding: 3px; border-radius: 10px;
+  background: var(--c-surface); border: 1px solid var(--c-border); font-size: 12.5px; font-weight: 600;
 }
-.state-pill .state-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c-text-muted); }
-.state-pill.is-on { background: var(--c-success-bg); border-color: var(--c-success-border); color: var(--c-success-text); }
-.state-pill.is-on .state-dot { background: var(--c-success); }
+.state-seg button { position: relative; z-index: 1; width: 74px; padding: 4px 0; border: 0; border-radius: 7px; background: none; color: var(--c-text-muted); transition: color 0.15s; }
+.state-seg button.on { color: var(--c-text-secondary); }
+.state-seg.is-on button.on { color: var(--c-success-text); }
+.state-thumb { position: absolute; left: 3px; top: 3px; bottom: 3px; width: 74px; border-radius: 7px; background: var(--c-surface-raised); transition: translate 0.2s, background 0.2s; }
+.state-seg.is-on .state-thumb { background: var(--c-success-bg); }
+.state-seg:not(.is-on) .state-thumb { translate: 74px 0; }
 
 .title-field { position: relative; display: flex; align-items: center; gap: 4px; min-width: 0; color: var(--c-text-muted); }
 .title-input {
@@ -226,7 +247,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--c-accent); outli
 
 .menu { position: relative; }
 .menu-pop {
-  position: absolute; right: 0; top: 42px; z-index: 60; min-width: 250px; padding: 6px; border-radius: 14px;
+  position: absolute; right: 0; top: 42px; z-index: 60; min-width: 280px; padding: 6px; border-radius: 14px;
   background: var(--c-surface-raised); border: 1px solid var(--c-border); box-shadow: var(--f12-shadow-pop);
   animation: pop-in 0.14s ease-out;
 }
@@ -235,8 +256,12 @@ input:focus, select:focus, textarea:focus { border-color: var(--c-accent); outli
   background: transparent; text-align: left; font-size: 13.5px; font-weight: 500; color: var(--c-text-primary);
 }
 .menu-pop button:hover { background: var(--c-surface); }
+.menu-pop button { white-space: nowrap; }
 .menu-pop button kbd:first-of-type { margin-left: auto; }
 .menu-pop button.danger { color: var(--c-danger-text); }
+.menu-pop-left { left: 0; right: auto; }
+.menu-pop button:disabled { opacity: 0.45; cursor: default; }
+.menu-pop button:disabled:hover { background: transparent; }
 .menu-pop button.danger:hover { background: var(--c-danger-bg); }
 .menu-pop hr { border: 0; border-top: 1px solid var(--c-border); margin: 6px 4px; }
 
@@ -274,11 +299,16 @@ input:focus, select:focus, textarea:focus { border-color: var(--c-accent); outli
 .react-flow__edge:hover .react-flow__edge-path { stroke: var(--c-accent-text); }
 .react-flow__edge.edge-ok .react-flow__edge-path { stroke: var(--c-success); }
 .react-flow__edge-path { transition: stroke 0.2s; }
-.react-flow__handle {
-  width: 12px; height: 12px; border: 2px solid var(--c-accent); background: var(--c-surface-raised);
-  transition: transform 0.12s, background 0.12s;
+.react-flow__handle { width: 12px; height: 12px; border: 0; background: transparent; }
+/* Titik yang terlihat digambar di ::before dan hanya lapisan itu yang membesar. Elemen titiknya sendiri
+   tidak pernah diubah (React Flow memakai `transform`-nya untuk memusatkan titik), jadi tidak ada
+   pergeseran saat di-hover dan titik tidak berkedut. ::after memperlebar area sentuh. */
+.react-flow__handle::before {
+  content: ""; position: absolute; inset: 0; box-sizing: border-box; border-radius: 50%;
+  border: 2px solid var(--c-accent); background: var(--c-surface-raised); transition: scale 0.12s, background 0.12s;
 }
-.react-flow__handle:hover, .react-flow__handle.connectingfrom { background: var(--c-accent); transform: translate(var(--hx, 0), var(--hy, 0)) scale(1.25); }
+.react-flow__handle::after { content: ""; position: absolute; inset: -9px; border-radius: 50%; }
+.react-flow__handle:hover::before, .react-flow__handle.connectingfrom::before, .react-flow__handle.connectingto::before { background: var(--c-accent); scale: 1.3; }
 .react-flow__handle-left { left: -7px; }
 .react-flow__handle-right { right: -7px; }
 
@@ -486,6 +516,7 @@ body.resizing { cursor: ns-resize; user-select: none; }
 .live { height: 100%; display: flex; flex-direction: column; }
 .live-bar { display: flex; align-items: center; gap: 10px; padding: 8px 18px; border-bottom: 1px solid var(--c-border); font-size: 12.5px; color: var(--c-text-secondary); }
 .live-follow { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+.live-follow input { width: 15px; height: 15px; flex: none; accent-color: var(--c-accent); }
 .live-clear { display: flex; align-items: center; gap: 6px; padding: 4px 9px; border: 0; border-radius: 8px; background: transparent; color: var(--c-text-secondary); font-size: 12.5px; }
 .live-clear:hover { background: var(--c-surface-raised); color: var(--c-text-primary); }
 .live-list { flex: 1; min-height: 0; margin: 0; padding: 4px 18px 12px; list-style: none; overflow: auto; }
@@ -522,7 +553,7 @@ body.resizing { cursor: ns-resize; user-select: none; }
 .scrim { position: fixed; inset: 0; z-index: 30; background: var(--c-accent-muted); backdrop-filter: blur(2px); }
 .scrim-clear { background: transparent; backdrop-filter: none; }
 .drawer {
-  position: fixed; z-index: 40; left: 84px; top: 12px; bottom: 12px; width: 324px; display: flex; flex-direction: column;
+  position: fixed; z-index: 40; left: 68px; top: 12px; bottom: 12px; width: 324px; display: flex; flex-direction: column;
   border-radius: 22px; background: var(--c-surface-raised); border: 1px solid var(--c-border); box-shadow: var(--f12-shadow-pop);
   animation: slide-in 0.18s ease-out;
 }
@@ -544,8 +575,8 @@ body.resizing { cursor: ns-resize; user-select: none; }
   position: fixed; z-index: 40; display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 16px;
   background: var(--c-surface-raised); border: 1px solid var(--c-border); box-shadow: var(--f12-shadow-pop); animation: pop-in 0.16s ease-out;
 }
-.daemon-pop { left: 84px; bottom: 12px; width: 350px; }
-.account-pop { left: 84px; bottom: 76px; width: 350px; }
+.daemon-pop { left: 68px; bottom: 12px; width: 350px; }
+.account-pop { left: 68px; bottom: 60px; width: 350px; }
 .account-pop, .daemon-pop { flex-wrap: wrap; }
 .account-pop div, .daemon-pop div { flex: 1; min-width: 0; }
 .account-pop strong, .daemon-pop strong { display: block; font-size: 13.5px; }
@@ -680,7 +711,6 @@ body.resizing { cursor: ns-resize; user-select: none; }
 .soon { margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-style: normal; font-size: 10.5px; font-weight: 700; background: var(--c-surface); border: 1px solid var(--c-border); color: var(--c-text-muted); }
 
 .stage { position: relative; }
-.main.in-settings .bar-slot { visibility: hidden; }
 .settings-page { position: absolute; inset: 0 14px 14px 4px; z-index: 20; overflow-y: auto; padding: 8px 28px 56px; background: var(--c-bg); border-radius: var(--r-2xl); }
 .settings-wrap { max-width: 720px; margin: 0 auto; display: grid; gap: 16px; }
 .settings-wrap h1 { font-size: 30px; font-weight: 800; letter-spacing: -0.02em; }
@@ -754,3 +784,33 @@ body.resizing { cursor: ns-resize; user-select: none; }
 .tfield-check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
 .tfield-check input { width: 15px; height: 15px; }
 .tfield-error { color: var(--c-danger-text); font-size: 12px; }
+
+.pop-actions { display: flex; gap: 8px; width: 100%; justify-content: flex-end; }
+
+/* Panel melayang untuk Pengaturan, Secret, dan Tentang. Muncul di sisi kiri kanvas, menutup saat klik di luar. */
+.panel-scrim { left: 60px; z-index: 39; }
+.panel-float {
+  position: fixed; z-index: 40; left: 68px; top: 12px; max-height: calc(100% - 24px); width: 420px; max-width: calc(100vw - 80px);
+  display: flex; flex-direction: column; border-radius: 16px; overflow: hidden;
+  background: var(--c-surface-raised); border: 1px solid var(--c-border-strong); box-shadow: var(--f12-shadow-pop);
+  animation: pop-in 0.16s ease-out;
+}
+.panel-float.is-nudge { animation: panel-nudge 0.3s ease-out; }
+@keyframes panel-nudge { 20% { transform: translateX(-5px); } 50% { transform: translateX(4px); } 80% { transform: translateX(-2px); } }
+.panel-float-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 12px 10px 18px; border-bottom: 1px solid var(--c-border); }
+.panel-float-head strong { font-size: 15px; font-weight: 700; }
+.panel-float-body { flex: 1; min-height: 0; overflow-y: auto; }
+.panel-float .settings-page { position: static; inset: auto; z-index: auto; overflow: visible; padding: 12px 14px 20px; background: transparent; border-radius: 0; }
+.panel-float .settings-wrap { max-width: none; gap: 12px; }
+.panel-float .settings-wrap > h1 { display: none; }
+.panel-float .settings-wrap section { padding: 14px; border-radius: 14px; background: var(--c-surface); }
+
+/* Tombol Workflow baru: satu kontrol dengan menu (kosong, dari contoh, impor). */
+.new-split { position: relative; display: inline-flex; align-items: stretch; height: 46px; border-radius: 999px; background: var(--c-accent-muted); border: 1px solid color-mix(in srgb, var(--c-accent) 35%, transparent); transition: border-color 0.15s; }
+.new-split:hover { border-color: var(--c-accent); }
+.new-split > button { border: 0; background: none; color: var(--c-accent-text); font-weight: 700; font-size: 14.5px; display: inline-flex; align-items: center; gap: 10px; transition: background 0.15s; }
+.new-split > button:hover { background: color-mix(in srgb, var(--c-accent) 12%, transparent); }
+.new-main { padding: 0 18px 0 9px; border-radius: 999px 0 0 999px; }
+.new-more { width: 42px; justify-content: center; border-left: 1px solid color-mix(in srgb, var(--c-accent) 25%, transparent) !important; border-radius: 0 999px 999px 0; }
+.new-plus { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--c-accent); color: #fff; }
+.new-split .menu-pop { top: calc(100% + 6px); }
