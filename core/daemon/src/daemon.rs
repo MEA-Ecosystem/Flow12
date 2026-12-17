@@ -9,6 +9,7 @@ use crate::mcp_http::Supervisor;
 use crate::run_log;
 use crate::scheduler::Scheduler;
 use crate::storage::WorkflowStore;
+use crate::tunnel::Runner as TunnelRunner;
 use crate::variables::VariableStore;
 use anyhow::Context;
 use chrono::Local;
@@ -33,6 +34,7 @@ pub fn serve(root: &Path) -> anyhow::Result<()> {
     let mut scheduler = Scheduler::default();
     let mut running = Vec::new();
     let mut remote_http = Supervisor::new(root);
+    let mut tunnel = TunnelRunner::new(root);
 
     while !stop.load(Ordering::SeqCst) {
         let (done, still): (Vec<_>, Vec<_>) = running
@@ -69,6 +71,8 @@ pub fn serve(root: &Path) -> anyhow::Result<()> {
         }
         // Menyalakan/mematikan server MCP jarak jauh sesuai remote-access.json.
         remote_http.tick();
+        // Menjalankan/mematikan tunnel cloudflared sesuai permintaan di remote-access.json.
+        tunnel.tick();
         thread::sleep(TICK);
     }
     Ok(())

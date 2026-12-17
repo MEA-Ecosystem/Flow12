@@ -60,14 +60,14 @@ Hanya workflow **aktif** yang bisa dijalankan AI. Output workflow yang dijalanka
 
 ### AI berbasis web (claude.ai dan sejenisnya)
 
-AI berbasis web menghubungi server dari cloud-nya, bukan dari komputermu, jadi Flow12 perlu terjangkau dari internet. Fitur ini mati secara bawaan dan memakai tunnel yang kamu pasang sendiri.
+AI berbasis web menghubungi server dari cloud-nya, bukan dari komputermu, jadi Flow12 perlu terjangkau dari internet. Fitur ini mati secara bawaan. Tunnel-nya bisa dipasang dan dinyalakan dari Flow12, atau memakai tunnel buatanmu sendiri.
 
 1. Buka **Pengaturan**, bagian **MCP jarak jauh**, lalu centang **Aktifkan MCP jarak jauh**. Token dibuat otomatis.
 2. Centang hanya workflow yang boleh dipakai AI. Daftar kosong berarti tidak ada yang bisa diakses.
-3. Siapkan tunnel ke port lokal yang tertera (bawaan 7821). Paling mudah: di bagian **Tunnel (cloudflared)** klik **Pasang cloudflared**, baca rencananya, lalu setujui. Flow12 mengunduh dari rilis resmi Cloudflare dan memeriksa hash-nya. Jalankan perintah yang ditampilkan di terminal, lalu isi **Host publik** dengan alamat `trycloudflare.com` yang muncul, maka **URL konektor** muncul. (Tailscale Funnel atau Cloudflare Tunnel buatanmu sendiri juga bisa; langsung isi Host publik.) Tombol untuk menjalankan tunnel dari aplikasi menyusul.
+3. Di bagian **Tunnel (cloudflared)** klik **Pasang cloudflared**, baca rencananya, lalu setujui. Flow12 mengunduh dari rilis resmi Cloudflare dan memeriksa hash-nya. Setelah terpasang klik **Nyalakan tunnel** dan setujui penjelasannya. Daemon menjalankan tunnel, lalu **Host publik** dan **URL konektor** terisi sendiri dalam beberapa detik. (Tunnel buatanmu sendiri, seperti Tailscale Funnel atau Cloudflare Tunnel bernama, juga bisa: jangan nyalakan tunnel Flow12, cukup isi Host publik.)
 4. Di AI, tambahkan konektor kustom dengan URL tersebut dan header `Authorization: Bearer <token>` (tombol **Salin** di samping token).
 
-Status berubah menjadi **Berjalan** begitu daemon menyala; daemon menyesuaikan diri tiap beberapa detik. **Buat ulang** token mematikan token lama, jadi konektor di AI harus dihapus lalu ditambah ulang. Pengaturan yang sama tersedia lewat terminal: `flow12d remote help`.
+Status berubah menjadi **Berjalan** begitu daemon menyala; daemon menyesuaikan diri tiap beberapa detik. Alamat tunnel tanpa akun berganti setiap tunnel dinyalakan ulang (**Nyalakan ulang**, daemon dimulai ulang, atau komputer dinyalakan lagi), jadi konektor di AI harus diedit dengan URL yang baru. **Buat ulang** token mematikan token lama, jadi konektor di AI harus dihapus lalu ditambah ulang. Pengaturan yang sama tersedia lewat terminal: `flow12d remote help`.
 
 Siapa pun yang memegang URL dan token bisa menjalankan workflow yang kamu centang di komputermu. Jangan bagikan token, dan centang seperlunya.
 

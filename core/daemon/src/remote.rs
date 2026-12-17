@@ -56,6 +56,12 @@ pub struct RemoteAccess {
     token: Option<String>,
     #[serde(default)]
     workflows: BTreeSet<Uuid>,
+    /// User ingin tunnel cloudflared dijalankan daemon (hanya berlaku saat MCP jarak jauh aktif).
+    #[serde(default)]
+    tunnel: bool,
+    /// Dinaikkan UI untuk meminta tunnel dimulai ulang; daemon membandingkannya tiap putaran.
+    #[serde(default)]
+    tunnel_generation: u64,
 }
 
 impl Default for RemoteAccess {
@@ -66,6 +72,8 @@ impl Default for RemoteAccess {
             public_host: None,
             token: None,
             workflows: BTreeSet::new(),
+            tunnel: false,
+            tunnel_generation: 0,
         }
     }
 }
@@ -79,6 +87,7 @@ impl fmt::Debug for RemoteAccess {
             .field("public_host", &self.public_host)
             .field("token", &self.token.as_ref().map(|_| "<tersembunyi>"))
             .field("workflows", &self.workflows)
+            .field("tunnel", &self.tunnel)
             .finish()
     }
 }
@@ -90,6 +99,23 @@ impl RemoteAccess {
 
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
+    }
+
+    pub fn tunnel(&self) -> bool {
+        self.tunnel
+    }
+
+    pub fn set_tunnel(&mut self, wanted: bool) {
+        self.tunnel = wanted;
+    }
+
+    pub fn tunnel_generation(&self) -> u64 {
+        self.tunnel_generation
+    }
+
+    /// Meminta daemon memulai ulang tunnel (alamat quick tunnel akan berganti).
+    pub fn restart_tunnel(&mut self) {
+        self.tunnel_generation = self.tunnel_generation.wrapping_add(1);
     }
 
     pub fn port(&self) -> u16 {
@@ -163,6 +189,7 @@ impl RemoteAccess {
             connector_url: self.connector_url(),
             has_token: self.token.is_some(),
             workflows: self.workflows.iter().copied().collect(),
+            tunnel: self.tunnel,
         }
     }
 }
@@ -176,6 +203,7 @@ pub struct RemoteStatus {
     pub connector_url: Option<String>,
     pub has_token: bool,
     pub workflows: Vec<Uuid>,
+    pub tunnel: bool,
 }
 
 /// `f12_` + dua UUID v4 tanpa tanda hubung: 244 bit acak dari RNG sistem operasi.
@@ -338,6 +366,25 @@ mod tests {
         assert_eq!(loaded.public_host(), Some("mesin.tailnet.ts.net"));
         assert_eq!(loaded.connector_url().as_deref(), Some("https://mesin.tailnet.ts.net/mcp"));
         assert_eq!(loaded.token(), Some(token.as_str()));
+    }
+
+    #[test]
+    fn pengaturan_tunnel_tersimpan_dan_file_lama_tetap_terbaca() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut access = RemoteAccess::default();
+        assert!(!access.tunnel() && access.tunnel_generation() == 0 && !access.status().tunnel);
+        access.set_tunnel(true);
+        access.restart_tunnel();
+        access.restart_tunnel();
+        save(tmp.path(), &access).unwrap();
+        let loaded = load(tmp.path()).unwrap();
+        assert!(loaded.tunnel() && loaded.status().tunnel);
+        assert_eq!(loaded.tunnel_generation(), 2);
+
+        // File dari sebelum fitur tunnel: tidak ada kedua kolom itu.
+        std::fs::write(path(tmp.path()), r#"{"enabled":true,"port":7821}"#).unwrap();
+        let old = load(tmp.path()).unwrap();
+        assert!(old.enabled() && !old.tunnel() && old.tunnel_generation() == 0);
     }
 
     #[test]

@@ -155,5 +155,9 @@ Detail lebih lanjut akan ditambahkan mendekati waktu pengerjaan v2 — lihat [ro
 - Pengguna mempercayai GitHub dan Cloudflare sebagai sumber. Hash dari saluran yang sama melindungi dari file rusak atau CDN yang diubah, bukan dari rilis yang disusupi di sumbernya.
 - Dependensi baru di daemon: `sha2`, `flate2`, `tar` (semuanya Rust murni, tanpa kompiler C).
 - Windows ARM memakai build amd64 lewat emulasi karena Cloudflare tidak merilis build ARM untuk Windows.
-- Menjalankan tunnel dari UI (nyalakan, matikan, tangkap alamat) adalah tahap berikutnya dan akan dicatat terpisah bila mengubah keputusan ini.
+- **Tunnel dijalankan daemon, bukan UI.** UI hanya mencatat niat di `remote-access.json` (`tunnel`, dan `tunnel_generation` untuk minta mulai ulang); `tunnel::Runner` di loop daemon menyamakan proses `cloudflared tunnel --no-autoupdate --url http://127.0.0.1:<port>` dengan niat itu, seperti `Supervisor` untuk server MCP. Alasannya: tunnel tetap hidup walau jendela aplikasi ditutup, dan hanya ada satu pemilik proses. Tunnel hanya jalan kalau MCP jarak jauh aktif dan token ada. Keadaan untuk UI ada di `tunnel-state.json`.
+- Alamat `trycloudflare.com` dibaca dari keluaran program lalu ditulis ke `public_host`, dan dihapus lagi saat tunnel berhenti (hanya kalau nilainya masih alamat milik tunnel itu, jadi host buatan user tidak ikut terhapus). Tiap tunnel dinyalakan ulang alamatnya berganti, sehingga konektor di AI harus diedit lagi; ini batas quick tunnel, bukan kekurangan Flow12.
+- Gagal berjalan (jaringan, atau tidak dapat alamat dalam 60 detik) dicatat dengan pesan dan dicoba lagi tiap 15 detik, bukan terus-menerus.
+- Menyalakan tunnel dari UI selalu lewat dialog persetujuan yang menyebut bahwa port terbuka ke internet, bahwa token tetap dibutuhkan, dan bahwa quick tunnel tanpa akun tidak punya jaminan uptime (pernyataan Cloudflare sendiri di keluaran programnya).
+- Tunnel ikut mati bersama daemon yang berhenti dengan wajar. Kalau daemon dimatikan paksa, proses `cloudflared` bisa tertinggal sampai dihentikan manual (alamat lama tetap butuh token); daemon berikutnya membersihkan alamat lama dari `public_host`.
 

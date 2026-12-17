@@ -15,7 +15,7 @@ use flow12d::ipc::{is_unknown_request, send, Request, Response};
 use flow12d::model::Workflow;
 use flow12d::storage::{data_dir, WorkflowStore};
 use flow12d::variables::{Variable, VariableStore};
-use flow12d::{cloudflared, daemon, live_log, mcp, remote, run_log, scheduler, transfer};
+use flow12d::{cloudflared, daemon, live_log, mcp, remote, run_log, scheduler, transfer, tunnel};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -183,11 +183,17 @@ struct RemoteView {
     #[serde(flatten)]
     status: remote::RemoteStatus,
     listening: bool,
+    /// Keadaan tunnel yang dilaporkan daemon (`tunnel-state.json`).
+    tunnel_state: tunnel::TunnelState,
 }
 
-fn remote_view(status: remote::RemoteStatus) -> RemoteView {
+fn remote_view(root: &std::path::Path, status: remote::RemoteStatus) -> RemoteView {
     let listening = status.enabled && remote::is_listening(status.port);
-    RemoteView { status, listening }
+    RemoteView {
+        status,
+        listening,
+        tunnel_state: tunnel::read_state(root),
+    }
 }
 
 fn remote_change(
@@ -198,14 +204,15 @@ fn remote_change(
         change(access)?;
         Ok(access.status())
     })
-    .map(remote_view)
+    .map(|status| remote_view(&root, status))
 }
 
 #[tauri::command]
 async fn remote_status() -> CmdResult<RemoteView> {
     tauri::async_runtime::spawn_blocking(|| {
-        let access = remote::load(&root()?).map_err(|e| e.to_string())?;
-        Ok(remote_view(access.status()))
+        let root = root()?;
+        let access = remote::load(&root).map_err(|e| e.to_string())?;
+        Ok(remote_view(&root, access.status()))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -245,6 +252,25 @@ fn remote_set_workflow(id: Uuid, allowed: bool) -> CmdResult<RemoteView> {
         } else {
             access.deny(id);
         }
+        Ok(())
+    })
+}
+
+/// Menyalakan atau mematikan tunnel cloudflared. Yang menjalankannya daemon;
+/// perintah ini hanya mencatat niat di `remote-access.json`.
+#[tauri::command]
+fn remote_set_tunnel(enabled: bool) -> CmdResult<RemoteView> {
+    remote_change(|access| {
+        access.set_tunnel(enabled);
+        Ok(())
+    })
+}
+
+/// Meminta daemon memulai ulang tunnel (alamat quick tunnel akan berganti).
+#[tauri::command]
+fn remote_restart_tunnel() -> CmdResult<RemoteView> {
+    remote_change(|access| {
+        access.restart_tunnel();
         Ok(())
     })
 }
@@ -644,6 +670,8 @@ fn main() {
             remote_set_workflow,
             remote_token,
             remote_new_token,
+            remote_set_tunnel,
+            remote_restart_tunnel,
             cloudflared_status,
             cloudflared_plan,
             cloudflared_install,

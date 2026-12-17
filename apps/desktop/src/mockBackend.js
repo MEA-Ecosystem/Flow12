@@ -17,7 +17,24 @@ const cfStatus = () => ({
   install_dir: "/home/kudo/.local/share/flow12/bin",
 });
 // Tiruan remote-access.json. Token baru "terlihat" lewat remote_token, seperti aslinya.
-const remote = { enabled: false, port: 7821, public_host: null, token: null, workflows: new Set() };
+const remote = { enabled: false, port: 7821, public_host: null, token: null, workflows: new Set(), tunnel: false };
+// Tiruan tunnel yang dijalankan daemon: menyambung sebentar, lalu "hidup" dengan alamat acak.
+const tun = { phase: "stopped", host: null };
+let tunTimer;
+const stopMockTunnel = () => {
+  clearTimeout(tunTimer);
+  if (tun.host && remote.public_host === tun.host) remote.public_host = null;
+  Object.assign(tun, { phase: "stopped", host: null });
+};
+const startMockTunnel = () => {
+  stopMockTunnel();
+  tun.phase = "starting";
+  tunTimer = setTimeout(() => {
+    tun.phase = "running";
+    tun.host = `mock-${Math.random().toString(36).slice(2, 8)}-fox.trycloudflare.com`;
+    remote.public_host = tun.host;
+  }, 1800);
+};
 const fakeToken = () => "f12_" + (crypto.randomUUID() + crypto.randomUUID()).replaceAll("-", "");
 const remoteView = () => ({
   enabled: remote.enabled,
@@ -26,7 +43,9 @@ const remoteView = () => ({
   connector_url: remote.public_host ? `https://${remote.public_host}/mcp` : null,
   has_token: remote.token !== null,
   workflows: [...remote.workflows],
+  tunnel: remote.tunnel,
   listening: remote.enabled && up,
+  tunnel_state: { phase: tun.phase, ...(tun.host ? { host: tun.host } : {}) },
 });
 // Mock login: tidak ada browser/deep link sungguhan di sini -- "login"
 // langsung sukses supaya tampilan tombol Akun bisa dicoba di browser
@@ -180,6 +199,8 @@ export default async function call(name, args) {
     case "remote_set_enabled":
       if (args.enabled) remote.token ??= fakeToken();
       remote.enabled = args.enabled;
+      if (!args.enabled) stopMockTunnel();
+      else if (remote.tunnel) startMockTunnel();
       return remoteView();
     case "remote_set_port":
       if (!(args.port >= 1024 && args.port <= 65535)) throw "port harus antara 1024 dan 65535";
@@ -193,6 +214,14 @@ export default async function call(name, args) {
     }
     case "remote_set_workflow":
       remote.workflows[args.allowed ? "add" : "delete"](args.id);
+      return remoteView();
+    case "remote_set_tunnel":
+      remote.tunnel = args.enabled;
+      if (args.enabled) startMockTunnel();
+      else stopMockTunnel();
+      return remoteView();
+    case "remote_restart_tunnel":
+      if (remote.tunnel) startMockTunnel();
       return remoteView();
     case "remote_token":
       return remote.token;

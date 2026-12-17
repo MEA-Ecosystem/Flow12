@@ -153,7 +153,7 @@ export default function RemoteMcp({ onError }) {
         )}
       </div>
 
-      <Cloudflared onError={onError} port={view.port} />
+      <Cloudflared onError={onError} view={view} run={run} />
 
       <div className="remote-row">
         <div className="field remote-grow">
