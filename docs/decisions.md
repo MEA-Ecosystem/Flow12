@@ -145,3 +145,15 @@ Detail lebih lanjut akan ditambahkan mendekati waktu pengerjaan v2 — lihat [ro
 - Autentikasi lewat request header di konektor Claude masih beta untuk sebagian organisasi. Kalau tidak tersedia, hanya `authorized` di `mcp_http.rs` yang perlu diganti.
 - Workflow yang berjalan lama menahan satu koneksi sampai selesai; batas waktu tunnel atau klien bisa memutusnya.
 
+## 14. Bantuan memasang cloudflared dari UI: opsional, atas persetujuan, hash wajib cocok
+
+**Keputusan:** keputusan 13 tetap berlaku (Flow12 tidak membundel tunnel dan tidak menjalankannya sendiri), tapi Pengaturan menyediakan bantuan opsional supaya user tidak perlu terminal: mendeteksi `cloudflared` (salinan Flow12, PATH, lokasi pemasangan umum), dan memasangnya atas klik. Sebelum mengunduh, UI menampilkan rencana lengkap (versi, sumber, file, ukuran, folder tujuan, pemeriksaan hash) dan menunggu persetujuan. Unduhan hanya dari rilis resmi `github.com/cloudflare/cloudflared`, disimpan di `<data_dir>/bin/`, dan dipasang hanya kalau SHA256 program cocok dengan catatan rilis; tanpa hash di catatan rilis, pemasangan dibatalkan. Salinan yang sudah ada di komputer tidak disentuh, dan hanya salinan Flow12 yang bisa dihapus dari UI.
+
+**Alasan:** target pengguna adalah pemula; menyuruh membuka terminal dan mengunduh biner dari GitHub adalah hambatan terbesar fitur ini. Pemeriksaan hash dan batas alamat unduhan menjaga agar "klik pasang" tidak berarti "jalankan apa saja dari internet". Detail yang ditemukan lewat uji dengan rilis asli: di catatan rilis, hash Windows dan Linux adalah hash file unduhan, sedangkan hash macOS adalah hash program di dalam arsip `.tgz`, jadi yang diperiksa selalu program yang akan dijalankan. API rilis GitHub tanpa login dibatasi per IP (banyak jaringan seluler berbagi IP), jadi bila gagal dipakai feed Atom rilis yang tidak kena batas itu sebagai cadangan.
+
+**Konsekuensi:**
+- Pengguna mempercayai GitHub dan Cloudflare sebagai sumber. Hash dari saluran yang sama melindungi dari file rusak atau CDN yang diubah, bukan dari rilis yang disusupi di sumbernya.
+- Dependensi baru di daemon: `sha2`, `flate2`, `tar` (semuanya Rust murni, tanpa kompiler C).
+- Windows ARM memakai build amd64 lewat emulasi karena Cloudflare tidak merilis build ARM untuk Windows.
+- Menjalankan tunnel dari UI (nyalakan, matikan, tangkap alamat) adalah tahap berikutnya dan akan dicatat terpisah bila mengubah keputusan ini.
+

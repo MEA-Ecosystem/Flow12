@@ -15,7 +15,7 @@ use flow12d::ipc::{is_unknown_request, send, Request, Response};
 use flow12d::model::Workflow;
 use flow12d::storage::{data_dir, WorkflowStore};
 use flow12d::variables::{Variable, VariableStore};
-use flow12d::{daemon, live_log, mcp, remote, run_log, scheduler, transfer};
+use flow12d::{cloudflared, daemon, live_log, mcp, remote, run_log, scheduler, transfer};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -260,6 +260,49 @@ fn remote_token() -> CmdResult<Option<String>> {
 #[tauri::command]
 fn remote_new_token() -> CmdResult<String> {
     remote::update(&root()?, |access| Ok(access.new_token().to_string()))
+}
+
+#[tauri::command]
+async fn cloudflared_status() -> CmdResult<cloudflared::Status> {
+    tauri::async_runtime::spawn_blocking(|| Ok(cloudflared::status(&root()?)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Rencana pemasangan untuk ditampilkan ke user. Belum mengunduh apa pun.
+#[tauri::command]
+async fn cloudflared_plan() -> CmdResult<cloudflared::InstallPlan> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let platform = cloudflared::Platform::current().ok_or("sistem ini belum didukung")?;
+        cloudflared::fetch_plan(&root()?, platform)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Mengunduh dan memasang versi yang baru saja disetujui user.
+#[tauri::command]
+async fn cloudflared_install(version: String) -> CmdResult<cloudflared::Status> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = root()?;
+        let platform = cloudflared::Platform::current().ok_or("sistem ini belum didukung")?;
+        cloudflared::install(&root, platform, &version)?;
+        Ok(cloudflared::status(&root))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Menghapus hanya salinan yang dipasang Flow12.
+#[tauri::command]
+async fn cloudflared_remove() -> CmdResult<cloudflared::Status> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let root = root()?;
+        cloudflared::remove(&root)?;
+        Ok(cloudflared::status(&root))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -601,6 +644,10 @@ fn main() {
             remote_set_workflow,
             remote_token,
             remote_new_token,
+            cloudflared_status,
+            cloudflared_plan,
+            cloudflared_install,
+            cloudflared_remove,
             start_daemon,
             stop_daemon,
             run_workflow,

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import Cloudflared from "./Cloudflared";
 
 const MASK = "f12_" + "•".repeat(24);
 
@@ -151,6 +152,8 @@ export default function RemoteMcp({ onError }) {
           </button>
         )}
       </div>
+
+      <Cloudflared onError={onError} port={view.port} />
 
       <div className="remote-row">
         <div className="field remote-grow">

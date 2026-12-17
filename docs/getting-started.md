@@ -64,7 +64,7 @@ AI berbasis web menghubungi server dari cloud-nya, bukan dari komputermu, jadi F
 
 1. Buka **Pengaturan**, bagian **MCP jarak jauh**, lalu centang **Aktifkan MCP jarak jauh**. Token dibuat otomatis.
 2. Centang hanya workflow yang boleh dipakai AI. Daftar kosong berarti tidak ada yang bisa diakses.
-3. Pasang tunnel ke port lokal yang tertera (bawaan 7821), misalnya Cloudflare Tunnel atau Tailscale Funnel. Isi **Host publik** dengan alamat dari tunnel itu, maka **URL konektor** muncul.
+3. Siapkan tunnel ke port lokal yang tertera (bawaan 7821). Paling mudah: di bagian **Tunnel (cloudflared)** klik **Pasang cloudflared**, baca rencananya, lalu setujui. Flow12 mengunduh dari rilis resmi Cloudflare dan memeriksa hash-nya. Jalankan perintah yang ditampilkan di terminal, lalu isi **Host publik** dengan alamat `trycloudflare.com` yang muncul, maka **URL konektor** muncul. (Tailscale Funnel atau Cloudflare Tunnel buatanmu sendiri juga bisa; langsung isi Host publik.) Tombol untuk menjalankan tunnel dari aplikasi menyusul.
 4. Di AI, tambahkan konektor kustom dengan URL tersebut dan header `Authorization: Bearer <token>` (tombol **Salin** di samping token).
 
 Status berubah menjadi **Berjalan** begitu daemon menyala; daemon menyesuaikan diri tiap beberapa detik. **Buat ulang** token mematikan token lama, jadi konektor di AI harus dihapus lalu ditambah ulang. Pengaturan yang sama tersedia lewat terminal: `flow12d remote help`.

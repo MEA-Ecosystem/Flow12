@@ -6,6 +6,16 @@ const runs = new Map();
 const variables = new Map(); // name -> { name, is_secret, value? } — tiruan variables.json + keychain
 let up = true;
 let autostart = false;
+// Tiruan cloudflared: belum terpasang sampai "diunduh".
+const cf = { installed: false };
+const cfStatus = () => ({
+  supported: true,
+  installed: cf.installed,
+  managed: cf.installed,
+  path: cf.installed ? "/home/kudo/.local/share/flow12/bin/cloudflared" : null,
+  version: cf.installed ? "2026.12.1" : null,
+  install_dir: "/home/kudo/.local/share/flow12/bin",
+});
 // Tiruan remote-access.json. Token baru "terlihat" lewat remote_token, seperti aslinya.
 const remote = { enabled: false, port: 7821, public_host: null, token: null, workflows: new Set() };
 const fakeToken = () => "f12_" + (crypto.randomUUID() + crypto.randomUUID()).replaceAll("-", "");
@@ -145,6 +155,26 @@ export default async function call(name, args) {
       return null;
     case "mcp_config":
       return JSON.stringify({ mcpServers: { flow12: { command: "flow12-desktop", args: ["--mcp"] } } }, null, 2);
+    case "cloudflared_status":
+      return cfStatus();
+    case "cloudflared_plan":
+      await sleep(600);
+      return {
+        version: "2026.12.1",
+        asset: "cloudflared-linux-amd64",
+        url: "https://github.com/cloudflare/cloudflared/releases/download/2026.12.1/cloudflared-linux-amd64",
+        size: 40695836,
+        sha256: "0b11d07d65a43a66da5f9a883a8defe8aa5da0d69b4cfcf461601cd32cbf7657",
+        dest: "/home/kudo/.local/share/flow12/bin/cloudflared",
+        source: "github.com/cloudflare/cloudflared",
+      };
+    case "cloudflared_install":
+      await sleep(1500);
+      cf.installed = true;
+      return cfStatus();
+    case "cloudflared_remove":
+      cf.installed = false;
+      return cfStatus();
     case "remote_status":
       return remoteView();
     case "remote_set_enabled":

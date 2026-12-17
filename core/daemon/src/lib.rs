@@ -6,6 +6,7 @@
 
 pub mod alert;
 pub mod auth;
+pub mod cloudflared;
 pub mod daemon;
 pub mod executor;
 pub mod http;
