@@ -6,6 +6,18 @@ const runs = new Map();
 const variables = new Map(); // name -> { name, is_secret, value? } — tiruan variables.json + keychain
 let up = true;
 let autostart = false;
+// Tiruan remote-access.json. Token baru "terlihat" lewat remote_token, seperti aslinya.
+const remote = { enabled: false, port: 7821, public_host: null, token: null, workflows: new Set() };
+const fakeToken = () => "f12_" + (crypto.randomUUID() + crypto.randomUUID()).replaceAll("-", "");
+const remoteView = () => ({
+  enabled: remote.enabled,
+  port: remote.port,
+  public_host: remote.public_host,
+  connector_url: remote.public_host ? `https://${remote.public_host}/mcp` : null,
+  has_token: remote.token !== null,
+  workflows: [...remote.workflows],
+  listening: remote.enabled && up,
+});
 // Mock login: tidak ada browser/deep link sungguhan di sini -- "login"
 // langsung sukses supaya tampilan tombol Akun bisa dicoba di browser
 // biasa. `profile` sengaja diisi BELAKANGAN (lihat open_login) untuk
@@ -133,6 +145,30 @@ export default async function call(name, args) {
       return null;
     case "mcp_config":
       return JSON.stringify({ mcpServers: { flow12: { command: "flow12-desktop", args: ["--mcp"] } } }, null, 2);
+    case "remote_status":
+      return remoteView();
+    case "remote_set_enabled":
+      if (args.enabled) remote.token ??= fakeToken();
+      remote.enabled = args.enabled;
+      return remoteView();
+    case "remote_set_port":
+      if (!(args.port >= 1024 && args.port <= 65535)) throw "port harus antara 1024 dan 65535";
+      remote.port = args.port;
+      return remoteView();
+    case "remote_set_host": {
+      const host = args.host.trim().toLowerCase().replace(/^https:\/\//, "").split("/")[0];
+      if (host && !/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{1,5})?$/.test(host)) throw "nama host tidak valid";
+      remote.public_host = host || null;
+      return remoteView();
+    }
+    case "remote_set_workflow":
+      remote.workflows[args.allowed ? "add" : "delete"](args.id);
+      return remoteView();
+    case "remote_token":
+      return remote.token;
+    case "remote_new_token":
+      remote.token = fakeToken();
+      return remote.token;
     case "daemon_running":
       return up;
     case "start_daemon":

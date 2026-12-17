@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import { AlertSettings } from "./Alerts";
+import RemoteMcp from "./RemoteMcp";
 
 export default function Settings({ onClose, onError, onCopyMcp, confirmDaemon = false, onConfirmDaemon = () => {} }) {
   const [autostart, setAutostart] = useState(null); // null = belum diketahui
@@ -68,6 +69,10 @@ export default function Settings({ onClose, onError, onCopyMcp, confirmDaemon = 
           <button className="btn btn-small" onClick={onCopyMcp}>
             Salin konfigurasi MCP
           </button>
+        </section>
+        <section>
+          <h2>MCP jarak jauh (AI berbasis web)</h2>
+          <RemoteMcp onError={onError} />
         </section>
       </div>
     </div>

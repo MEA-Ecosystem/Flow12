@@ -31,7 +31,7 @@ Flow12 bisa diekspos sebagai **MCP (Model Context Protocol) server**, sehingga A
 - [x] Melihat daftar workflow yang ada
 - [x] Menjalankan workflow aktif atas permintaan user lewat chat, dan melihat riwayatnya
 - [x] Terhubung lewat stdio (aplikasi AI di komputer yang sama)
-- [ ] Terhubung dari AI berbasis web lewat HTTP (opsional, perlu URL publik dan autentikasi)
+- [x] Terhubung dari AI berbasis web lewat HTTP (opsional, mati secara bawaan, lewat tunnel buatan user dan token; diatur di Pengaturan atau `flow12d remote`)
 - [ ] (Jangka panjang) Membantu menyusun workflow baru dari deskripsi bahasa natural
 
 Catatan penting: Flow12 **tidak** menyediakan model AI sendiri. Pendekatannya adalah membuat Flow12 bisa "dipanggil" oleh AI assistant pilihan user sendiri. Lihat alasan di [decisions.md](decisions.md#5-fitur-ai-agent-v2-lewat-mcp-bukan-model-ai-bawaan).

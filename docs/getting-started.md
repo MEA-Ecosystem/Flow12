@@ -58,7 +58,18 @@ Aplikasi AI yang mendukung server MCP lokal (misalnya Claude Desktop) bisa melih
 
 Hanya workflow **aktif** yang bisa dijalankan AI. Output workflow yang dijalankan ikut terkirim ke layanan AI tersebut, jadi perhatikan kalau isinya rahasia.
 
-AI berbasis web (claude.ai, ChatGPT) belum bisa terhubung: mereka butuh server MCP dengan URL publik.
+### AI berbasis web (claude.ai dan sejenisnya)
+
+AI berbasis web menghubungi server dari cloud-nya, bukan dari komputermu, jadi Flow12 perlu terjangkau dari internet. Fitur ini mati secara bawaan dan memakai tunnel yang kamu pasang sendiri.
+
+1. Buka **Pengaturan**, bagian **MCP jarak jauh**, lalu centang **Aktifkan MCP jarak jauh**. Token dibuat otomatis.
+2. Centang hanya workflow yang boleh dipakai AI. Daftar kosong berarti tidak ada yang bisa diakses.
+3. Pasang tunnel ke port lokal yang tertera (bawaan 7821), misalnya Cloudflare Tunnel atau Tailscale Funnel. Isi **Host publik** dengan alamat dari tunnel itu, maka **URL konektor** muncul.
+4. Di AI, tambahkan konektor kustom dengan URL tersebut dan header `Authorization: Bearer <token>` (tombol **Salin** di samping token).
+
+Status berubah menjadi **Berjalan** begitu daemon menyala; daemon menyesuaikan diri tiap beberapa detik. **Buat ulang** token mematikan token lama, jadi konektor di AI harus dihapus lalu ditambah ulang. Pengaturan yang sama tersedia lewat terminal: `flow12d remote help`.
+
+Siapa pun yang memegang URL dan token bisa menjalankan workflow yang kamu centang di komputermu. Jangan bagikan token, dan centang seperlunya.
 
 ## Peringatan saat workflow gagal
 

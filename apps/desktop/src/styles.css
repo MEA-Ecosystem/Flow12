@@ -720,6 +720,20 @@ body.resizing { cursor: ns-resize; user-select: none; }
 .settings-check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 /* Menimpa gaya input teks global (lebar penuh, tinggi 40px). */
 .settings-check input { flex: none; width: 16px; height: 16px; margin: 0; padding: 0; accent-color: var(--c-accent); box-shadow: none; }
+.remote-mcp { display: grid; gap: 14px; }
+.remote-state { display: flex; align-items: center; gap: 8px; margin-top: -4px; font-size: 12.5px; color: var(--c-text-secondary); }
+.remote-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c-text-muted); }
+.remote-state-on .remote-dot { background: #2fbf71; }
+.remote-state-wait .remote-dot { background: #e0a526; }
+.remote-row { display: flex; align-items: flex-end; gap: 10px; }
+.remote-grow { flex: 1; min-width: 0; }
+.remote-port { width: 110px; }
+.remote-secret { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.remote-value { flex: 1 1 220px; min-width: 0; padding: 6px 10px; overflow-wrap: anywhere; font-size: 12px; background: var(--c-bg); border: 1px solid var(--c-border); border-radius: 9px; }
+.remote-confirm { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 6px; font-size: 12.5px; }
+.remote-confirm span { flex: 1 1 240px; }
+.remote-workflows { display: grid; gap: 8px; max-height: 220px; overflow-y: auto; }
+.remote-note { font-size: 12px; font-style: normal; color: var(--c-text-muted); }
 .alert-settings { display: grid; gap: 8px; justify-items: start; }
 .alert-settings label { justify-self: stretch; }
 

@@ -17,6 +17,7 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 - Memperbaiki ukuran kotak centang "Ikuti terbaru" di log langsung
 
 ### Ditambahkan
+- Pengaturan **MCP jarak jauh** di halaman Pengaturan: saklar aktif, port, host publik dari tunnel, URL konektor yang bisa disalin, token (disembunyikan, ada tombol tampilkan, salin, dan buat ulang), dan daftar centang workflow yang boleh dipakai AI. Perubahan ditulis ke `remote-access.json` dan daemon menyesuaikan servernya sendiri, jadi tidak ada IPC baru dan pengaturan bisa diubah saat daemon mati. Status menunjukkan apakah server benar-benar sedang melayani port itu; token tidak pernah ikut dalam status
 - Eksekusi multi-thread: node **Ulangi tiap item** (ForEach, satu jalur untuk tiap item, bisa 1 sampai 16 item sekaligus) dan **Jalankan bersamaan** (Parallel, beberapa jalur sekaligus lalu digabung jadi array JSON)
 - Node **Pilih jalur** (Switch, bercabang ke banyak jalur menurut sebuah nilai) dan **Tunggu** (Delay)
 - Editor: kartu node mendukung banyak jalur keluar; sambungan yang membuat dua jalur berjalan berbagi node ditolak sejak awal

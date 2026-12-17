@@ -152,6 +152,30 @@ impl RemoteAccess {
     pub fn ids(&self) -> impl Iterator<Item = Uuid> + '_ {
         self.workflows.iter().copied()
     }
+
+    /// Ringkasan untuk UI. Token sengaja tidak ikut: UI memintanya terpisah,
+    /// hanya saat user menekan tombol tampilkan atau salin.
+    pub fn status(&self) -> RemoteStatus {
+        RemoteStatus {
+            enabled: self.enabled,
+            port: self.port,
+            public_host: self.public_host.clone(),
+            connector_url: self.connector_url(),
+            has_token: self.token.is_some(),
+            workflows: self.workflows.iter().copied().collect(),
+        }
+    }
+}
+
+/// Pengaturan akses jarak jauh untuk ditampilkan di UI (tanpa token).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RemoteStatus {
+    pub enabled: bool,
+    pub port: u16,
+    pub public_host: Option<String>,
+    pub connector_url: Option<String>,
+    pub has_token: bool,
+    pub workflows: Vec<Uuid>,
 }
 
 /// `f12_` + dua UUID v4 tanpa tanda hubung: 244 bit acak dari RNG sistem operasi.
@@ -194,6 +218,29 @@ pub fn normalize_public_host(input: &str) -> Result<String, String> {
         return Err("nama host tidak valid".into());
     }
     Ok(if port == Some("443") { name.to_string() } else { host.to_string() })
+}
+
+/// Baca, ubah, simpan: dipakai UI desktop. Daemon membaca ulang file ini
+/// tiap beberapa detik, jadi perubahan berlaku tanpa IPC dan tanpa daemon
+/// harus menyala saat pengaturan diubah. Kalau `change` gagal, tidak ada
+/// yang ditulis.
+pub fn update<T>(
+    root: &Path,
+    change: impl FnOnce(&mut RemoteAccess) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut access = load(root).map_err(|e| e.to_string())?;
+    let out = change(&mut access)?;
+    save(root, &access).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// Apakah ada yang mendengarkan di port lokal itu (artinya server MCP
+/// jarak jauh sedang berjalan). Koneksi kosong ditutup server tanpa balasan.
+pub fn is_listening(port: u16) -> bool {
+    use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+    use std::time::Duration;
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
 }
 
 fn path(root: &Path) -> PathBuf {
@@ -328,6 +375,60 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(path(tmp.path()), "{ rusak").unwrap();
         assert!(matches!(load(tmp.path()), Err(RemoteError::Parse { .. })));
+    }
+
+    #[test]
+    fn status_tidak_memuat_token_tapi_tahu_ada_tidaknya() {
+        let mut access = RemoteAccess::default();
+        assert!(!access.status().has_token);
+        let token = access.ensure_token().to_string();
+        let id = Uuid::new_v4();
+        access.allow(id);
+        access.set_public_host(Some("a.ts.net")).unwrap();
+        let status = access.status();
+        assert!(status.has_token && !status.enabled);
+        assert_eq!(status.workflows, vec![id]);
+        assert_eq!(status.connector_url.as_deref(), Some("https://a.ts.net/mcp"));
+        let json = serde_json::to_string(&status).unwrap();
+        assert!(!json.contains(&token) && !json.contains("token\":\""), "{json}");
+    }
+
+    #[test]
+    fn update_menyimpan_perubahan_dan_membatalkan_kalau_gagal() {
+        let tmp = tempfile::tempdir().unwrap();
+        update(tmp.path(), |a| {
+            a.set_enabled(true);
+            a.set_port(9100)
+        })
+        .unwrap();
+        let loaded = load(tmp.path()).unwrap();
+        assert!(loaded.enabled() && loaded.port() == 9100);
+
+        // Port ditolak: perubahan lain di blok yang sama tidak ikut tertulis.
+        let err = update(tmp.path(), |a| {
+            a.set_enabled(false);
+            a.set_port(80)
+        })
+        .unwrap_err();
+        assert!(err.contains("1024"), "{err}");
+        assert!(load(tmp.path()).unwrap().enabled());
+    }
+
+    #[test]
+    fn update_menolak_file_rusak_tanpa_menimpanya() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(path(tmp.path()), "{ rusak").unwrap();
+        assert!(update(tmp.path(), |a| Ok(a.set_enabled(true))).is_err());
+        assert_eq!(std::fs::read_to_string(path(tmp.path())).unwrap(), "{ rusak");
+    }
+
+    #[test]
+    fn port_yang_tidak_didengarkan_dilaporkan_mati() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(is_listening(port));
+        drop(listener);
+        assert!(!is_listening(port));
     }
 
     #[cfg(unix)]

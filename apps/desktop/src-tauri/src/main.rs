@@ -15,7 +15,7 @@ use flow12d::ipc::{is_unknown_request, send, Request, Response};
 use flow12d::model::Workflow;
 use flow12d::storage::{data_dir, WorkflowStore};
 use flow12d::variables::{Variable, VariableStore};
-use flow12d::{daemon, live_log, mcp, run_log, scheduler, transfer};
+use flow12d::{daemon, live_log, mcp, remote, run_log, scheduler, transfer};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -173,6 +173,93 @@ fn mcp_config() -> CmdResult<String> {
         "mcpServers": { "flow12": { "command": exe, "args": ["--mcp"] } }
     });
     serde_json::to_string_pretty(&config).map_err(|e| e.to_string())
+}
+
+/// Pengaturan MCP jarak jauh untuk halaman Pengaturan. `listening` berarti
+/// daemon sudah benar-benar melayani port itu (daemon menyesuaikan diri
+/// dengan `remote-access.json` tiap beberapa detik). Token tidak ikut.
+#[derive(serde::Serialize)]
+struct RemoteView {
+    #[serde(flatten)]
+    status: remote::RemoteStatus,
+    listening: bool,
+}
+
+fn remote_view(status: remote::RemoteStatus) -> RemoteView {
+    let listening = status.enabled && remote::is_listening(status.port);
+    RemoteView { status, listening }
+}
+
+fn remote_change(
+    change: impl FnOnce(&mut remote::RemoteAccess) -> Result<(), String>,
+) -> CmdResult<RemoteView> {
+    let root = root()?;
+    remote::update(&root, |access| {
+        change(access)?;
+        Ok(access.status())
+    })
+    .map(remote_view)
+}
+
+#[tauri::command]
+async fn remote_status() -> CmdResult<RemoteView> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let access = remote::load(&root()?).map_err(|e| e.to_string())?;
+        Ok(remote_view(access.status()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Menyalakan membuat token kalau belum ada: server menolak jalan tanpa token.
+#[tauri::command]
+fn remote_set_enabled(enabled: bool) -> CmdResult<RemoteView> {
+    remote_change(|access| {
+        if enabled {
+            access.ensure_token();
+        }
+        access.set_enabled(enabled);
+        Ok(())
+    })
+}
+
+#[tauri::command]
+fn remote_set_port(port: u16) -> CmdResult<RemoteView> {
+    remote_change(|access| access.set_port(port))
+}
+
+/// Teks kosong menghapus host publik.
+#[tauri::command]
+fn remote_set_host(host: String) -> CmdResult<RemoteView> {
+    remote_change(|access| {
+        let host = host.trim();
+        access.set_public_host((!host.is_empty()).then_some(host))
+    })
+}
+
+#[tauri::command]
+fn remote_set_workflow(id: Uuid, allowed: bool) -> CmdResult<RemoteView> {
+    remote_change(|access| {
+        if allowed {
+            access.allow(id);
+        } else {
+            access.deny(id);
+        }
+        Ok(())
+    })
+}
+
+/// Token hanya keluar lewat perintah ini, saat user menekan tampilkan atau salin.
+#[tauri::command]
+fn remote_token() -> CmdResult<Option<String>> {
+    let access = remote::load(&root()?).map_err(|e| e.to_string())?;
+    Ok(access.token().map(str::to_string))
+}
+
+/// Mengganti token: konektor di sisi AI harus dihapus lalu ditambah ulang.
+#[tauri::command]
+fn remote_new_token() -> CmdResult<String> {
+    remote::update(&root()?, |access| Ok(access.new_token().to_string()))
 }
 
 #[tauri::command]
@@ -507,6 +594,13 @@ fn main() {
             autostart_enabled,
             set_autostart,
             mcp_config,
+            remote_status,
+            remote_set_enabled,
+            remote_set_port,
+            remote_set_host,
+            remote_set_workflow,
+            remote_token,
+            remote_new_token,
             start_daemon,
             stop_daemon,
             run_workflow,
