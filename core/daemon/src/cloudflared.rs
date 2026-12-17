@@ -123,10 +123,10 @@ pub struct InstallPlan {
 pub fn checksum_for(body: &str, asset: &str) -> Option<String> {
     body.lines().find_map(|line| {
         line.match_indices(asset).find_map(|(at, _)| {
-            let before_ok = line[..at].chars().next_back().map_or(true, |c| !is_name_char(c));
+            let before_ok = line[..at].chars().next_back().is_none_or(|c| !is_name_char(c));
             let rest = line[at + asset.len()..].strip_prefix(':')?.trim_start();
             let hash = rest.get(..64)?;
-            let after_ok = rest[64..].chars().next().map_or(true, |c| !c.is_ascii_alphanumeric());
+            let after_ok = rest[64..].chars().next().is_none_or(|c| !c.is_ascii_alphanumeric());
             (before_ok && after_ok && hash.bytes().all(|b| b.is_ascii_hexdigit()))
                 .then(|| hash.to_ascii_lowercase())
         })

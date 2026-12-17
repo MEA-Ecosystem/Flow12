@@ -418,7 +418,11 @@ mod tests {
     fn update_menolak_file_rusak_tanpa_menimpanya() {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(path(tmp.path()), "{ rusak").unwrap();
-        assert!(update(tmp.path(), |a| Ok(a.set_enabled(true))).is_err());
+        assert!(update(tmp.path(), |a| {
+            a.set_enabled(true);
+            Ok(())
+        })
+        .is_err());
         assert_eq!(std::fs::read_to_string(path(tmp.path())).unwrap(), "{ rusak");
     }
 
