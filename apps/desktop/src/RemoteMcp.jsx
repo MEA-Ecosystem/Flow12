@@ -4,6 +4,24 @@ import Cloudflared from "./Cloudflared";
 
 const MASK = "f12_" + "•".repeat(24);
 
+const MODES = [
+  {
+    id: "try",
+    title: "Coba cepat",
+    text: "Tanpa akun. Alamat berganti tiap tunnel dinyalakan ulang, jadi konektor di AI perlu diperbarui.",
+  },
+  {
+    id: "normal",
+    title: "Normal",
+    text: "Pakai akun Cloudflare atau Tailscale milikmu. Alamatnya tetap, cukup dipasang sekali di AI.",
+  },
+];
+
+const PROVIDERS = [
+  { id: "cloudflare", title: "Cloudflare", text: "Tunnel bernama dengan alamatmu sendiri. Butuh akun Cloudflare." },
+  { id: "tailscale", title: "Tailscale", text: "Alamat tetap *.ts.net lewat Funnel. Butuh akun Tailscale." },
+];
+
 /** Salin ke clipboard, lalu tampilkan "Tersalin" sebentar di tombolnya. */
 function useCopied() {
   const [copied, setCopied] = useState(null);
@@ -117,9 +135,8 @@ export default function RemoteMcp({ onError }) {
   return (
     <div className="remote-mcp">
       <p className="field-hint">
-        Untuk AI berbasis web (mis. konektor kustom Claude). Flow12 melayani di komputer ini saja; kamu memasang
-        tunnel sendiri (Cloudflare Tunnel, Tailscale Funnel, dll.) ke port di bawah. Siapa pun yang punya URL dan
-        token bisa menjalankan workflow yang kamu centang.
+        Untuk AI berbasis web (mis. konektor kustom Claude). Flow12 melayani di komputer ini saja dan dijangkau lewat
+        tunnel; pilih caranya di bawah. Siapa pun yang punya URL dan token bisa menjalankan workflow yang kamu centang.
       </p>
 
       <label className="settings-check">
@@ -153,11 +170,55 @@ export default function RemoteMcp({ onError }) {
         )}
       </div>
 
-      <Cloudflared onError={onError} view={view} run={run} />
+      <div className="field">
+        <label className="field-label">Cara terhubung</label>
+        <div className="remote-choices" role="radiogroup" aria-label="Cara terhubung">
+          {MODES.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              role="radio"
+              aria-checked={view.mode === m.id}
+              className={`remote-choice${view.mode === m.id ? " is-active" : ""}`}
+              onClick={() => view.mode !== m.id && run(api.remote_set_mode({ mode: m.id }))}
+            >
+              <strong>{m.title}</strong>
+              <span>{m.text}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {view.mode === "try" ? (
+        <Cloudflared onError={onError} view={view} run={run} />
+      ) : (
+        <div className="field">
+          <label className="field-label">Penyedia tunnel</label>
+          <div className="remote-choices" role="radiogroup" aria-label="Penyedia tunnel">
+            {PROVIDERS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                role="radio"
+                aria-checked={view.provider === p.id}
+                className={`remote-choice${view.provider === p.id ? " is-active" : ""}`}
+                onClick={() => view.provider !== p.id && run(api.remote_set_provider({ provider: p.id }))}
+              >
+                <strong>{p.title}</strong>
+                <span>{p.text}</span>
+              </button>
+            ))}
+          </div>
+          <small className="field-hint">
+            Pasang dan nyalakan tunnel ini langsung dari Flow12 menyusul di pembaruan berikutnya. Sementara itu, kalau
+            tunnelnya sudah kamu siapkan sendiri ke port di atas, isi Host publik di bawah.
+          </small>
+        </div>
+      )}
 
       <div className="remote-row">
         <div className="field remote-grow">
-          <label className="field-label">Host publik dari tunnel</label>
+          <label className="field-label">{view.mode === "try" ? "Host publik (terisi otomatis oleh tunnel)" : "Host publik dari tunnel"}</label>
           <input
             className="mono"
             placeholder="mesin.tailnet.ts.net"

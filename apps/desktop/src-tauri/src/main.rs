@@ -275,6 +275,25 @@ fn remote_restart_tunnel() -> CmdResult<RemoteView> {
     })
 }
 
+/// Memilih cara menjangkau server: `try` (quick tunnel tanpa akun) atau `normal`
+/// (tunnel milik akun user). Pindah ke `normal` menghentikan quick tunnel oleh daemon.
+#[tauri::command]
+fn remote_set_mode(mode: remote::Mode) -> CmdResult<RemoteView> {
+    remote_change(|access| {
+        access.set_mode(mode);
+        Ok(())
+    })
+}
+
+/// Penyedia tunnel untuk mode `normal` (Cloudflare atau Tailscale).
+#[tauri::command]
+fn remote_set_provider(provider: remote::Provider) -> CmdResult<RemoteView> {
+    remote_change(|access| {
+        access.set_provider(provider);
+        Ok(())
+    })
+}
+
 /// Token hanya keluar lewat perintah ini, saat user menekan tampilkan atau salin.
 #[tauri::command]
 fn remote_token() -> CmdResult<Option<String>> {
@@ -672,6 +691,8 @@ fn main() {
             remote_new_token,
             remote_set_tunnel,
             remote_restart_tunnel,
+            remote_set_mode,
+            remote_set_provider,
             cloudflared_status,
             cloudflared_plan,
             cloudflared_install,

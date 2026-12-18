@@ -739,6 +739,12 @@ body.resizing { cursor: ns-resize; user-select: none; }
 .remote-box dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; }
 .remote-box dt { color: var(--c-text-muted); }
 .remote-box dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.remote-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+.remote-choice { display: grid; gap: 4px; padding: 10px 12px; text-align: left; font: inherit; color: var(--c-text-primary); background: var(--c-bg); border: 1px solid var(--c-border); border-radius: 12px; cursor: pointer; }
+.remote-choice strong { font-size: 13px; }
+.remote-choice span { font-size: 12px; color: var(--c-text-muted); }
+.remote-choice:hover { border-color: var(--c-border-strong); }
+.remote-choice.is-active { border-color: var(--c-accent); }
 .remote-note { font-size: 12px; font-style: normal; color: var(--c-text-muted); }
 .alert-settings { display: grid; gap: 8px; justify-items: start; }
 .alert-settings label { justify-self: stretch; }

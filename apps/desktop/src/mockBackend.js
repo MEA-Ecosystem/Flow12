@@ -17,7 +17,7 @@ const cfStatus = () => ({
   install_dir: "/home/kudo/.local/share/flow12/bin",
 });
 // Tiruan remote-access.json. Token baru "terlihat" lewat remote_token, seperti aslinya.
-const remote = { enabled: false, port: 7821, public_host: null, token: null, workflows: new Set(), tunnel: false };
+const remote = { enabled: false, port: 7821, public_host: null, token: null, workflows: new Set(), tunnel: false, mode: "try", provider: "cloudflare" };
 // Tiruan tunnel yang dijalankan daemon: menyambung sebentar, lalu "hidup" dengan alamat acak.
 const tun = { phase: "stopped", host: null };
 let tunTimer;
@@ -44,6 +44,8 @@ const remoteView = () => ({
   has_token: remote.token !== null,
   workflows: [...remote.workflows],
   tunnel: remote.tunnel,
+  mode: remote.mode,
+  provider: remote.provider,
   listening: remote.enabled && up,
   tunnel_state: { phase: tun.phase, ...(tun.host ? { host: tun.host } : {}) },
 });
@@ -222,6 +224,14 @@ export default async function call(name, args) {
       return remoteView();
     case "remote_restart_tunnel":
       if (remote.tunnel) startMockTunnel();
+      return remoteView();
+    case "remote_set_mode":
+      remote.mode = args.mode;
+      if (args.mode === "normal") stopMockTunnel();
+      else if (remote.tunnel && remote.enabled) startMockTunnel();
+      return remoteView();
+    case "remote_set_provider":
+      remote.provider = args.provider;
       return remoteView();
     case "remote_token":
       return remote.token;

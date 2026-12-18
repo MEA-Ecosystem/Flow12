@@ -206,7 +206,11 @@ impl Runner {
             }
         };
         // Sama seperti server MCP: tanpa token atau saat MCP mati, tidak ada tunnel.
-        let wanted = config.enabled() && config.token().is_some() && config.tunnel();
+        // Quick tunnel hanya untuk mode try; mode normal memakai tunnel milik akun user.
+        let wanted = config.enabled()
+            && config.token().is_some()
+            && config.tunnel()
+            && config.mode() == remote::Mode::Try;
 
         let outdated = self
             .active
@@ -495,6 +499,27 @@ exec sleep 60"#;
             assert_eq!(read_state(tmp.path()), TunnelState::default());
             assert_eq!(remote::load(tmp.path()).unwrap().public_host(), None);
             assert!(!alive(&pid), "proses harus mati");
+        }
+
+        #[test]
+        fn pindah_ke_mode_normal_menghentikan_quick_tunnel_dan_menghapus_alamatnya() {
+            let tmp = tempfile::tempdir().unwrap();
+            let script = fake_cloudflared(tmp.path(), WORKS);
+            configure(tmp.path(), |_| {});
+            let mut runner = Runner::new(tmp.path());
+            tick_until(&mut runner, tmp.path(), "berjalan", |s| s.phase == Phase::Running);
+            let pid = pid_of(&script);
+
+            change(tmp.path(), |a| a.set_mode(remote::Mode::Normal));
+            runner.tick();
+            assert_eq!(read_state(tmp.path()), TunnelState::default());
+            assert_eq!(remote::load(tmp.path()).unwrap().public_host(), None);
+            assert!(!alive(&pid), "quick tunnel harus mati");
+            assert!(remote::load(tmp.path()).unwrap().tunnel(), "niat user tidak diubah");
+
+            // Kembali ke try: tunnel menyala lagi dengan alamat baru.
+            change(tmp.path(), |a| a.set_mode(remote::Mode::Try));
+            tick_until(&mut runner, tmp.path(), "menyala lagi", |s| s.phase == Phase::Running);
         }
 
         #[test]

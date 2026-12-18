@@ -44,6 +44,29 @@ pub enum RemoteError {
     },
 }
 
+/// Cara MCP jarak jauh dijangkau dari internet.
+///
+/// - `Try`: quick tunnel cloudflared, tanpa akun; alamatnya berganti tiap tunnel dinyalakan.
+/// - `Normal`: tunnel milik akun user (Cloudflare atau Tailscale); alamatnya tetap.
+///
+/// Mode "server" (lewat server MEA Ecosystem) belum ada.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    #[default]
+    Try,
+    Normal,
+}
+
+/// Penyedia tunnel untuk mode `Normal`. Tidak berpengaruh di mode `Try`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Provider {
+    #[default]
+    Cloudflare,
+    Tailscale,
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteAccess {
     #[serde(default)]
@@ -62,6 +85,12 @@ pub struct RemoteAccess {
     /// Dinaikkan UI untuk meminta tunnel dimulai ulang; daemon membandingkannya tiap putaran.
     #[serde(default)]
     tunnel_generation: u64,
+    /// Cara menjangkau server dari internet. File lama tanpa kolom ini dianggap `try`.
+    #[serde(default)]
+    mode: Mode,
+    /// Penyedia tunnel untuk mode `normal`.
+    #[serde(default)]
+    provider: Provider,
 }
 
 impl Default for RemoteAccess {
@@ -74,6 +103,8 @@ impl Default for RemoteAccess {
             workflows: BTreeSet::new(),
             tunnel: false,
             tunnel_generation: 0,
+            mode: Mode::Try,
+            provider: Provider::Cloudflare,
         }
     }
 }
@@ -88,6 +119,8 @@ impl fmt::Debug for RemoteAccess {
             .field("token", &self.token.as_ref().map(|_| "<tersembunyi>"))
             .field("workflows", &self.workflows)
             .field("tunnel", &self.tunnel)
+            .field("mode", &self.mode)
+            .field("provider", &self.provider)
             .finish()
     }
 }
@@ -99,6 +132,24 @@ impl RemoteAccess {
 
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// Berpindah mode tidak menyentuh host publik; tunnel quick yang sedang
+    /// jalan dihentikan daemon sendiri (dan alamat miliknya dihapus).
+    pub fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+    }
+
+    pub fn provider(&self) -> Provider {
+        self.provider
+    }
+
+    pub fn set_provider(&mut self, provider: Provider) {
+        self.provider = provider;
     }
 
     pub fn tunnel(&self) -> bool {
@@ -190,6 +241,8 @@ impl RemoteAccess {
             has_token: self.token.is_some(),
             workflows: self.workflows.iter().copied().collect(),
             tunnel: self.tunnel,
+            mode: self.mode,
+            provider: self.provider,
         }
     }
 }
@@ -204,6 +257,8 @@ pub struct RemoteStatus {
     pub has_token: bool,
     pub workflows: Vec<Uuid>,
     pub tunnel: bool,
+    pub mode: Mode,
+    pub provider: Provider,
 }
 
 /// `f12_` + dua UUID v4 tanpa tanda hubung: 244 bit acak dari RNG sistem operasi.
@@ -385,6 +440,41 @@ mod tests {
         std::fs::write(path(tmp.path()), r#"{"enabled":true,"port":7821}"#).unwrap();
         let old = load(tmp.path()).unwrap();
         assert!(old.enabled() && !old.tunnel() && old.tunnel_generation() == 0);
+    }
+
+    #[test]
+    fn mode_bawaan_try_dan_file_lama_tanpa_kolom_mode_tetap_terbaca() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fresh = RemoteAccess::default();
+        assert_eq!((fresh.mode(), fresh.provider()), (Mode::Try, Provider::Cloudflare));
+
+        std::fs::write(path(tmp.path()), r#"{"enabled":true,"port":7821,"tunnel":true}"#).unwrap();
+        let old = load(tmp.path()).unwrap();
+        assert_eq!((old.mode(), old.provider()), (Mode::Try, Provider::Cloudflare));
+        assert!(old.tunnel(), "pengaturan lama tidak berubah");
+    }
+
+    #[test]
+    fn mode_dan_provider_tersimpan_dan_muncul_di_status() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut access = RemoteAccess::default();
+        access.set_mode(Mode::Normal);
+        access.set_provider(Provider::Tailscale);
+        save(tmp.path(), &access).unwrap();
+
+        let text = std::fs::read_to_string(path(tmp.path())).unwrap();
+        assert!(text.contains(r#""mode": "normal""#) && text.contains(r#""provider": "tailscale""#), "{text}");
+        let loaded = load(tmp.path()).unwrap();
+        assert_eq!((loaded.mode(), loaded.provider()), (Mode::Normal, Provider::Tailscale));
+        let json = serde_json::to_value(loaded.status()).unwrap();
+        assert_eq!((json["mode"].as_str(), json["provider"].as_str()), (Some("normal"), Some("tailscale")));
+    }
+
+    #[test]
+    fn mode_tidak_dikenal_adalah_error_bukan_diam_diam_try() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(path(tmp.path()), r#"{"mode":"server"}"#).unwrap();
+        assert!(matches!(load(tmp.path()), Err(RemoteError::Parse { .. })));
     }
 
     #[test]

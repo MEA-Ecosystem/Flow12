@@ -161,3 +161,14 @@ Detail lebih lanjut akan ditambahkan mendekati waktu pengerjaan v2 — lihat [ro
 - Menyalakan tunnel dari UI selalu lewat dialog persetujuan yang menyebut bahwa port terbuka ke internet, bahwa token tetap dibutuhkan, dan bahwa quick tunnel tanpa akun tidak punya jaminan uptime (pernyataan Cloudflare sendiri di keluaran programnya).
 - Tunnel ikut mati bersama daemon yang berhenti dengan wajar. Kalau daemon dimatikan paksa, proses `cloudflared` bisa tertinggal sampai dihentikan manual (alamat lama tetap butuh token); daemon berikutnya membersihkan alamat lama dari `public_host`.
 
+## 15. MCP jarak jauh punya mode koneksi: try dan normal (server menyusul)
+
+**Keputusan:** `remote-access.json` mendapat dua kolom, `mode` dan `provider`. `try` (bawaan, termasuk untuk file lama) memakai quick tunnel cloudflared tanpa akun, dengan alamat yang berganti tiap tunnel dinyalakan. `normal` memakai tunnel milik akun user (`provider`: `cloudflare` atau `tailscale`) dengan alamat tetap. Mode ketiga, `server` (lewat server MEA Ecosystem: akun MEA, batas laju, tier), belum dibuat dan sengaja belum ada di enum: nilai `mode` yang tidak dikenal membuat file dianggap rusak dan semua akses ditolak, bukan diam-diam kembali ke `try`.
+
+**Alasan:** quick tunnel cocok untuk mencoba, tapi alamatnya berubah sehingga konektor di AI harus diedit tiap kali. Pengguna yang memakai fitur ini rutin butuh alamat tetap, dan itu hanya mungkin dengan akun di penyedia tunnel. Tailscale selalu butuh akun, jadi tidak ada versi tanpa akun; Tailscale masuk ke `normal`, bukan `try`.
+
+**Konsekuensi:**
+- `tunnel::Runner` hanya menjalankan quick tunnel saat `mode = try`. Pindah ke `normal` menghentikan quick tunnel dan menghapus alamat `trycloudflare.com` miliknya; niat `tunnel` milik user tidak diubah, jadi kembali ke `try` menyalakannya lagi.
+- Pindah mode tidak menyentuh host publik yang diisi user sendiri.
+- Langkah berikutnya: tunnel bernama Cloudflare lewat token dashboard (5b) dan Tailscale Funnel (5c), keduanya dijalankan daemon dan dikendalikan dari UI seperti quick tunnel sekarang.
+

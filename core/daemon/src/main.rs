@@ -110,7 +110,7 @@ fn report(root: &Path, run: &Execution) {
     daemon::record(root, run);
 }
 
-const REMOTE_USAGE: &str = "pemakaian: flow12d remote [list | status | enable | disable | token [new] | port <n> | host <host|none> | serve | allow <id> | deny <id>]";
+const REMOTE_USAGE: &str = "pemakaian: flow12d remote [list | status | enable | disable | token [new] | port <n> | host <host|none> | mode <try|normal> | provider <cloudflare|tailscale> | serve | allow <id> | deny <id>]";
 
 /// Pengaturan akses MCP jarak jauh. Perubahan berlaku dalam beberapa detik
 /// di daemon yang sedang berjalan (daemon membaca ulang berkas ini tiap putaran).
@@ -129,6 +129,10 @@ fn remote_cli(root: &Path, store: &WorkflowStore, args: &[&str]) -> anyhow::Resu
         ["status"] => {
             println!("akses jarak jauh: {}", if access.enabled() { "aktif" } else { "mati" });
             println!("port lokal:       {} (hanya 127.0.0.1)", access.port());
+            match access.mode() {
+                remote::Mode::Try => println!("mode:             try (quick tunnel cloudflared, alamat berganti)"),
+                remote::Mode::Normal => println!("mode:             normal ({:?}, alamat tetap)", access.provider()),
+            }
             match access.connector_url() {
                 Some(url) => println!("URL konektor:     {url}"),
                 None => println!("URL konektor:     belum ada (atur dengan `flow12d remote host <host-publik>`)"),
@@ -177,6 +181,26 @@ fn remote_cli(root: &Path, store: &WorkflowStore, args: &[&str]) -> anyhow::Resu
                 Some(url) => println!("URL konektor: {url}"),
                 None => println!("host publik dihapus"),
             }
+        }
+        ["mode", mode] => {
+            let mode = match *mode {
+                "try" => remote::Mode::Try,
+                "normal" => remote::Mode::Normal,
+                _ => bail!("mode harus try atau normal"),
+            };
+            access.set_mode(mode);
+            remote::save(root, &access)?;
+            println!("mode: {mode:?}");
+        }
+        ["provider", provider] => {
+            let provider = match *provider {
+                "cloudflare" => remote::Provider::Cloudflare,
+                "tailscale" => remote::Provider::Tailscale,
+                _ => bail!("provider harus cloudflare atau tailscale"),
+            };
+            access.set_provider(provider);
+            remote::save(root, &access)?;
+            println!("provider: {provider:?}");
         }
         ["serve"] => {
             println!("server MCP jarak jauh berjalan di latar depan, tekan Ctrl+C untuk berhenti");
