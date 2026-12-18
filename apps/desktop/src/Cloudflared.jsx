@@ -4,9 +4,9 @@ import { api } from "./api";
 const mb = (bytes) => (bytes / 1024 / 1024).toFixed(1);
 
 /** Kalimat status tunnel untuk pengguna, dari niat (view.tunnel) dan laporan daemon. */
-function tunnelLine(view) {
+function tunnelLine(view, wanted) {
   const state = view.tunnel_state ?? { phase: "stopped" };
-  if (!view.tunnel) return { tone: "off", text: "Tunnel mati" };
+  if (!wanted) return { tone: "off", text: "Tunnel mati" };
   if (!view.enabled) return { tone: "wait", text: "Menunggu MCP jarak jauh diaktifkan" };
   if (!view.listening) return { tone: "wait", text: "Menunggu daemon menyala..." };
   switch (state.phase) {
@@ -26,7 +26,10 @@ function tunnelLine(view) {
  * dibuka ke internet sebelum user menyetujui penjelasannya. Tunnel
  * dijalankan daemon; UI hanya mencatat niat dan membaca laporannya.
  */
-export default function Cloudflared({ onError, view, run }) {
+export default function Cloudflared({ onError, view, run, kind = "quick", ready = true, notReady = null, onFailed = null }) {
+  const named = kind === "named";
+  const wanted = named ? view.named_tunnel : view.tunnel;
+  const setWanted = (enabled) => run(named ? api.remote_set_named_tunnel({ enabled }) : api.remote_set_tunnel({ enabled }));
   const [status, setStatus] = useState(null);
   const [plan, setPlan] = useState(null); // rencana pemasangan yang menunggu persetujuan
   const [askTunnel, setAskTunnel] = useState(false);
@@ -58,15 +61,15 @@ export default function Cloudflared({ onError, view, run }) {
 
   const startTunnel = () => {
     setAskTunnel(false);
-    run(api.remote_set_tunnel({ enabled: true }));
+    setWanted(true);
   };
 
   if (!status) return null;
-  const line = tunnelLine(view);
+  const line = tunnelLine(view, wanted);
 
   return (
     <div className="field">
-      <label className="field-label">Tunnel (cloudflared)</label>
+      <label className="field-label">{named ? "Program cloudflared" : "Tunnel (cloudflared)"}</label>
 
       {status.installed ? (
         <>
@@ -75,7 +78,7 @@ export default function Cloudflared({ onError, view, run }) {
               Terpasang{status.version ? ` · versi ${status.version}` : ""}
               {status.managed ? " · dipasang oleh Flow12" : " · sudah ada di komputer ini"}
             </span>
-            {status.managed && !view.tunnel && (
+            {status.managed && !wanted && (
               <button className="btn btn-small" disabled={busy !== null} onClick={remove}>
                 {busy === "remove" ? "Menghapus..." : "Hapus"}
               </button>
@@ -87,19 +90,31 @@ export default function Cloudflared({ onError, view, run }) {
             <span className="remote-dot" />
             {line.text}
           </div>
+          {line.tone === "fail" && onFailed}
 
           {askTunnel ? (
             <div className="remote-box" role="alertdialog" aria-label="Konfirmasi menyalakan tunnel">
               <strong>Nyalakan tunnel ke internet?</strong>
-              <span>
-                Selama menyala, port {view.port} di komputer ini bisa dijangkau lewat alamat acak
-                https://....trycloudflare.com. Hanya permintaan dengan token yang benar yang diterima, dan AI hanya bisa
-                memakai workflow yang kamu centang.
-              </span>
-              <span>
-                Tunnel tanpa akun Cloudflare tidak punya jaminan uptime, dan alamatnya berganti setiap tunnel dinyalakan
-                ulang. Setelah berganti, konektor di Claude harus diedit dengan URL yang baru.
-              </span>
+              {named ? (
+                <span>
+                  Selama menyala, Flow12 di komputer ini bisa dijangkau lewat alamat tetap{" "}
+                  <b>{view.public_host ? `https://${view.public_host}` : "milikmu"}</b>. Hanya permintaan dengan token
+                  yang benar yang diterima, dan AI hanya bisa memakai workflow yang kamu centang. Tunnel berjalan di
+                  akun Cloudflare milikmu dan bisa kamu cabut kapan saja dari dashboard Cloudflare.
+                </span>
+              ) : (
+                <>
+                  <span>
+                    Selama menyala, port {view.port} di komputer ini bisa dijangkau lewat alamat acak
+                    https://....trycloudflare.com. Hanya permintaan dengan token yang benar yang diterima, dan AI hanya
+                    bisa memakai workflow yang kamu centang.
+                  </span>
+                  <span>
+                    Tunnel tanpa akun Cloudflare tidak punya jaminan uptime, dan alamatnya berganti setiap tunnel
+                    dinyalakan ulang. Setelah berganti, konektor di Claude harus diedit dengan URL yang baru.
+                  </span>
+                </>
+              )}
               <div className="remote-secret">
                 <button className="btn btn-small" onClick={startTunnel}>
                   Nyalakan
@@ -109,28 +124,31 @@ export default function Cloudflared({ onError, view, run }) {
                 </button>
               </div>
             </div>
-          ) : view.tunnel ? (
+          ) : wanted ? (
             <>
               <div className="remote-secret">
                 <button className="btn btn-small" onClick={() => run(api.remote_restart_tunnel())}>
                   Nyalakan ulang
                 </button>
-                <button className="btn btn-small" onClick={() => run(api.remote_set_tunnel({ enabled: false }))}>
+                <button className="btn btn-small" onClick={() => setWanted(false)}>
                   Matikan
                 </button>
               </div>
-              <small className="field-hint">
-                Menyalakan ulang mengganti alamat tunnel. Host publik dan URL konektor di bawah ikut berubah sendiri;
-                konektor di Claude perlu diedit lagi.
-              </small>
+              {!named && (
+                <small className="field-hint">
+                  Menyalakan ulang mengganti alamat tunnel. Host publik dan URL konektor di bawah ikut berubah sendiri;
+                  konektor di Claude perlu diedit lagi.
+                </small>
+              )}
             </>
           ) : (
             <>
               <div className="remote-secret">
-                <button className="btn btn-small" disabled={!view.enabled} onClick={() => setAskTunnel(true)}>
+                <button className="btn btn-small" disabled={!view.enabled || !ready} onClick={() => setAskTunnel(true)}>
                   Nyalakan tunnel
                 </button>
               </div>
+              {view.enabled && !ready && notReady && <small className="field-hint">{notReady}</small>}
               {!view.enabled && (
                 <small className="field-hint">Aktifkan MCP jarak jauh di atas dulu, baru tunnel bisa dinyalakan.</small>
               )}
@@ -170,8 +188,9 @@ export default function Cloudflared({ onError, view, run }) {
       ) : (
         <>
           <small className="field-hint">
-            Belum terpasang. cloudflared membuat alamat https publik sementara menuju Flow12 di komputer ini, tanpa akun
-            dan tanpa mengatur router.
+            {named
+              ? "Belum terpasang. cloudflared menghubungkan tunnel di akun Cloudflare-mu ke Flow12 di komputer ini, tanpa mengatur router."
+              : "Belum terpasang. cloudflared membuat alamat https publik sementara menuju Flow12 di komputer ini, tanpa akun dan tanpa mengatur router."}
           </small>
           <div className="remote-secret">
             <button className="btn btn-small" disabled={busy !== null} onClick={askPlan}>

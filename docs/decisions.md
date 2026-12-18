@@ -172,3 +172,15 @@ Detail lebih lanjut akan ditambahkan mendekati waktu pengerjaan v2 — lihat [ro
 - Pindah mode tidak menyentuh host publik yang diisi user sendiri.
 - Langkah berikutnya: tunnel bernama Cloudflare lewat token dashboard (5b) dan Tailscale Funnel (5c), keduanya dijalankan daemon dan dikendalikan dari UI seperti quick tunnel sekarang.
 
+## 16. Tunnel bernama Cloudflare: token lewat lingkungan, alamat milik user
+
+**Keputusan:** di mode `normal` + Cloudflare, daemon menjalankan `cloudflared tunnel run` dengan token dari dashboard Cloudflare. Token disimpan di `remote-access.json` (0600, bersama token MCP), tidak pernah masuk ke status UI (hanya `has_tunnel_token`), dan diberikan ke proses lewat variabel `TUNNEL_TOKEN`, bukan argumen, supaya tidak terlihat di daftar proses. Token juga disensor dari keluaran cloudflared sebelum masuk ke pesan galat dan `tunnel-state.json`.
+
+**Alasan:** alamat tetap hanya mungkin lewat akun dan domain milik user, dan token adalah satu-satunya hal yang dibutuhkan agar Flow12 bisa menyalakan, mematikan, dan menyalakan ulang tunnel tanpa terminal. Hostname tidak ada di dalam token, jadi user mengisinya sendiri di Host publik (dipakai juga untuk pemeriksaan header `Host`).
+
+**Konsekuensi:**
+- Niat menyalakan tunnel bernama (`named_tunnel`) terpisah dari niat quick tunnel (`tunnel`), jadi pindah mode tidak menyalakan tunnel tanpa persetujuan baru.
+- Host publik milik user tidak pernah diubah atau dihapus daemon. Sisa keadaan dari daemon yang mati paksa hanya dibersihkan kalau alamatnya `trycloudflare.com`.
+- Tujuan tunnel (`localhost:<port>`) diatur user di dashboard Cloudflare; mengganti Port lokal berarti mengganti tujuan itu juga. Karena itu perubahan port tidak memulai ulang tunnel bernama.
+- Tunnel dianggap siap setelah cloudflared melaporkan `Registered tunnel connection`; tanpa itu dalam 60 detik dianggap gagal dan dicoba lagi berjeda.
+

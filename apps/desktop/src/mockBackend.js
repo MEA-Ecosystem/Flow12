@@ -17,14 +17,14 @@ const cfStatus = () => ({
   install_dir: "/home/kudo/.local/share/flow12/bin",
 });
 // Tiruan remote-access.json. Token baru "terlihat" lewat remote_token, seperti aslinya.
-const remote = { enabled: false, port: 7821, public_host: null, token: null, workflows: new Set(), tunnel: false, mode: "try", provider: "cloudflare" };
+const remote = { enabled: false, port: 7821, public_host: null, token: null, workflows: new Set(), tunnel: false, mode: "try", provider: "cloudflare", named: false, tunnelToken: null };
 // Tiruan tunnel yang dijalankan daemon: menyambung sebentar, lalu "hidup" dengan alamat acak.
-const tun = { phase: "stopped", host: null };
+const tun = { phase: "stopped", host: null, own: false };
 let tunTimer;
 const stopMockTunnel = () => {
   clearTimeout(tunTimer);
-  if (tun.host && remote.public_host === tun.host) remote.public_host = null;
-  Object.assign(tun, { phase: "stopped", host: null });
+  if (tun.own && tun.host && remote.public_host === tun.host) remote.public_host = null;
+  Object.assign(tun, { phase: "stopped", host: null, own: false, message: null });
 };
 const startMockTunnel = () => {
   stopMockTunnel();
@@ -32,8 +32,22 @@ const startMockTunnel = () => {
   tunTimer = setTimeout(() => {
     tun.phase = "running";
     tun.host = `mock-${Math.random().toString(36).slice(2, 8)}-fox.trycloudflare.com`;
+    tun.own = true;
     remote.public_host = tun.host;
   }, 1800);
+};
+// Tunnel bernama: alamat milik user, tidak pernah diubah atau dihapus tunnelnya.
+const startMockNamed = () => {
+  stopMockTunnel();
+  if (!remote.tunnelToken || !remote.public_host) {
+    Object.assign(tun, { phase: "failed", message: "isi token tunnel dan host publik dulu, baru tunnel bisa dinyalakan" });
+    return;
+  }
+  tun.phase = "starting";
+  tunTimer = setTimeout(() => {
+    tun.phase = "running";
+    tun.host = remote.public_host;
+  }, 1500);
 };
 const fakeToken = () => "f12_" + (crypto.randomUUID() + crypto.randomUUID()).replaceAll("-", "");
 const remoteView = () => ({
@@ -46,8 +60,10 @@ const remoteView = () => ({
   tunnel: remote.tunnel,
   mode: remote.mode,
   provider: remote.provider,
+  named_tunnel: remote.named,
+  has_tunnel_token: remote.tunnelToken !== null,
   listening: remote.enabled && up,
-  tunnel_state: { phase: tun.phase, ...(tun.host ? { host: tun.host } : {}) },
+  tunnel_state: { phase: tun.phase, ...(tun.host ? { host: tun.host } : {}), ...(tun.message ? { message: tun.message } : {}) },
 });
 // Mock login: tidak ada browser/deep link sungguhan di sini -- "login"
 // langsung sukses supaya tampilan tombol Akun bisa dicoba di browser
@@ -202,7 +218,8 @@ export default async function call(name, args) {
       if (args.enabled) remote.token ??= fakeToken();
       remote.enabled = args.enabled;
       if (!args.enabled) stopMockTunnel();
-      else if (remote.tunnel) startMockTunnel();
+      else if (remote.mode === "try" && remote.tunnel) startMockTunnel();
+      else if (remote.mode === "normal" && remote.provider === "cloudflare" && remote.named) startMockNamed();
       return remoteView();
     case "remote_set_port":
       if (!(args.port >= 1024 && args.port <= 65535)) throw "port harus antara 1024 dan 65535";
@@ -227,11 +244,29 @@ export default async function call(name, args) {
       return remoteView();
     case "remote_set_mode":
       remote.mode = args.mode;
-      if (args.mode === "normal") stopMockTunnel();
-      else if (remote.tunnel && remote.enabled) startMockTunnel();
+      stopMockTunnel();
+      if (args.mode === "normal" && remote.named && remote.enabled) startMockNamed();
+      else if (args.mode === "try" && remote.tunnel && remote.enabled) startMockTunnel();
       return remoteView();
     case "remote_set_provider":
       remote.provider = args.provider;
+      return remoteView();
+    case "remote_set_tunnel_token": {
+      const text = (args.token ?? "").trim();
+      if (!text) remote.tunnelToken = null;
+      else {
+        const token = text.split(/\s+/).pop().replace(/^["']|["']$/g, "");
+        if (!/^[A-Za-z0-9+/=_.-]{20,4096}$/.test(token)) {
+          throw "token tunnel tidak valid; salin token lengkap dari dashboard Cloudflare";
+        }
+        remote.tunnelToken = token;
+      }
+      return remoteView();
+    }
+    case "remote_set_named_tunnel":
+      remote.named = args.enabled;
+      if (args.enabled && remote.enabled && remote.mode === "normal") startMockNamed();
+      else stopMockTunnel();
       return remoteView();
     case "remote_token":
       return remote.token;

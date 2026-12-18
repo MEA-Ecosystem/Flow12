@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import Cloudflared from "./Cloudflared";
+import CloudflareNamed from "./CloudflareNamed";
 
 const MASK = "f12_" + "•".repeat(24);
 
@@ -209,19 +210,25 @@ export default function RemoteMcp({ onError }) {
               </button>
             ))}
           </div>
-          <small className="field-hint">
-            Pasang dan nyalakan tunnel ini langsung dari Flow12 menyusul di pembaruan berikutnya. Sementara itu, kalau
-            tunnelnya sudah kamu siapkan sendiri ke port di atas, isi Host publik di bawah.
-          </small>
+          {view.provider === "tailscale" && (
+            <small className="field-hint">
+              Pasang dan nyalakan Tailscale langsung dari Flow12 menyusul di pembaruan berikutnya. Sementara itu, kalau
+              Funnel sudah kamu siapkan sendiri ke port di atas, isi Host publik di bawah.
+            </small>
+          )}
         </div>
+      )}
+
+      {view.mode === "normal" && view.provider === "cloudflare" && (
+        <CloudflareNamed onError={onError} view={view} run={run} />
       )}
 
       <div className="remote-row">
         <div className="field remote-grow">
-          <label className="field-label">{view.mode === "try" ? "Host publik (terisi otomatis oleh tunnel)" : "Host publik dari tunnel"}</label>
+          <label className="field-label">{view.mode === "try" ? "Host publik (terisi otomatis oleh tunnel)" : "Host publik (hostname tunnel milikmu)"}</label>
           <input
             className="mono"
-            placeholder="mesin.tailnet.ts.net"
+            placeholder={view.mode === "try" ? "terisi otomatis" : view.provider === "tailscale" ? "mesin.tailnet.ts.net" : "mcp.domainmu.com"}
             value={hostText}
             onFocus={() => (editing.current = true)}
             onChange={(e) => setHostText(e.target.value)}

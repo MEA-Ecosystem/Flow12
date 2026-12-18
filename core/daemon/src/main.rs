@@ -110,7 +110,7 @@ fn report(root: &Path, run: &Execution) {
     daemon::record(root, run);
 }
 
-const REMOTE_USAGE: &str = "pemakaian: flow12d remote [list | status | enable | disable | token [new] | port <n> | host <host|none> | mode <try|normal> | provider <cloudflare|tailscale> | serve | allow <id> | deny <id>]";
+const REMOTE_USAGE: &str = "pemakaian: flow12d remote [list | status | enable | disable | token [new] | port <n> | host <host|none> | mode <try|normal> | provider <cloudflare|tailscale> | tunnel-token [none] | named <on|off> | serve | allow <id> | deny <id>]";
 
 /// Pengaturan akses MCP jarak jauh. Perubahan berlaku dalam beberapa detik
 /// di daemon yang sedang berjalan (daemon membaca ulang berkas ini tiap putaran).
@@ -131,7 +131,14 @@ fn remote_cli(root: &Path, store: &WorkflowStore, args: &[&str]) -> anyhow::Resu
             println!("port lokal:       {} (hanya 127.0.0.1)", access.port());
             match access.mode() {
                 remote::Mode::Try => println!("mode:             try (quick tunnel cloudflared, alamat berganti)"),
-                remote::Mode::Normal => println!("mode:             normal ({:?}, alamat tetap)", access.provider()),
+                remote::Mode::Normal => {
+                    println!("mode:             normal ({:?}, alamat tetap)", access.provider());
+                    println!(
+                        "tunnel bernama:   {}, token tunnel {}",
+                        if access.named_tunnel() { "dinyalakan" } else { "mati" },
+                        if access.tunnel_token().is_some() { "ada" } else { "belum diisi (`flow12d remote tunnel-token`)" },
+                    );
+                }
             }
             match access.connector_url() {
                 Some(url) => println!("URL konektor:     {url}"),
@@ -201,6 +208,28 @@ fn remote_cli(root: &Path, store: &WorkflowStore, args: &[&str]) -> anyhow::Resu
             access.set_provider(provider);
             remote::save(root, &access)?;
             println!("provider: {provider:?}");
+        }
+        ["tunnel-token"] => {
+            // Dibaca dari stdin, bukan argumen, supaya token tidak masuk riwayat shell atau daftar proses.
+            eprintln!("tempel token tunnel dari dashboard Cloudflare lalu tekan Enter:");
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            access.set_tunnel_token(Some(&line)).map_err(anyhow::Error::msg)?;
+            remote::save(root, &access)?;
+            println!("token tunnel disimpan");
+        }
+        ["tunnel-token", "none"] => {
+            access.set_tunnel_token(None).map_err(anyhow::Error::msg)?;
+            remote::save(root, &access)?;
+            println!("token tunnel dihapus");
+        }
+        ["named", state @ ("on" | "off")] => {
+            access.set_named_tunnel(*state == "on");
+            remote::save(root, &access)?;
+            println!("tunnel bernama: {}", if *state == "on" { "dinyalakan" } else { "dimatikan" });
+            if *state == "on" {
+                println!("(berjalan kalau mode normal + Cloudflare, token tunnel dan host publik sudah diisi, dan daemon menyala)");
+            }
         }
         ["serve"] => {
             println!("server MCP jarak jauh berjalan di latar depan, tekan Ctrl+C untuk berhenti");

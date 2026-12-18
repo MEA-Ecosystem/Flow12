@@ -1,7 +1,15 @@
-//! Menjalankan tunnel cloudflared (quick tunnel) untuk MCP jarak jauh atas
-//! permintaan user, dan mengawasinya dari loop daemon.
+//! Menjalankan tunnel cloudflared untuk MCP jarak jauh atas permintaan user,
+//! dan mengawasinya dari loop daemon. Ada dua macam:
 //!
-//! UI hanya menulis niatnya ke `remote-access.json` (`tunnel`, dan
+//! - **Quick tunnel** (mode `try`, niat `tunnel`): tanpa akun, alamatnya
+//!   `trycloudflare.com` dibaca dari keluaran dan ditulis ke `public_host`.
+//! - **Tunnel bernama** (mode `normal` + Cloudflare, niat `named_tunnel`):
+//!   memakai token dari dashboard Cloudflare lewat variabel lingkungan
+//!   `TUNNEL_TOKEN` (bukan argumen, supaya tidak terlihat di daftar proses).
+//!   Alamatnya milik user (`public_host`) dan tidak pernah diubah atau
+//!   dihapus oleh daemon.
+//!
+//! UI hanya menulis niatnya ke `remote-access.json` (dan
 //! `tunnel_generation` untuk minta mulai ulang). Tiap putaran daemon
 //! memanggil [`Runner::tick`], yang menyamakan proses `cloudflared` dengan
 //! niat itu: menyalakan, mematikan, memulai ulang, dan mencoba lagi dengan
@@ -101,6 +109,8 @@ pub fn parse_quick_tunnel_host(line: &str) -> Option<String> {
 #[derive(Default)]
 struct Shared {
     host: Option<String>,
+    /// Tunnel bernama sudah terdaftar di Cloudflare (`Registered tunnel connection`).
+    connected: bool,
     tail: VecDeque<String>,
 }
 
@@ -108,16 +118,24 @@ fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
     shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn pump(reader: impl Read, shared: Arc<Mutex<Shared>>) {
+/// `secret` (token tunnel) disensor dari tiap baris sebelum disimpan, jadi tidak
+/// bisa sampai ke pesan galat, `tunnel-state.json`, atau UI.
+fn pump(reader: impl Read, shared: Arc<Mutex<Shared>>, secret: Option<String>) {
     for chunk in BufReader::new(reader).split(b'\n') {
         let Ok(bytes) = chunk else { break };
-        let line = String::from_utf8_lossy(&bytes).trim().to_string();
+        let mut line = String::from_utf8_lossy(&bytes).trim().to_string();
+        if let Some(secret) = secret.as_deref().filter(|s| !s.is_empty()) {
+            line = line.replace(secret, "<token>");
+        }
         if line.is_empty() {
             continue;
         }
         let mut shared = lock(&shared);
         if shared.host.is_none() {
             shared.host = parse_quick_tunnel_host(&line);
+        }
+        if line.contains("Registered tunnel connection") {
+            shared.connected = true;
         }
         if shared.tail.len() == TAIL_LINES {
             shared.tail.pop_front();
@@ -146,9 +164,19 @@ fn exit_message(status: ExitStatus, shared: &Mutex<Shared>) -> String {
     }
 }
 
+/// Apa yang harus berjalan. Dibandingkan tiap putaran untuk tahu kapan proses perlu diganti.
+#[derive(Clone, PartialEq, Eq)]
+enum Plan {
+    Quick { port: u16 },
+    /// Port tidak berpengaruh: tujuan tunnel bernama diatur di dashboard Cloudflare.
+    Named { token: String },
+}
+
+const NAMED_INCOMPLETE: &str = "isi token tunnel dan host publik dulu, baru tunnel bisa dinyalakan";
+
 struct Active {
     child: Child,
-    port: u16,
+    plan: Plan,
     generation: u64,
     started: Instant,
     shared: Arc<Mutex<Shared>>,
@@ -180,7 +208,8 @@ impl Runner {
             url_timeout: URL_TIMEOUT,
         };
         if leftover != TunnelState::default() {
-            if let Some(host) = &leftover.host {
+            // Hanya alamat quick tunnel yang milik daemon; host tunnel bernama milik user.
+            if let Some(host) = leftover.host.as_ref().filter(|h| h.ends_with(QUICK_TUNNEL_DOMAIN)) {
                 runner.clear_host(host);
             }
             runner.set_state(TunnelState::default());
@@ -206,45 +235,70 @@ impl Runner {
             }
         };
         // Sama seperti server MCP: tanpa token atau saat MCP mati, tidak ada tunnel.
-        // Quick tunnel hanya untuk mode try; mode normal memakai tunnel milik akun user.
-        let wanted = config.enabled()
-            && config.token().is_some()
-            && config.tunnel()
-            && config.mode() == remote::Mode::Try;
+        let base = config.enabled() && config.token().is_some();
+        let mut incomplete = false;
+        let plan = if base && config.mode() == remote::Mode::Try && config.tunnel() {
+            Some(Plan::Quick { port: config.port() })
+        } else if base
+            && config.mode() == remote::Mode::Normal
+            && config.provider() == remote::Provider::Cloudflare
+            && config.named_tunnel()
+        {
+            match (config.tunnel_token(), config.public_host()) {
+                (Some(token), Some(_)) => Some(Plan::Named { token: token.to_string() }),
+                _ => {
+                    incomplete = true;
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let generation = config.tunnel_generation();
 
         let outdated = self
             .active
             .as_ref()
-            .is_some_and(|a| a.port != config.port() || a.generation != config.tunnel_generation());
-        if self.active.is_some() && (!wanted || outdated) {
+            .is_some_and(|a| Some(&a.plan) != plan.as_ref() || a.generation != generation);
+        if self.active.is_some() && (plan.is_none() || outdated) {
             self.stop_active();
             self.retry_at = None;
         }
         if self.active.is_some() {
-            self.watch();
+            self.watch(config.public_host().map(str::to_string));
             return;
         }
-        if !wanted {
+        let Some(plan) = plan else {
             self.retry_at = None;
-            self.set_state(TunnelState::default());
+            self.set_state(if incomplete {
+                TunnelState::new(Phase::Failed, None, Some(NAMED_INCOMPLETE.into()))
+            } else {
+                TunnelState::default()
+            });
             return;
-        }
+        };
         if self.retry_at.is_some_and(|at| Instant::now() < at) {
             return;
         }
-        self.start(config.port(), config.tunnel_generation());
+        self.start(plan, generation);
     }
 
-    fn start(&mut self, port: u16, generation: u64) {
+    fn start(&mut self, plan: Plan, generation: u64) {
         let Some(found) = cloudflared::locate(&self.root) else {
             return self.fail("cloudflared belum terpasang, pasang dulu dari Pengaturan".into());
         };
         let mut command = Command::new(&found.path);
-        command
-            .args(["tunnel", "--no-autoupdate", "--url", &format!("http://127.0.0.1:{port}")])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        let secret = match &plan {
+            Plan::Quick { port } => {
+                command.args(["tunnel", "--no-autoupdate", "--url", &format!("http://127.0.0.1:{port}")]);
+                None
+            }
+            Plan::Named { token } => {
+                command.args(["tunnel", "--no-autoupdate", "run"]).env("TUNNEL_TOKEN", token);
+                Some(token.clone())
+            }
+        };
+        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         cloudflared::hide_window(&mut command);
         let mut child = match command.spawn() {
             Ok(child) => child,
@@ -252,46 +306,58 @@ impl Runner {
         };
         let shared = Arc::new(Mutex::new(Shared::default()));
         if let Some(out) = child.stdout.take() {
-            let shared = shared.clone();
-            std::thread::spawn(move || pump(out, shared));
+            let (shared, secret) = (shared.clone(), secret.clone());
+            std::thread::spawn(move || pump(out, shared, secret));
         }
         if let Some(err) = child.stderr.take() {
-            let shared = shared.clone();
-            std::thread::spawn(move || pump(err, shared));
+            let (shared, secret) = (shared.clone(), secret.clone());
+            std::thread::spawn(move || pump(err, shared, secret));
         }
-        tracing::info!("tunnel cloudflared dijalankan untuk port {port}");
-        self.active = Some(Active { child, port, generation, started: Instant::now(), shared, applied: None });
+        match &plan {
+            Plan::Quick { port } => tracing::info!("tunnel cloudflared dijalankan untuk port {port}"),
+            Plan::Named { .. } => tracing::info!("tunnel bernama cloudflared dijalankan"),
+        }
+        self.active = Some(Active { child, plan, generation, started: Instant::now(), shared, applied: None });
         self.set_state(TunnelState::new(Phase::Starting, None, None));
     }
 
-    /// Memeriksa proses yang sedang berjalan: berhenti sendiri, belum dapat alamat, atau sehat.
-    fn watch(&mut self) {
+    /// Memeriksa proses yang sedang berjalan: berhenti sendiri, belum siap, atau sehat.
+    /// `named_host` adalah host publik milik user (dipakai tunnel bernama).
+    fn watch(&mut self, named_host: Option<String>) {
         enum Outcome {
-            Alive,
+            Alive { ready_named: bool },
             Exited(String),
-            NoAddress,
+            NotReady { named: bool },
         }
         let outcome = {
             let Some(active) = self.active.as_mut() else { return };
+            let named = matches!(active.plan, Plan::Named { .. });
             match active.child.try_wait() {
                 Ok(Some(status)) => Outcome::Exited(exit_message(status, &active.shared)),
                 Err(e) => Outcome::Exited(format!("gagal memeriksa cloudflared: {e}")),
                 Ok(None) => {
-                    let has_host = lock(&active.shared).host.is_some();
-                    if !has_host && active.started.elapsed() > self.url_timeout {
-                        Outcome::NoAddress
+                    let ready = {
+                        let shared = lock(&active.shared);
+                        if named { shared.connected } else { shared.host.is_some() }
+                    };
+                    if !ready && active.started.elapsed() > self.url_timeout {
+                        Outcome::NotReady { named }
                     } else {
-                        Outcome::Alive
+                        Outcome::Alive { ready_named: named && ready }
                     }
                 }
             }
         };
         match outcome {
-            Outcome::Alive => self.apply_host(),
+            Outcome::Alive { ready_named: true } => {
+                self.set_state(TunnelState::new(Phase::Running, named_host, None));
+            }
+            Outcome::Alive { ready_named: false } => self.apply_host(),
             Outcome::Exited(message) => self.fail(message),
-            Outcome::NoAddress => {
+            Outcome::NotReady { named } => {
                 let detail = self.active.as_ref().and_then(|a| useful_line(&a.shared));
-                let mut message = format!("belum mendapat alamat dari Cloudflare dalam {} detik", self.url_timeout.as_secs());
+                let what = if named { "belum tersambung ke Cloudflare" } else { "belum mendapat alamat dari Cloudflare" };
+                let mut message = format!("{what} dalam {} detik", self.url_timeout.as_secs());
                 if let Some(line) = detail {
                     message = format!("{message}: {line}");
                 }
@@ -520,6 +586,127 @@ exec sleep 60"#;
             // Kembali ke try: tunnel menyala lagi dengan alamat baru.
             change(tmp.path(), |a| a.set_mode(remote::Mode::Try));
             tick_until(&mut runner, tmp.path(), "menyala lagi", |s| s.phase == Phase::Running);
+        }
+
+        const NAMED_OK: &str = r#"echo "$@" > "$0.args"
+echo "$TUNNEL_TOKEN" > "$0.token"
+echo $$ > "$0.pid"
+echo "x INF Registered tunnel connection connIndex=0 location=sin01" >&2
+exec sleep 60"#;
+        const NAMED_TOKEN: &str = "eyJhIjoiYWJjZGVmMDEyMzQ1Njc4OSIsInQiOiIxMjM0IiwicyI6IndpbGwifQ==";
+
+        fn configure_named(root: &Path, token: Option<&str>, host: Option<&str>) {
+            remote::update(root, |a| {
+                a.set_enabled(true);
+                a.ensure_token();
+                a.set_mode(remote::Mode::Normal);
+                a.set_tunnel_token(token)?;
+                a.set_public_host(host)?;
+                a.set_named_tunnel(true);
+                Ok(())
+            })
+            .unwrap();
+        }
+
+        #[test]
+        fn tunnel_bernama_memakai_token_lewat_lingkungan_dan_tidak_menyentuh_host_user() {
+            let tmp = tempfile::tempdir().unwrap();
+            let script = fake_cloudflared(tmp.path(), NAMED_OK);
+            configure_named(tmp.path(), Some(NAMED_TOKEN), Some("mcp.contoh.com"));
+            let mut runner = Runner::new(tmp.path());
+
+            let state = tick_until(&mut runner, tmp.path(), "berjalan", |s| s.phase == Phase::Running);
+            assert_eq!(state.host.as_deref(), Some("mcp.contoh.com"));
+            let args = std::fs::read_to_string(format!("{}.args", script.display())).unwrap();
+            assert_eq!(args.trim(), "tunnel --no-autoupdate run", "token tidak boleh ada di argumen");
+            let token = std::fs::read_to_string(format!("{}.token", script.display())).unwrap();
+            assert_eq!(token.trim(), NAMED_TOKEN);
+            assert!(!std::fs::read_to_string(tmp.path().join("tunnel-state.json")).unwrap().contains(NAMED_TOKEN));
+            let pid = pid_of(&script);
+            assert!(alive(&pid));
+
+            change(tmp.path(), |a| a.set_named_tunnel(false));
+            runner.tick();
+            assert_eq!(read_state(tmp.path()), TunnelState::default());
+            assert!(!alive(&pid), "proses harus mati");
+            assert_eq!(
+                remote::load(tmp.path()).unwrap().public_host(),
+                Some("mcp.contoh.com"),
+                "host milik user tidak boleh terhapus"
+            );
+        }
+
+        #[test]
+        fn tunnel_bernama_tanpa_token_atau_host_gagal_jelas_dan_tidak_menjalankan_apa_apa() {
+            let tmp = tempfile::tempdir().unwrap();
+            let script = fake_cloudflared(tmp.path(), NAMED_OK);
+            configure_named(tmp.path(), None, Some("mcp.contoh.com"));
+            let mut runner = Runner::new(tmp.path());
+            runner.tick();
+            let state = read_state(tmp.path());
+            assert_eq!(state.phase, Phase::Failed);
+            assert!(state.message.unwrap().contains("isi token tunnel"));
+            assert!(!Path::new(&format!("{}.pid", script.display())).exists(), "tidak boleh dijalankan");
+
+            // Setelah dilengkapi, tunnel menyala sendiri tanpa menunggu jeda coba ulang.
+            change(tmp.path(), |a| a.set_tunnel_token(Some(NAMED_TOKEN)).unwrap());
+            tick_until(&mut runner, tmp.path(), "berjalan", |s| s.phase == Phase::Running);
+        }
+
+        #[test]
+        fn ganti_token_atau_mulai_ulang_memakai_proses_baru() {
+            let tmp = tempfile::tempdir().unwrap();
+            let script = fake_cloudflared(tmp.path(), NAMED_OK);
+            configure_named(tmp.path(), Some(NAMED_TOKEN), Some("mcp.contoh.com"));
+            let mut runner = Runner::new(tmp.path());
+            tick_until(&mut runner, tmp.path(), "berjalan", |s| s.phase == Phase::Running);
+            let first = pid_of(&script);
+
+            change(tmp.path(), |a| a.restart_tunnel());
+            runner.tick();
+            tick_until(&mut runner, tmp.path(), "berjalan lagi", |s| s.phase == Phase::Running);
+            assert_ne!(pid_of(&script), first);
+            assert!(!alive(&first));
+
+            let other = format!("{NAMED_TOKEN}AAAA");
+            change(tmp.path(), |a| a.set_tunnel_token(Some(&other)).unwrap());
+            tick_until(&mut runner, tmp.path(), "token baru", |_| {
+                std::fs::read_to_string(format!("{}.token", script.display())).is_ok_and(|t| t.trim() == other)
+            });
+        }
+
+        #[test]
+        fn token_disensor_dari_pesan_gagal() {
+            let tmp = tempfile::tempdir().unwrap();
+            fake_cloudflared(tmp.path(), "echo \"2026 ERR token $TUNNEL_TOKEN ditolak\" >&2\nexit 1");
+            configure_named(tmp.path(), Some(NAMED_TOKEN), Some("mcp.contoh.com"));
+            let mut runner = Runner::new(tmp.path());
+            let state = tick_until(&mut runner, tmp.path(), "gagal", |s| s.phase == Phase::Failed);
+            let message = state.message.unwrap();
+            assert!(message.contains("<token> ditolak"), "{message}");
+            assert!(!message.contains(NAMED_TOKEN));
+        }
+
+        #[test]
+        fn tidak_tersambung_dalam_batas_waktu_dianggap_gagal() {
+            let tmp = tempfile::tempdir().unwrap();
+            let script = fake_cloudflared(tmp.path(), "echo $$ > \"$0.pid\"\necho 'INF menyambung' >&2\nexec sleep 60");
+            configure_named(tmp.path(), Some(NAMED_TOKEN), Some("mcp.contoh.com"));
+            let mut runner = Runner::new(tmp.path()).with_timing(Duration::from_secs(30), Duration::from_millis(300));
+            let state = tick_until(&mut runner, tmp.path(), "gagal", |s| s.phase == Phase::Failed);
+            assert!(state.message.unwrap().contains("belum tersambung ke Cloudflare"));
+            assert!(!alive(&pid_of(&script)));
+        }
+
+        #[test]
+        fn sisa_keadaan_tunnel_bernama_tidak_menghapus_host_user() {
+            let tmp = tempfile::tempdir().unwrap();
+            configure_named(tmp.path(), Some(NAMED_TOKEN), Some("mcp.contoh.com"));
+            write_state(tmp.path(), &TunnelState::new(Phase::Running, Some("mcp.contoh.com".into()), None));
+            let runner = Runner::new(tmp.path());
+            assert_eq!(read_state(tmp.path()), TunnelState::default());
+            assert_eq!(remote::load(tmp.path()).unwrap().public_host(), Some("mcp.contoh.com"));
+            drop(runner);
         }
 
         #[test]

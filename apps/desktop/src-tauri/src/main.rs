@@ -294,6 +294,26 @@ fn remote_set_provider(provider: remote::Provider) -> CmdResult<RemoteView> {
     })
 }
 
+/// Token tunnel Cloudflare dari dashboard. Teks kosong menghapusnya. Token tidak
+/// pernah dikembalikan ke UI (status hanya memuat `has_tunnel_token`).
+#[tauri::command]
+fn remote_set_tunnel_token(token: String) -> CmdResult<RemoteView> {
+    remote_change(|access| {
+        let token = token.trim();
+        access.set_tunnel_token((!token.is_empty()).then_some(token))
+    })
+}
+
+/// Menyalakan atau mematikan tunnel bernama (mode normal + Cloudflare). Yang
+/// menjalankannya daemon; perintah ini hanya mencatat niat.
+#[tauri::command]
+fn remote_set_named_tunnel(enabled: bool) -> CmdResult<RemoteView> {
+    remote_change(|access| {
+        access.set_named_tunnel(enabled);
+        Ok(())
+    })
+}
+
 /// Token hanya keluar lewat perintah ini, saat user menekan tampilkan atau salin.
 #[tauri::command]
 fn remote_token() -> CmdResult<Option<String>> {
@@ -693,6 +713,8 @@ fn main() {
             remote_restart_tunnel,
             remote_set_mode,
             remote_set_provider,
+            remote_set_tunnel_token,
+            remote_set_named_tunnel,
             cloudflared_status,
             cloudflared_plan,
             cloudflared_install,

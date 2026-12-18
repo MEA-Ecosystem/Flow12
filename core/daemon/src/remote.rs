@@ -91,6 +91,13 @@ pub struct RemoteAccess {
     /// Penyedia tunnel untuk mode `normal`.
     #[serde(default)]
     provider: Provider,
+    /// User ingin tunnel bernama (mode `normal`, Cloudflare) dijalankan daemon.
+    /// Terpisah dari `tunnel` supaya pindah mode tidak menyalakan tunnel tanpa persetujuan baru.
+    #[serde(default)]
+    named_tunnel: bool,
+    /// Token tunnel dari dashboard Cloudflare. Rahasia: hanya dipakai daemon, tidak pernah ikut ke status.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tunnel_token: Option<String>,
 }
 
 impl Default for RemoteAccess {
@@ -105,6 +112,8 @@ impl Default for RemoteAccess {
             tunnel_generation: 0,
             mode: Mode::Try,
             provider: Provider::Cloudflare,
+            named_tunnel: false,
+            tunnel_token: None,
         }
     }
 }
@@ -121,6 +130,8 @@ impl fmt::Debug for RemoteAccess {
             .field("tunnel", &self.tunnel)
             .field("mode", &self.mode)
             .field("provider", &self.provider)
+            .field("named_tunnel", &self.named_tunnel)
+            .field("tunnel_token", &self.tunnel_token.as_ref().map(|_| "<tersembunyi>"))
             .finish()
     }
 }
@@ -150,6 +161,25 @@ impl RemoteAccess {
 
     pub fn set_provider(&mut self, provider: Provider) {
         self.provider = provider;
+    }
+
+    pub fn named_tunnel(&self) -> bool {
+        self.named_tunnel
+    }
+
+    pub fn set_named_tunnel(&mut self, wanted: bool) {
+        self.named_tunnel = wanted;
+    }
+
+    pub fn tunnel_token(&self) -> Option<&str> {
+        self.tunnel_token.as_deref()
+    }
+
+    /// Menerima token mentah maupun seluruh perintah yang ditampilkan dashboard
+    /// Cloudflare (token diambil dari kata terakhir). `None` menghapusnya.
+    pub fn set_tunnel_token(&mut self, input: Option<&str>) -> Result<(), String> {
+        self.tunnel_token = input.map(normalize_tunnel_token).transpose()?;
+        Ok(())
     }
 
     pub fn tunnel(&self) -> bool {
@@ -243,6 +273,8 @@ impl RemoteAccess {
             tunnel: self.tunnel,
             mode: self.mode,
             provider: self.provider,
+            named_tunnel: self.named_tunnel,
+            has_tunnel_token: self.tunnel_token.is_some(),
         }
     }
 }
@@ -259,6 +291,28 @@ pub struct RemoteStatus {
     pub tunnel: bool,
     pub mode: Mode,
     pub provider: Provider,
+    pub named_tunnel: bool,
+    pub has_tunnel_token: bool,
+}
+
+/// Token tunnel Cloudflare dari masukan user. Dashboard menampilkan perintah
+/// pasang lengkap (`... service install eyJ...`), jadi kata terakhir yang
+/// diambil, tanpa tanda kutip. Hanya karakter base64 dan batas panjang yang wajar.
+pub fn normalize_tunnel_token(input: &str) -> Result<String, String> {
+    let token = input
+        .split_whitespace()
+        .last()
+        .unwrap_or("")
+        .trim_matches(|c| c == '"' || c == '\'');
+    let valid = (20..=4096).contains(&token.len())
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'=' | b'+' | b'/' | b'.'));
+    if valid {
+        Ok(token.to_string())
+    } else {
+        Err("token tunnel tidak valid; salin token lengkap dari dashboard Cloudflare".into())
+    }
 }
 
 /// `f12_` + dua UUID v4 tanpa tanda hubung: 244 bit acak dari RNG sistem operasi.
@@ -475,6 +529,50 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(path(tmp.path()), r#"{"mode":"server"}"#).unwrap();
         assert!(matches!(load(tmp.path()), Err(RemoteError::Parse { .. })));
+    }
+
+    const CF_TOKEN: &str = "eyJhIjoiYWJjZGVmMDEyMzQ1Njc4OSIsInQiOiIxMjM0IiwicyI6IndpbGwifQ==";
+
+    #[test]
+    fn token_tunnel_diambil_dari_perintah_yang_ditempel_dan_tidak_bocor() {
+        let mut access = RemoteAccess::default();
+        access.set_tunnel_token(Some(&format!("  sudo cloudflared service install {CF_TOKEN}  "))).unwrap();
+        assert_eq!(access.tunnel_token(), Some(CF_TOKEN));
+        access.set_tunnel_token(Some(&format!("\"{CF_TOKEN}\""))).unwrap();
+        assert_eq!(access.tunnel_token(), Some(CF_TOKEN));
+
+        assert!(!format!("{access:?}").contains(CF_TOKEN), "Debug tidak boleh memuat token");
+        let status = access.status();
+        assert!(status.has_tunnel_token);
+        assert!(!serde_json::to_string(&status).unwrap().contains(CF_TOKEN));
+
+        access.set_tunnel_token(None).unwrap();
+        assert!(!access.status().has_tunnel_token);
+    }
+
+    #[test]
+    fn token_tunnel_tidak_valid_ditolak_dan_nilai_lama_tetap() {
+        let mut access = RemoteAccess::default();
+        access.set_tunnel_token(Some(CF_TOKEN)).unwrap();
+        for bad in ["", "   ", "pendek", "token dengan simbol aneh!!!!!!!!!!!!!!!!!!!!!!!"] {
+            assert!(access.set_tunnel_token(Some(bad)).is_err(), "{bad:?}");
+        }
+        assert_eq!(access.tunnel_token(), Some(CF_TOKEN));
+    }
+
+    #[test]
+    fn token_tunnel_tersimpan_di_file_0600_dan_file_lama_tanpa_kolomnya_terbaca() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut access = RemoteAccess::default();
+        access.set_tunnel_token(Some(CF_TOKEN)).unwrap();
+        access.set_named_tunnel(true);
+        save(tmp.path(), &access).unwrap();
+        let loaded = load(tmp.path()).unwrap();
+        assert_eq!((loaded.tunnel_token(), loaded.named_tunnel()), (Some(CF_TOKEN), true));
+
+        std::fs::write(path(tmp.path()), r#"{"enabled":true}"#).unwrap();
+        let old = load(tmp.path()).unwrap();
+        assert_eq!((old.tunnel_token(), old.named_tunnel()), (None, false));
     }
 
     #[test]
