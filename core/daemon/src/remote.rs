@@ -159,8 +159,13 @@ impl RemoteAccess {
         self.provider
     }
 
+    /// Mengganti penyedia mematikan niat `named_tunnel`: tunnel di penyedia baru
+    /// tidak boleh menyala tanpa persetujuan baru dari user.
     pub fn set_provider(&mut self, provider: Provider) {
-        self.provider = provider;
+        if self.provider != provider {
+            self.provider = provider;
+            self.named_tunnel = false;
+        }
     }
 
     pub fn named_tunnel(&self) -> bool {
@@ -522,6 +527,16 @@ mod tests {
         assert_eq!((loaded.mode(), loaded.provider()), (Mode::Normal, Provider::Tailscale));
         let json = serde_json::to_value(loaded.status()).unwrap();
         assert_eq!((json["mode"].as_str(), json["provider"].as_str()), (Some("normal"), Some("tailscale")));
+    }
+
+    #[test]
+    fn ganti_penyedia_mematikan_niat_tunnel_tapi_memilih_yang_sama_tidak() {
+        let mut access = RemoteAccess::default();
+        access.set_named_tunnel(true);
+        access.set_provider(Provider::Cloudflare);
+        assert!(access.named_tunnel(), "penyedia sama: tidak berubah");
+        access.set_provider(Provider::Tailscale);
+        assert!(!access.named_tunnel(), "penyedia baru tidak boleh menyala sendiri");
     }
 
     #[test]

@@ -15,7 +15,7 @@ use flow12d::ipc::{is_unknown_request, send, Request, Response};
 use flow12d::model::Workflow;
 use flow12d::storage::{data_dir, WorkflowStore};
 use flow12d::variables::{Variable, VariableStore};
-use flow12d::{cloudflared, daemon, live_log, mcp, remote, run_log, scheduler, transfer, tunnel};
+use flow12d::{cloudflared, daemon, live_log, mcp, remote, run_log, scheduler, tailscale, transfer, tunnel};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -370,6 +370,45 @@ async fn cloudflared_remove() -> CmdResult<cloudflared::Status> {
     .map_err(|e| e.to_string())?
 }
 
+/// Keadaan Tailscale di komputer ini (terpasang, login, alamat). Hanya membaca.
+#[tauri::command]
+async fn tailscale_status() -> CmdResult<tailscale::Status> {
+    tauri::async_runtime::spawn_blocking(|| Ok(tailscale::status()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[derive(serde::Serialize)]
+struct TailscaleLogin {
+    done: bool,
+    url: Option<String>,
+}
+
+/// Memulai login Tailscale. Mengembalikan tautan untuk dibuka di browser, atau `done`
+/// kalau komputer ini sudah masuk.
+#[tauri::command]
+async fn tailscale_login() -> CmdResult<TailscaleLogin> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let bin = tailscale::locate().ok_or_else(|| tailscale::Problem::NotInstalled.message())?;
+        match tailscale::login(&bin) {
+            Ok(tailscale::LoginOutcome::Done) => Ok(TailscaleLogin { done: true, url: None }),
+            Ok(tailscale::LoginOutcome::Url(url)) => Ok(TailscaleLogin { done: false, url: Some(url) }),
+            Err(problem) => Err(problem.message()),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Membuka halaman Tailscale (unduhan, login, pengaktifan Funnel) di browser. Hanya domain tailscale.com.
+#[tauri::command]
+fn open_tailscale_url(app: tauri::AppHandle, url: String) -> CmdResult<()> {
+    if !tailscale::is_tailscale_url(&url) {
+        return Err("hanya tautan tailscale.com yang bisa dibuka dari sini".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn start_daemon() -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(spawn_daemon)
@@ -719,6 +758,9 @@ fn main() {
             cloudflared_plan,
             cloudflared_install,
             cloudflared_remove,
+            tailscale_status,
+            tailscale_login,
+            open_tailscale_url,
             start_daemon,
             stop_daemon,
             run_workflow,

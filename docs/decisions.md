@@ -184,3 +184,16 @@ Detail lebih lanjut akan ditambahkan mendekati waktu pengerjaan v2 — lihat [ro
 - Tujuan tunnel (`localhost:<port>`) diatur user di dashboard Cloudflare; mengganti Port lokal berarti mengganti tujuan itu juga. Karena itu perubahan port tidak memulai ulang tunnel bernama.
 - Tunnel dianggap siap setelah cloudflared melaporkan `Registered tunnel connection`; tanpa itu dalam 60 detik dianggap gagal dan dicoba lagi berjeda.
 
+## 17. Tailscale Funnel: dikendalikan Flow12, tapi tidak dipasang oleh Flow12
+
+**Keputusan:** di mode `normal` + Tailscale, Flow12 memakai program `tailscale` yang sudah terpasang: memeriksa status, membantu login (`tailscale up`, tautannya dibuka di browser), lalu menyalakan `tailscale funnel --bg <port>` dan mematikannya dengan `tailscale funnel --https=443 off`. Alamat `*.ts.net` dibaca dari `tailscale status --json` dan ditulis ke `public_host` (dibersihkan saat Funnel mati). Tidak ada token yang disimpan. Flow12 **tidak memasang** Tailscale: UI menampilkan petunjuk per sistem operasi dan tombol ke halaman unduhan resmi.
+
+**Alasan:** pemasangan Tailscale butuh hak administrator di semua sistem operasi (berbeda dengan cloudflared yang satu berkas biner), dan Flow12 tidak boleh meminta atau menyimpan kata sandi sudo. Setelah terpasang, Funnel bisa dikendalikan tanpa sudo; di Linux perlu satu perintah sekali (`sudo tailscale set --operator=$USER`) yang ditampilkan UI dengan tombol salin. Funnel juga harus diizinkan sekali di akun Tailscale (kebijakan tailnet); tautannya ditangkap dari pesan Tailscale dan ditampilkan.
+
+**Konsekuensi:**
+- Funnel hidup di `tailscaled`, bukan proses anak, jadi penyamanya (`FunnelRunner`) menyamakan *konfigurasi* dengan niat user. Semua pemanggilan `tailscale` jalan di thread terpisah dengan batas waktu supaya putaran daemon tidak tertahan.
+- Konfigurasi serve/funnel di port 443 yang bukan milik Flow12 (tujuan bukan `127.0.0.1:<port MCP>`, atau ada handler lain) tidak pernah ditimpa; tunnel gagal dengan pesan yang jelas.
+- Niat `named_tunnel` dipakai bersama oleh Cloudflare dan Tailscale, dan dimatikan otomatis saat penyedia diganti, jadi tunnel di penyedia baru tidak menyala tanpa persetujuan baru.
+- Funnel dicek ulang berkala (30 detik). Saat daemon berhenti dengan wajar, Funnel yang dinyalakan Flow12 ikut dimatikan.
+- Hanya tautan `https://*.tailscale.com` yang bisa dibuka dari UI.
+

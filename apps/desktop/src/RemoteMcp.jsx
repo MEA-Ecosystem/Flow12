@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import Cloudflared from "./Cloudflared";
 import CloudflareNamed from "./CloudflareNamed";
+import TailscalePanel from "./TailscalePanel";
 
 const MASK = "f12_" + "•".repeat(24);
 
@@ -210,22 +211,23 @@ export default function RemoteMcp({ onError }) {
               </button>
             ))}
           </div>
-          {view.provider === "tailscale" && (
-            <small className="field-hint">
-              Pasang dan nyalakan Tailscale langsung dari Flow12 menyusul di pembaruan berikutnya. Sementara itu, kalau
-              Funnel sudah kamu siapkan sendiri ke port di atas, isi Host publik di bawah.
-            </small>
-          )}
         </div>
       )}
 
       {view.mode === "normal" && view.provider === "cloudflare" && (
         <CloudflareNamed onError={onError} view={view} run={run} />
       )}
+      {view.mode === "normal" && view.provider === "tailscale" && (
+        <TailscalePanel onError={onError} view={view} run={run} />
+      )}
 
       <div className="remote-row">
         <div className="field remote-grow">
-          <label className="field-label">{view.mode === "try" ? "Host publik (terisi otomatis oleh tunnel)" : "Host publik (hostname tunnel milikmu)"}</label>
+          <label className="field-label">{view.mode === "try"
+            ? "Host publik (terisi otomatis oleh tunnel)"
+            : view.provider === "tailscale"
+              ? "Host publik (terisi otomatis oleh Tailscale)"
+              : "Host publik (hostname tunnel milikmu)"}</label>
           <input
             className="mono"
             placeholder={view.mode === "try" ? "terisi otomatis" : view.provider === "tailscale" ? "mesin.tailnet.ts.net" : "mcp.domainmu.com"}

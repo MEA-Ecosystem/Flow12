@@ -22,6 +22,7 @@
 //! dimatikan paksa, proses `cloudflared` bisa tertinggal sampai dihentikan
 //! manual; token tetap dibutuhkan untuk memakai alamatnya.
 
+use crate::tailscale::FunnelRunner;
 use crate::{cloudflared, remote};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -59,7 +60,7 @@ pub struct TunnelState {
 }
 
 impl TunnelState {
-    fn new(phase: Phase, host: Option<String>, message: Option<String>) -> Self {
+    pub(crate) fn new(phase: Phase, host: Option<String>, message: Option<String>) -> Self {
         Self { phase, host, message }
     }
 }
@@ -192,6 +193,8 @@ pub struct Runner {
     state: TunnelState,
     retry_delay: Duration,
     url_timeout: Duration,
+    /// Mode normal + Tailscale: Funnel bukan proses anak, jadi punya penyama sendiri.
+    funnel: FunnelRunner,
 }
 
 impl Runner {
@@ -206,6 +209,7 @@ impl Runner {
             state: leftover.clone(),
             retry_delay: RETRY_DELAY,
             url_timeout: URL_TIMEOUT,
+            funnel: FunnelRunner::default(),
         };
         if leftover != TunnelState::default() {
             // Hanya alamat quick tunnel yang milik daemon; host tunnel bernama milik user.
@@ -215,6 +219,12 @@ impl Runner {
             runner.set_state(TunnelState::default());
         }
         runner
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_funnel(mut self, funnel: FunnelRunner) -> Self {
+        self.funnel = funnel;
+        self
     }
 
     #[cfg(test)]
@@ -236,6 +246,23 @@ impl Runner {
         };
         // Sama seperti server MCP: tanpa token atau saat MCP mati, tidak ada tunnel.
         let base = config.enabled() && config.token().is_some();
+
+        // Tailscale Funnel hidup di tailscaled, bukan di proses anak. Selama Funnel
+        // dinyalakan atau masih perlu dimatikan, hanya penyamanya yang bekerja.
+        let funnel_wanted = base
+            && config.mode() == remote::Mode::Normal
+            && config.provider() == remote::Provider::Tailscale
+            && config.named_tunnel();
+        if funnel_wanted || self.funnel.engaged() {
+            if self.active.is_some() {
+                self.stop_active();
+                self.retry_at = None;
+            }
+            let state = self.funnel.tick(&self.root, &config, funnel_wanted).unwrap_or_default();
+            self.set_state(state);
+            return;
+        }
+
         let mut incomplete = false;
         let plan = if base && config.mode() == remote::Mode::Try && config.tunnel() {
             Some(Plan::Quick { port: config.port() })

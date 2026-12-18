@@ -19,6 +19,7 @@ const cfStatus = () => ({
 // Tiruan remote-access.json. Token baru "terlihat" lewat remote_token, seperti aslinya.
 const remote = { enabled: false, port: 7821, public_host: null, token: null, workflows: new Set(), tunnel: false, mode: "try", provider: "cloudflare", named: false, tunnelToken: null };
 // Tiruan tunnel yang dijalankan daemon: menyambung sebentar, lalu "hidup" dengan alamat acak.
+const ts = { installed: false, loggedIn: false, checks: 0 };
 const tun = { phase: "stopped", host: null, own: false };
 let tunTimer;
 const stopMockTunnel = () => {
@@ -39,6 +40,20 @@ const startMockTunnel = () => {
 // Tunnel bernama: alamat milik user, tidak pernah diubah atau dihapus tunnelnya.
 const startMockNamed = () => {
   stopMockTunnel();
+  if (remote.provider === "tailscale") {
+    if (!ts.installed || !ts.loggedIn) {
+      Object.assign(tun, { phase: "failed", message: !ts.installed ? "Tailscale belum terpasang, pasang dulu dari Pengaturan" : "Tailscale belum login; klik Masuk ke Tailscale di Pengaturan" });
+      return;
+    }
+    tun.phase = "starting";
+    tunTimer = setTimeout(() => {
+      tun.phase = "running";
+      tun.host = "laptop-kudo.tail1234.ts.net";
+      tun.own = true;
+      remote.public_host = tun.host;
+    }, 1500);
+    return;
+  }
   if (!remote.tunnelToken || !remote.public_host) {
     Object.assign(tun, { phase: "failed", message: "isi token tunnel dan host publik dulu, baru tunnel bisa dinyalakan" });
     return;
@@ -192,6 +207,28 @@ export default async function call(name, args) {
       return null;
     case "mcp_config":
       return JSON.stringify({ mcpServers: { flow12: { command: "flow12-desktop", args: ["--mcp"] } } }, null, 2);
+    case "tailscale_status":
+      await sleep(300);
+      // Pengembangan di browser: anggap Tailscale terpasang setelah dicek ketiga kalinya.
+      if (++ts.checks >= 3) ts.installed = true;
+      return {
+        os: "linux",
+        installed: ts.installed,
+        path: ts.installed ? "/usr/bin/tailscale" : null,
+        state: !ts.installed ? "not_installed" : ts.loggedIn ? "running" : "needs_login",
+        host: ts.loggedIn ? "laptop-kudo.tail1234.ts.net" : null,
+        auth_url: null,
+        problem: null,
+        download_url: "https://tailscale.com/download",
+      };
+    case "tailscale_login":
+      await sleep(500);
+      ts.loggedIn = true;
+      return { done: false, url: "https://login.tailscale.com/a/mock123" };
+    case "open_tailscale_url":
+      if (!/^https:\/\/([a-z0-9-]+\.)*tailscale\.com(\/|$)/.test(args.url)) throw "hanya tautan tailscale.com yang bisa dibuka dari sini";
+      globalThis.open?.(args.url, "_blank");
+      return null;
     case "cloudflared_status":
       return cfStatus();
     case "cloudflared_plan":
@@ -219,7 +256,7 @@ export default async function call(name, args) {
       remote.enabled = args.enabled;
       if (!args.enabled) stopMockTunnel();
       else if (remote.mode === "try" && remote.tunnel) startMockTunnel();
-      else if (remote.mode === "normal" && remote.provider === "cloudflare" && remote.named) startMockNamed();
+      else if (remote.mode === "normal" && remote.named) startMockNamed();
       return remoteView();
     case "remote_set_port":
       if (!(args.port >= 1024 && args.port <= 65535)) throw "port harus antara 1024 dan 65535";
@@ -250,6 +287,7 @@ export default async function call(name, args) {
       return remoteView();
     case "remote_set_provider":
       remote.provider = args.provider;
+      if (remote.mode === "normal") stopMockTunnel();
       return remoteView();
     case "remote_set_tunnel_token": {
       const text = (args.token ?? "").trim();
