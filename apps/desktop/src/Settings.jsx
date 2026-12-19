@@ -1,9 +1,25 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { AlertSettings } from "./Alerts";
 import RemoteMcp from "./RemoteMcp";
+import { NavRow, NavHead } from "./SettingsNav";
+
+// Judul tiap halaman. Kuncinya dipakai sebagai jalur: ["remote", "koneksi"].
+const TITLES = {
+  daemon: "Daemon & tray",
+  alerts: "Peringatan",
+  mcp: "Asisten AI (MCP)",
+  remote: "MCP jarak jauh",
+};
 
 export default function Settings({ onClose, onError, onCopyMcp, confirmDaemon = false, onConfirmDaemon = () => {} }) {
+  // Jalur halaman: [] = menu utama, ["remote"] = satu tingkat masuk, dst.
+  const [path, setPath] = useState([]);
+  const pathRef = useRef(path);
+  pathRef.current = path;
+  const go = (...next) => setPath(next);
+  const back = () => setPath((p) => p.slice(0, -1));
+
   const [autostart, setAutostart] = useState(null); // null = belum diketahui
 
   const [toTray, setToTray] = useState(false);
@@ -21,8 +37,13 @@ export default function Settings({ onClose, onError, onCopyMcp, confirmDaemon = 
   const refresh = () => api.autostart_enabled().then(setAutostart).catch(onError);
   useEffect(() => {
     refresh();
+    // Esc: mundur satu tingkat dulu; baru menutup di menu utama.
     // Panel yang melayang di atas halaman ditutup lebih dulu.
-    const onKey = (e) => e.key === "Escape" && !document.querySelector(".drawer, .daemon-pop") && onClose();
+    const onKey = (e) => {
+      if (e.key !== "Escape" || document.querySelector(".drawer, .daemon-pop")) return;
+      if (pathRef.current.length > 0) setPath((p) => p.slice(0, -1));
+      else onClose();
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
@@ -37,44 +58,87 @@ export default function Settings({ onClose, onError, onCopyMcp, confirmDaemon = 
     refresh();
   };
 
+  const [top, sub] = path;
+
+  // Tombol kembali di tingkat pertama mengarah ke "Pengaturan", di tingkat kedua ke induknya.
+  const head = top && (
+    <NavHead
+      backLabel={sub ? TITLES[top] : "Pengaturan"}
+      title={sub ? remoteTitle(sub) : TITLES[top]}
+      onBack={back}
+    />
+  );
+
   return (
     <div className="settings-page" aria-label="Pengaturan">
       <div className="settings-wrap">
-        <h1>Pengaturan</h1>
-        <section>
-          <h2>Daemon</h2>
-          <label className="settings-check">
-            <input type="checkbox" checked={autostart === true} disabled={autostart === null} onChange={(e) => toggle(e.target.checked)} />
-            Nyalakan daemon (dan ikon tray) saat login
-          </label>
-          <label className="settings-check">
-            <input type="checkbox" checked={confirmDaemon} onChange={(e) => onConfirmDaemon(e.target.checked)} />
-            Minta konfirmasi sebelum menyalakan atau mematikan daemon
-          </label>
-          <label className="settings-check">
-            <input type="checkbox" checked={showTray} onChange={(e) => toggleShow(e.target.checked)} />
-            Tampilkan ikon tray
-          </label>
-          <label className="settings-check">
-            <input type="checkbox" checked={toTray && showTray} disabled={!showTray} onChange={(e) => toggleTray(e.target.checked)} />
-            Tetap di tray saat jendela ditutup
-          </label>
-        </section>
-        <section>
-          <h2>Peringatan</h2>
-          <AlertSettings onError={onError} />
-        </section>
-        <section>
-          <h2>Asisten AI (MCP)</h2>
-          <button className="btn btn-small" onClick={onCopyMcp}>
-            Salin konfigurasi MCP
-          </button>
-        </section>
-        <section>
-          <h2>MCP jarak jauh (AI berbasis web)</h2>
-          <RemoteMcp onError={onError} />
-        </section>
+        {!top && <h1>Pengaturan</h1>}
+
+        {!top && (
+          <div className="nav-list nav-page">
+            <NavRow icon="power" title={TITLES.daemon} hint="Mulai saat login, ikon tray, konfirmasi" onClick={() => go("daemon")} />
+            <NavRow icon="alertCircle" title={TITLES.alerts} hint="Notifikasi dan alarm saat workflow gagal" onClick={() => go("alerts")} />
+            <NavRow icon="sparkle" title={TITLES.mcp} hint="Salin konfigurasi untuk asisten AI di komputer ini" onClick={() => go("mcp")} />
+            <NavRow icon="globe" title={TITLES.remote} hint="Hubungkan AI berbasis web lewat tunnel" onClick={() => go("remote")} />
+          </div>
+        )}
+
+        {top === "daemon" && (
+          <div className="nav-page">
+            {head}
+            <section>
+              <label className="settings-check">
+                <input type="checkbox" checked={autostart === true} disabled={autostart === null} onChange={(e) => toggle(e.target.checked)} />
+                Nyalakan daemon (dan ikon tray) saat login
+              </label>
+              <label className="settings-check">
+                <input type="checkbox" checked={confirmDaemon} onChange={(e) => onConfirmDaemon(e.target.checked)} />
+                Minta konfirmasi sebelum menyalakan atau mematikan daemon
+              </label>
+              <label className="settings-check">
+                <input type="checkbox" checked={showTray} onChange={(e) => toggleShow(e.target.checked)} />
+                Tampilkan ikon tray
+              </label>
+              <label className="settings-check">
+                <input type="checkbox" checked={toTray && showTray} disabled={!showTray} onChange={(e) => toggleTray(e.target.checked)} />
+                Tetap di tray saat jendela ditutup
+              </label>
+            </section>
+          </div>
+        )}
+
+        {top === "alerts" && (
+          <div className="nav-page">
+            {head}
+            <section>
+              <AlertSettings onError={onError} />
+            </section>
+          </div>
+        )}
+
+        {top === "mcp" && (
+          <div className="nav-page">
+            {head}
+            <section>
+              <p className="field-hint nav-intro">Salin konfigurasi ini ke asisten AI yang berjalan di komputer yang sama dengan Flow12.</p>
+              <button className="btn btn-small" onClick={onCopyMcp}>
+                Salin konfigurasi MCP
+              </button>
+            </section>
+          </div>
+        )}
+
+        {top === "remote" && (
+          <div className="nav-page">
+            {head}
+            <RemoteMcp onError={onError} page={sub ?? null} go={(p) => go("remote", p)} />
+          </div>
+        )}
       </div>
     </div>
   );
+}
+
+function remoteTitle(id) {
+  return { koneksi: "Koneksi & tunnel", akses: "URL & token", workflow: "Workflow untuk AI" }[id] ?? id;
 }

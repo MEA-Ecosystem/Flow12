@@ -847,3 +847,26 @@ body.resizing { cursor: ns-resize; user-select: none; }
 .new-more { width: 42px; justify-content: center; border-left: 1px solid color-mix(in srgb, var(--c-accent) 25%, transparent) !important; border-radius: 0 999px 999px 0; }
 .new-plus { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--c-accent); color: #fff; }
 .new-split .menu-pop { top: calc(100% + 6px); }
+
+/* --- Pengaturan bertingkat (menu -> sub-halaman) --- */
+.nav-list { display: grid; gap: 8px; }
+.nav-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; text-align: left; font: inherit; color: var(--c-text-primary); background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 14px; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.nav-row:hover { border-color: var(--c-border-strong); }
+.nav-row:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
+.nav-row-ico { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--c-accent-muted); color: var(--c-accent-text); }
+.nav-row-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.nav-row-text strong { font-size: 13.5px; font-weight: 700; }
+.nav-row-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--c-text-muted); }
+.nav-row-chev { flex: none; color: var(--c-text-muted); }
+.nav-head { display: grid; gap: 4px; margin-bottom: 12px; }
+.nav-back { justify-self: start; display: inline-flex; align-items: center; gap: 2px; padding: 4px 8px 4px 0; border: 0; background: none; font: inherit; font-size: 12.5px; font-weight: 700; color: var(--c-text-secondary); cursor: pointer; }
+.nav-back:hover { color: var(--c-text-primary); }
+.nav-back .ico { transform: rotate(180deg); }
+.settings-wrap .nav-title { margin: 0; font-size: 18px; font-weight: 800; letter-spacing: -0.01em; }
+.nav-intro { margin-bottom: 10px; }
+.nav-page { display: grid; gap: 12px; align-content: start; animation: nav-in 0.16s ease-out; }
+.nav-page > .nav-head { margin-bottom: 0; }
+.remote-section { display: grid; gap: 12px; padding: 14px; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 14px; }
+.settings-wrap .remote-section h2 { margin: 0; }
+@keyframes nav-in { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .nav-page { animation: none; } }
