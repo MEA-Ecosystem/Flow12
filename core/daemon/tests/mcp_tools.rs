@@ -6,6 +6,7 @@ use flow12d::remote;
 use flow12d::storage::WorkflowStore;
 use serde_json::{json, Value};
 use std::path::Path;
+use uuid::Uuid;
 
 fn ask_as(root: &Path, access: Access, method: &str, params: Value) -> Value {
     let message = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
@@ -201,7 +202,11 @@ fn tulisan_ai_jarak_jauh_tetap_usulan_dan_eksekusi_lain_tidak_bisa_diintip() {
     let created = json_of(&text);
     assert_eq!(created["enabled"], false);
     assert_eq!(created["pending_review"], true);
-    assert!(created["next_step"].as_str().unwrap().contains("Pengaturan MCP jarak jauh"));
+    // Buatan AI otomatis masuk daftar izin akses jarak jauh.
+    let new_id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+    assert!(remote::load(root).unwrap().allows(new_id));
+    let (error, listed) = tool_as(root, Access::Remote, "list_workflows", json!({}));
+    assert!(!error && listed.contains(&new_id.to_string()), "{listed}");
     let saved = WorkflowStore::new(root).load_all().unwrap();
     assert!(saved.len() == 1 && !saved[0].enabled && saved[0].pending_review);
 

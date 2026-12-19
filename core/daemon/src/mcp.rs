@@ -657,7 +657,18 @@ fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<St
             let (mut workflow, warnings) = workflow_spec::from_spec(arguments, base.as_ref())?;
             store.save_for_ai(&mut workflow).map_err(|e| e.to_string())?;
             let mut note = "Tersimpan sebagai usulan: nonaktif dan menunggu user memeriksa lalu mengaktifkannya sendiri di aplikasi Flow12. AI tidak bisa mengaktifkannya. Jelaskan ke user apa yang kamu buat (terutama perintah, URL, dan skrip) dan minta ia memeriksanya.".to_string();
-            if access == Access::Remote && !is_allowed(workflow.id) {
+            if name == "create_workflow" {
+                // Buatan AI otomatis boleh dipakai AI lewat MCP jarak jauh. Ini hanya
+                // soal terlihat/terjangkau; menjalankannya tetap menunggu user mengaktifkan.
+                let id = workflow.id;
+                if let Err(e) = remote::update(root, |list| {
+                    list.allow(id);
+                    Ok(())
+                }) {
+                    tracing::warn!("gagal mengizinkan workflow buatan AI untuk akses jarak jauh: {e}");
+                    note.push_str(" Agar bisa kamu lihat atau jalankan dari jauh setelah disetujui, user perlu mencentangnya di Pengaturan MCP jarak jauh.");
+                }
+            } else if access == Access::Remote && !is_allowed(workflow.id) {
                 note.push_str(" Agar bisa kamu lihat atau jalankan dari jauh setelah disetujui, user perlu mencentangnya di Pengaturan MCP jarak jauh.");
             }
             if was_active {

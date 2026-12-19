@@ -1427,6 +1427,26 @@ export default function App() {
     refresh();
   }, [refresh]);
 
+  // Workflow bisa dibuat/diubah dari luar aplikasi (AI lewat MCP), jadi daftar
+  // dibaca ulang berkala. Daftar hanya diganti kalau ada yang berubah.
+  useEffect(() => {
+    let alive = true;
+    const sig = (all) => all.map((w) => `${w.id}|${w.updated_at}|${w.enabled}|${w.pending_review}`).join(",");
+    const poll = async () => {
+      try {
+        const next = await api.list_workflows();
+        if (alive) setList((prev) => (sig(prev) === sig(next) ? prev : next));
+      } catch {
+        /* jaring pengaman; kegagalan sesaat diabaikan */
+      }
+    };
+    const timer = setInterval(poll, 3000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, []);
+
   useEffect(() => {
     let alive = true;
     const poll = async () => {
