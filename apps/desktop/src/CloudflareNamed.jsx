@@ -106,6 +106,12 @@ export default function CloudflareNamed({ onError, view, run }) {
             <li>
               Ketik hostname tadi di kolom <b>Host publik</b> di bawah, lalu klik <b>Nyalakan tunnel</b>.
             </li>
+            <li>
+              Kembali ke menu <b>MCP jarak jauh → URL &amp; token</b>, lalu salin <b>URL konektor</b> dan{" "}
+              <b>Token / Kunci API</b>. Di claude.ai: Plugin → Tambahkan → Konektor kustom, tempel URL-nya, pilih metode
+              masuk <b>Kunci API</b> (kirim sebagai <b>Authorization: Bearer</b>), tempel token-nya, lalu klik{" "}
+              <b>Tambahkan</b>.
+            </li>
           </ol>
           <small className="field-hint">
             Nama menu di Cloudflare bisa sedikit berbeda dari di atas. Kalau tunnel gagal: pastikan token tersalin

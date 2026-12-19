@@ -271,7 +271,7 @@ export default function RemoteMcp({ onError, page = null, go = () => {} }) {
 
         <section className="remote-section">
           <div className="field">
-            <label className="field-label">Token (header Authorization: Bearer)</label>
+            <label className="field-label">Token / Kunci API (dikirim sebagai Authorization: Bearer)</label>
             {view.has_token ? (
               <>
                 <div className="remote-secret">
