@@ -88,7 +88,8 @@ fn new_workflow(name: String) -> CmdResult<Workflow> {
 #[tauri::command]
 fn save_workflow(mut workflow: Workflow) -> CmdResult<Workflow> {
     workflow.validate().map_err(|e| e.to_string())?;
-    store()?.save(&mut workflow).map_err(|e| e.to_string())?;
+    // Aplikasi ini adalah user: mengaktifkan berarti sudah memeriksa (menghapus tanda pending_review).
+    store()?.save_for_user(&mut workflow).map_err(|e| e.to_string())?;
     Ok(workflow)
 }
 

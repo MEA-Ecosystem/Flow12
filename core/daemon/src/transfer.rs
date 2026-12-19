@@ -36,6 +36,7 @@ pub fn import(store: &WorkflowStore, path: &Path) -> Result<Workflow, String> {
 
     workflow.id = Uuid::new_v4();
     workflow.enabled = false;
+    workflow.pending_review = true;
     workflow.created_at = Utc::now();
     store.save(&mut workflow).map_err(|e| e.to_string())?;
     Ok(workflow)
@@ -63,6 +64,7 @@ mod tests {
 
         assert_ne!(baru.id, asli.id);
         assert!(!baru.enabled);
+        assert!(baru.pending_review, "hasil impor menunggu pemeriksaan user");
         assert_eq!(baru.name, "Contoh");
         assert_eq!(baru.nodes.len(), asli.nodes.len());
         assert_eq!(store.load_all().unwrap().len(), 2);

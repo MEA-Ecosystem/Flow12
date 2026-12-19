@@ -366,6 +366,12 @@ input:focus, select:focus, textarea:focus { border-color: var(--c-accent); outli
 }
 .snack span { flex: 1; }
 .snack-ok { border-color: var(--c-success-border); color: var(--c-success-text); }
+.review-banner {
+  position: absolute; left: 16px; top: 64px; z-index: 5; max-width: min(460px, 70%); display: flex; align-items: flex-start; gap: 10px;
+  padding: 10px 14px; border-radius: 14px; font-size: 13px; line-height: 1.45; background: var(--c-warning-bg); color: var(--c-warning-text);
+  border: 1px solid var(--c-warning-border); box-shadow: var(--f12-shadow-float);
+}
+.review-banner span { flex: 1; }
 .snack-error { border-color: var(--c-danger-border); color: var(--c-danger-text); }
 .canvas-hint {
   position: absolute; left: 50%; top: 22px; transform: translateX(-50%); z-index: 2; padding: 8px 16px; border-radius: 999px;

@@ -238,14 +238,19 @@ impl VariableStore {
     /// semua yang dicatat atau ditampilkan (riwayat, log langsung,
     /// peringatan, MCP). Secret yang tidak bisa dibaca dilewati.
     pub fn redact(&self, text: &str) -> String {
-        let secrets: Vec<String> = self
-            .list()
+        redact_values(text, &self.secret_values())
+    }
+
+    /// Nilai semua secret yang terbaca. Diambil sekali lalu dipakai berkali-kali
+    /// dengan [`redact_values`], supaya banyak teks disensor tanpa membuka
+    /// penyimpanan kredensial OS berulang kali.
+    pub fn secret_values(&self) -> Vec<String> {
+        self.list()
             .unwrap_or_default()
             .iter()
             .filter(|v| v.is_secret)
             .filter_map(|v| self.resolve(&v.name).ok())
-            .collect();
-        redact_values(text, &secrets)
+            .collect()
     }
 
     /// Mengambil nilai asli satu variable untuk dipakai saat eksekusi
@@ -277,7 +282,7 @@ impl VariableStore {
 /// rusak gara-gara secret seperti "1" cocok di mana-mana.
 const MIN_REDACT_CHARS: usize = 4;
 
-fn redact_values(text: &str, secrets: &[String]) -> String {
+pub fn redact_values(text: &str, secrets: &[String]) -> String {
     let mut forms: Vec<String> = Vec::new();
     for secret in secrets {
         if secret.chars().count() < MIN_REDACT_CHARS {

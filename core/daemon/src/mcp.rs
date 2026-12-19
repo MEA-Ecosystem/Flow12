@@ -3,11 +3,12 @@
 //!
 //! Protokolnya JSON-RPC 2.0, satu pesan per baris.
 
-use crate::executor::{execute, DefaultRunner, Execution};
+use crate::executor::{execute, DefaultRunner, Execution, Status};
 use crate::ipc::{send, Request, Response};
 use crate::remote::{self, RemoteAccess};
 use crate::storage::WorkflowStore;
-use crate::variables::VariableStore;
+use crate::variables::{redact_values, VariableStore};
+use crate::workflow_spec;
 use crate::{daemon, run_log};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -16,8 +17,21 @@ use uuid::Uuid;
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 
-/// Batas output per node yang dikirim ke AI, dalam karakter.
-const OUTPUT_LIMIT: usize = 4_000;
+/// Batas output per langkah, dalam karakter dan baris. `RUN_*` untuk hasil satu
+/// eksekusi dan detail satu eksekusi; `HISTORY_*` untuk ringkasan riwayat.
+const RUN_CHARS: usize = 2_000;
+const RUN_LINES: usize = 40;
+const HISTORY_CHARS: usize = 300;
+const HISTORY_LINES: usize = 6;
+const HISTORY_STEPS: usize = 12;
+const STDERR_CHARS: usize = 1_000;
+
+/// Dikirim ke AI saat sambungan dibuka, supaya pemakaiannya benar tanpa menebak.
+const INSTRUCTIONS: &str = "Flow12 menjalankan workflow otomatis di komputer user: tiap workflow adalah rangkaian node (jalankan program, baca/tulis file, HTTP, kondisi, dll.) yang bisa mengubah file dan menjalankan program. \
+Aturan: (1) Jalankan workflow (run_workflow) hanya kalau user memintanya. (2) Baca status hasil: 'failed' berarti gagal, lihat failed_node, error, exit_code, stderr; jangan menyimpulkan berhasil kalau status bukan 'success'. \
+(3) Sebelum melihat isi workflow pakai get_workflow; sebelum menulis atau mengubahnya baca get_guide (topik 'buat'). \
+(4) create_workflow dan update_workflow hanya menyimpan usulan: workflow selalu nonaktif dan baru bisa dipakai setelah user memeriksa dan mengaktifkannya sendiri di aplikasi Flow12. Jelaskan ke user apa yang kamu buat dan minta ia memeriksanya. \
+(5) Nilai rahasia (secret) tidak pernah terlihat; di workflow dipanggil lewat {{var.NAMA}}. Jangan menulis token atau password langsung ke workflow.";
 
 /// Melayani sampai stdin ditutup oleh aplikasi AI.
 pub fn serve(root: &Path, input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
@@ -64,9 +78,10 @@ pub fn handle_as(root: &Path, line: &str, access: Access) -> Option<Value> {
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "flow12", "version": env!("CARGO_PKG_VERSION") },
+            "instructions": INSTRUCTIONS,
         }),
         "ping" => json!({}),
-        "tools/list" => json!({ "tools": tools() }),
+        "tools/list" => json!({ "tools": tools(access) }),
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or("");
             let outcome = call(root, access, name, &params["arguments"]);
@@ -85,30 +100,391 @@ fn error(id: Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
-fn tools() -> Value {
+fn tools(access: Access) -> Value {
     let by_id = json!({
         "type": "object",
         "properties": { "id": { "type": "string", "description": "ID dari list_workflows" } },
         "required": ["id"],
     });
-    json!([
+    let spec = |with_id: bool| {
+        let mut properties = json!({
+            "name": { "type": "string", "description": "Nama workflow (maks. 100 karakter)" },
+            "entry": { "type": "string", "description": "key node trigger; kosong = node pertama" },
+            "nodes": {
+                "type": "array",
+                "description": "Daftar node. Tiap node: key (unik), label, type, isian sesuai jenisnya, dan sambungan (next, on_true, on_false, default, body, branches, cases[].next) yang berisi key node lain. Baca get_guide topik 'buat'.",
+                "items": { "type": "object" },
+            },
+        });
+        let mut required = vec!["name", "nodes"];
+        if with_id {
+            properties["id"] = json!({ "type": "string", "description": "ID workflow yang isinya diganti" });
+            required.push("id");
+        }
+        json!({ "type": "object", "properties": properties, "required": required })
+    };
+    let mut all = json!([
         {
             "name": "list_workflows",
             "description": "Daftar workflow Flow12 di komputer ini beserta ID, status aktif, dan node-nya.",
             "inputSchema": { "type": "object", "properties": {} },
         },
         {
+            "name": "get_workflow",
+            "description": "Isi lengkap satu workflow: tiap node dengan jenis, perintah/URL/path/template, kondisi, dan sambungannya (key n1, n2, ...). Bentuknya sama dengan yang diterima update_workflow. Nilai secret tidak pernah muncul.",
+            "inputSchema": by_id,
+        },
+        {
             "name": "run_workflow",
-            "description": "Jalankan satu workflow aktif sekarang dan kembalikan hasil tiap node. Workflow bisa menjalankan program dan mengubah file, jadi jalankan hanya kalau user memintanya.",
+            "description": "Jalankan satu workflow aktif sekarang dan kembalikan hasil tiap node. Hasil bertanda error kalau ada node yang gagal (lihat failed_node, error, exit_code, stderr). Workflow bisa menjalankan program dan mengubah file, jadi jalankan hanya kalau user memintanya.",
             "inputSchema": by_id,
         },
         {
             "name": "workflow_history",
-            "description": "Lima eksekusi terakhir sebuah workflow.",
-            "inputSchema": by_id,
+            "description": "Ringkasan eksekusi terakhir sebuah workflow (default 5), dengan output tiap langkah dipendekkan. Untuk detail satu eksekusi pakai get_run.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "ID dari list_workflows" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 10, "description": "Jumlah eksekusi, 1 sampai 10 (bawaan 5)" },
+                },
+                "required": ["id"],
+            },
         },
-    ])
+        {
+            "name": "get_run",
+            "description": "Detail satu eksekusi berdasarkan run_id dari run_workflow atau workflow_history: status tiap langkah, error, exit_code, stderr, dan output yang lebih panjang.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "run_id": { "type": "string", "description": "run_id eksekusi" } },
+                "required": ["run_id"],
+            },
+        },
+        {
+            "name": "get_guide",
+            "description": "Panduan memakai Flow12: jenis node dan isiannya, template {{prev.output}} dan {{var.NAMA}}, dan cara menulis workflow untuk create_workflow/update_workflow. Tanpa topik: ringkasan dan daftar topik.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "topic": { "type": "string", "description": "mis. buat, template, node, perilaku, atau nama jenis node seperti RunShellCommand" } },
+            },
+        },
+        {
+            "name": "set_workflow_enabled",
+            "description": "Aktifkan atau matikan sebuah workflow (workflow aktif bisa berjalan otomatis sesuai pemicunya). Panggil hanya kalau user memintanya. Workflow yang dibuat/diubah AI atau diimpor dan belum diperiksa user tidak bisa diaktifkan lewat alat ini.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "ID dari list_workflows" },
+                    "enabled": { "type": "boolean", "description": "true = aktifkan, false = matikan" },
+                },
+                "required": ["id", "enabled"],
+            },
+        },
+        {
+            "name": "create_workflow",
+            "description": "Membuat workflow baru. Hanya usulan: tersimpan nonaktif dan menunggu user memeriksa lalu mengaktifkannya sendiri di aplikasi Flow12; AI tidak bisa mengaktifkannya. Hanya dari AI di komputer ini. Baca get_guide topik 'buat' dulu, dan jelaskan isinya ke user.",
+            "inputSchema": spec(false),
+        },
+        {
+            "name": "update_workflow",
+            "description": "Mengganti seluruh isi workflow yang ada (ambil bentuk saat ini dari get_workflow, ubah, kirim utuh). Workflow jadi nonaktif dan menunggu user memeriksa lalu mengaktifkannya lagi, bahkan kalau tadinya aktif. Hanya dari AI di komputer ini.",
+            "inputSchema": spec(true),
+        },
+    ]);
+    // Menulis workflow hanya untuk AI di komputer ini; AI jarak jauh tidak diberi tahu alatnya ada.
+    if access == Access::Remote {
+        if let Some(list) = all.as_array_mut() {
+            list.retain(|tool| !matches!(tool["name"].as_str(), Some("create_workflow" | "update_workflow")));
+        }
+    }
+    all
 }
+
+// ---------------------------------------------------------------- memendekkan dan menyensor
+
+/// Menyensor nilai secret dan pola token yang dikenal, sebelum teks dipotong.
+struct Cleaner {
+    secrets: Vec<String>,
+}
+
+impl Cleaner {
+    fn new(root: &Path) -> Self {
+        Self { secrets: VariableStore::new(root).secret_values() }
+    }
+
+    fn text(&self, text: &str) -> String {
+        scrub_tokens(&redact_values(text, &self.secrets))
+    }
+}
+
+const MASK: &str = "•••";
+
+/// Token yang tidak terdaftar sebagai secret tapi bentuknya dikenal: token bot Telegram
+/// (`123456789:AA...`) dan token MCP Flow12 sendiri (`f12_...`). Jaring pengaman untuk
+/// token yang diketik langsung di node atau muncul di URL galat.
+fn scrub_tokens(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let token_char = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
+    let mut out = String::with_capacity(text.len());
+    let (mut i, mut copied) = (0, 0);
+    while i < bytes.len() {
+        let boundary = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+        let mut end = None;
+        // Token Telegram menempel pada kata `bot` di URL, jadi huruf di depannya boleh; angka tidak.
+        if (i == 0 || !bytes[i - 1].is_ascii_digit()) && bytes[i].is_ascii_digit() {
+            let digits = bytes[i..].iter().take_while(|b| b.is_ascii_digit()).count();
+            let colon = i + digits;
+            if (6..=12).contains(&digits) && bytes.get(colon) == Some(&b':') {
+                let body = bytes[colon + 1..].iter().take_while(|b| token_char(**b)).count();
+                if body >= 30 {
+                    end = Some(colon + 1 + body);
+                }
+            }
+        } else if boundary && bytes[i..].starts_with(b"f12_") {
+            let body = bytes[i + 4..].iter().take_while(|b| b.is_ascii_alphanumeric()).count();
+            if body >= 20 {
+                end = Some(i + 4 + body);
+            }
+        }
+        match end {
+            Some(end) => {
+                out.push_str(&text[copied..i]);
+                out.push_str(MASK);
+                i = end;
+                copied = end;
+            }
+            None => i += 1,
+        }
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+/// Potong di batas karakter (bukan byte) dan beri tanda.
+fn cut(text: &str, chars: usize) -> String {
+    match text.char_indices().nth(chars) {
+        Some((at, _)) => format!("{}… (dipotong)", &text[..at]),
+        None => text.to_string(),
+    }
+}
+
+/// Membuang bagian JSON yang hanya bising (mis. `entities` dari Telegram) dan
+/// memendekkan array panjang. `None` kalau teks bukan JSON.
+fn slim_json(text: &str) -> Option<String> {
+    fn slim(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                map.remove("entities");
+                map.remove("caption_entities");
+                map.values_mut().for_each(slim);
+            }
+            Value::Array(items) => {
+                if items.len() > 20 {
+                    let more = items.len() - 20;
+                    items.truncate(20);
+                    items.push(json!(format!("… ({more} item lainnya)")));
+                }
+                items.iter_mut().for_each(slim);
+            }
+            _ => {}
+        }
+    }
+    let trimmed = text.trim();
+    if !(trimmed.starts_with('{') || trimmed.starts_with('[')) {
+        return None;
+    }
+    let mut value: Value = serde_json::from_str(trimmed).ok()?;
+    slim(&mut value);
+    Some(value.to_string())
+}
+
+/// Output yang sudah disensor, dipendekkan: JSON dirampingkan, baris dan karakter dibatasi.
+fn compact(text: &str, chars: usize, lines: usize) -> String {
+    let text = slim_json(text).unwrap_or_else(|| text.to_string());
+    let all: Vec<&str> = text.lines().collect();
+    let text = if all.len() > lines {
+        format!("{}\n… ({} baris lainnya)", all[..lines].join("\n"), all.len() - lines)
+    } else {
+        text
+    };
+    cut(&text, chars)
+}
+
+struct Failure {
+    error: String,
+    exit_code: Option<i64>,
+    stderr: Option<String>,
+    timed_out: bool,
+}
+
+/// Memecah pesan gagal sebuah langkah. Perintah yang keluar dengan kode bukan nol
+/// dilaporkan `'prog' gagal (exit status: N): <stderr>`.
+fn parse_failure(message: &str) -> Failure {
+    let timed_out = message.contains("melewati batas waktu");
+    if let Some((head, stderr)) = message.split_once("): ") {
+        if let Some((_, paren)) = head.rsplit_once(" gagal (") {
+            let code = paren
+                .strip_prefix("exit status: ")
+                .or_else(|| paren.strip_prefix("exit code: "))
+                .and_then(|n| n.trim().parse::<i64>().ok());
+            return Failure {
+                error: format!("{head})"),
+                exit_code: code,
+                stderr: Some(stderr.trim().to_string()).filter(|s| !s.is_empty()),
+                timed_out,
+            };
+        }
+    }
+    Failure { error: message.trim().to_string(), exit_code: None, stderr: None, timed_out }
+}
+
+struct Limits {
+    chars: usize,
+    lines: usize,
+    steps: usize,
+}
+
+fn step_json(step: &crate::executor::Step, cleaner: &Cleaner, limits: &Limits) -> Value {
+    // Disensor dulu, baru dipotong; kalau terbalik, secret yang terbelah di batas lolos.
+    let output = cleaner.text(&step.output);
+    if matches!(step.status, Status::Success) {
+        return json!({ "node": step.label, "status": "success", "output": compact(&output, limits.chars, limits.lines) });
+    }
+    let failure = parse_failure(&output);
+    let mut value = json!({ "node": step.label, "status": "failed", "error": cut(&failure.error, 500) });
+    if let Some(code) = failure.exit_code {
+        value["exit_code"] = json!(code);
+    }
+    if let Some(stderr) = failure.stderr {
+        value["stderr"] = json!(compact(&stderr, STDERR_CHARS, limits.lines));
+    }
+    if failure.timed_out {
+        value["timed_out"] = json!(true);
+    }
+    value
+}
+
+/// Ringkasan satu eksekusi untuk AI. `status` dan `failed_node` ada di paling atas.
+fn brief(run: &Execution, cleaner: &Cleaner, limits: &Limits) -> Value {
+    let failed = run.steps.iter().find(|s| matches!(s.status, Status::Failed));
+    let steps: Vec<Value> = run.steps.iter().take(limits.steps).map(|s| step_json(s, cleaner, limits)).collect();
+    let mut value = json!({
+        "run_id": run.id,
+        "workflow_id": run.workflow_id,
+        "status": if matches!(run.status, Status::Success) && failed.is_none() { "success" } else { "failed" },
+        "failed_node": failed.map(|s| cleaner.text(&s.label)),
+        "started_at": run.started_at,
+        "steps": steps,
+    });
+    if run.steps.len() > limits.steps {
+        value["steps_omitted"] = json!(run.steps.len() - limits.steps);
+    }
+    value
+}
+
+fn is_failed(value: &Value) -> bool {
+    value["status"] != "success"
+}
+
+// ---------------------------------------------------------------- panduan
+
+const GUIDE_OVERVIEW: &str = "\
+Flow12: workflow = rangkaian node. Satu node trigger di awal, lalu node aksi/logika yang disambung. Data tiap node diteruskan ke node berikutnya sebagai teks (`prev`).
+Alat: list_workflows, get_workflow, run_workflow, workflow_history, get_run, set_workflow_enabled, create_workflow, update_workflow, get_guide.
+Topik get_guide: buat (cara menulis workflow), template (`{{prev.output}}` dan `{{var.NAMA}}`), node (semua jenis node), perilaku (urutan, gagal, ulang), pemicu, atau nama jenis node (mis. RunShellCommand, HttpRequest, Condition).
+Aturan: jalankan hanya atas permintaan user. Workflow yang kamu buat/ubah selalu nonaktif sampai user memeriksa dan mengaktifkannya sendiri di Flow12.";
+
+const GUIDE_CREATE: &str = "\
+Menulis workflow untuk create_workflow / update_workflow (bentuk yang sama dengan hasil get_workflow):
+{
+  \"name\": \"Laporan harian\",
+  \"entry\": \"n1\",
+  \"nodes\": [
+    { \"key\": \"n1\", \"label\": \"Mulai\", \"type\": \"TriggerManual\", \"next\": \"n2\" },
+    { \"key\": \"n2\", \"label\": \"Cek disk\", \"type\": \"RunShellCommand\", \"command\": \"df\", \"args\": [\"-h\"], \"timeout_secs\": 30, \"next\": \"n3\" },
+    { \"key\": \"n3\", \"label\": \"Kirim\", \"type\": \"HttpRequest\", \"method\": \"POST\", \"url\": \"https://contoh.com/hook?k={{var.HOOK_KEY}}\", \"body\": \"{{prev.output}}\" }
+  ]
+}
+Aturan:
+- Tiap node punya `key` unik (teks pendek), `label`, dan `type`; isian lain sesuai jenisnya (get_guide topik node).
+- Sambungan ditulis dengan key node tujuan: `next` (alur biasa), `on_true`/`on_false` (Condition), `cases[].next` dan `default` (Switch), `body` (ForEach), `branches` (Parallel). Node tanpa `next` mengakhiri alur.
+- Tepat satu trigger (TriggerManual, TriggerSchedule, atau TriggerFileWatch) dan harus node awal (`entry`, kosong = node pertama).
+- Tidak boleh ada alur berputar. Jalur `body` ForEach dan `branches` Parallel tidak boleh berbagi node dengan jalur lain.
+- Opsi per node: `retries` (0 sampai 10; hati-hati untuk aksi yang tidak aman diulang) dan `timeout_secs` (khusus RunShellCommand).
+- Jangan menulis token atau password di workflow; minta user mendaftarkannya sebagai Secret dan pakai `{{var.NAMA}}`. Nama variable yang ada tidak bisa kamu lihat, jadi tanyakan ke user.
+- RunShellCommand menjalankan program langsung tanpa shell; untuk pipe pakai `sh -c` dan jangan sisipkan `{{prev.output}}` ke dalam skripnya.
+- update_workflow mengganti seluruh isi: ambil get_workflow dulu, ubah, kirim utuh. Hasilnya selalu nonaktif dan menunggu persetujuan user. Isian yang tidak dikenal dikembalikan sebagai peringatan.";
+
+const GUIDE_TEMPLATE: &str = "\
+Template di isian node:
+- `{{prev.output}}`: output node sebelumnya. `{{var.NAMA}}`: nilai variable global NAMA (plaintext atau secret). Kalau NAMA tidak ada, node langsung gagal dengan pesan yang menyebut namanya.
+- Berlaku di argumen dan working_dir RunShellCommand, path dan konten node file, serta URL, header, dan body HttpRequest. Awalan `~` pada path berarti folder home.
+- Template dibaca sekali jalan: `{{var.X}}` yang muncul di dalam data (output) tidak diproses lagi.
+- Nilai Secret diganti ••• di semua hasil dan riwayat, dan tidak pernah bisa dibaca kembali. Hanya secret yang terdaftar yang disensor, jadi jangan mengetik token langsung di node.
+- Condition, Transform, dan Switch memakai JavaScript (Transform bisa Python) dengan `prev` (teks) dan `json` (hasil parse, atau null), bukan template.";
+
+const GUIDE_BEHAVIOR: &str = "\
+Perilaku eksekusi:
+- Node berjalan berurutan. Node yang gagal menghentikan eksekusi (status 'failed', failed_node menunjuk node itu). Langkah di jalur ForEach/Parallel diberi nomor putaran di label.
+- `retries` mengulang node yang gagal dengan jeda 2, 4, 6 detik dan seterusnya (maksimal 10).
+- RunShellCommand: exit code bukan 0 dianggap gagal, error berisi exit_code dan stderr. HttpRequest: status di luar 2xx dianggap gagal; batas waktu 30 detik.
+- ForEach: satu jalur dijalankan per item (maks. 10.000); satu item gagal = ForEach gagal. Parallel: semua jalur selesai dulu, satu gagal = Parallel gagal.
+- Hati-hati dengan jalur bersamaan yang menulis ke file yang sama.";
+
+const GUIDE_TRIGGERS: &str = "\
+Pemicu (hanya berlaku untuk workflow aktif dan daemon menyala; run_workflow tetap bisa dipakai untuk workflow aktif):
+- TriggerManual: hanya berjalan saat dijalankan (tombol Run atau run_workflow).
+- TriggerSchedule {cron_expr}: cron 5 kolom (menit jam tanggal bulan hari), waktu lokal. Jadwal yang terlewat saat daemon mati tidak disusulkan.
+- TriggerFileWatch {path, pattern?}: memantau satu folder (tanpa subfolder); memicu setelah isi stabil, outputnya path yang baru/berubah/dihapus. Pola glob opsional, mis. \"*.jpg\".";
+
+/// (nama jenis node, uraian). Isian mengikuti nama field di file workflow.
+const NODE_GUIDE: [(&str, &str); 20] = [
+    ("TriggerManual", "TriggerManual: tanpa isian. Dijalankan manual."),
+    ("TriggerSchedule", "TriggerSchedule: cron_expr (cron 5 kolom, waktu lokal)."),
+    ("TriggerFileWatch", "TriggerFileWatch: path (folder), pattern? (glob). Output: path file yang baru/berubah/dihapus."),
+    ("HttpRequest", "HttpRequest: url, method (GET|POST|PUT|PATCH|DELETE), headers? ({nama: nilai}), body?. Template berlaku di url, header, body. Output: body respons; status di luar 2xx = gagal. Batas 30 detik."),
+    ("RunShellCommand", "RunShellCommand: command (program), args? (daftar teks), working_dir?; opsi node timeout_secs. Dijalankan langsung tanpa shell. Output: stdout; exit code bukan 0 = gagal (dengan stderr)."),
+    ("ReadFile", "ReadFile: path. Output: isi file."),
+    ("WriteFile", "WriteFile: path, content. Menimpa file lama dan membuat folder induk. Output: path."),
+    ("ListFiles", "ListFiles: path (folder), pattern? (glob). Output: path file urut abjad, satu per baris."),
+    ("AppendFile", "AppendFile: path, content. Menambah di akhir, membuat file/folder bila perlu. Output: path."),
+    ("MoveFile", "MoveFile: from, to. Memindah atau mengganti nama. Output: path tujuan."),
+    ("CopyFile", "CopyFile: from, to. Folder disalin rekursif. Output: path tujuan."),
+    ("DeleteFile", "DeleteFile: path, recursive? (true untuk folder berisi). Menghapus permanen. Output: path."),
+    ("Query", "Query: path, format (json|csv). JSON: jalur dipisah titik, angka = index array (items.0.name). CSV: baris.kolom mulai 0, baris pertama header dilewati, kolom boleh nama header. Output: nilai yang ditemukan."),
+    ("Condition", "Condition: expression (JavaScript, harus boolean; ada prev dan json), on_true, on_false (key node). Data diteruskan utuh."),
+    ("Transform", "Transform: expression, language? (javascript bawaan | python). Ada prev dan json. JavaScript: hasil non-teks diubah jadi JSON. Python: baris terakhir adalah expression hasil, butuh Python 3 di komputer."),
+    ("Delay", "Delay: seconds (0 sampai 3600). Data diteruskan apa adanya."),
+    ("Switch", "Switch: expression (JavaScript, hasil teks), cases ([{value, next}] dicocokkan persis), default? (key node). Tak ada yang cocok dan tanpa default = alur berhenti (berhasil)."),
+    ("ForEach", "ForEach: body (key node awal jalur per item), concurrency? (1 sampai 16, bawaan 1), next (lanjutan). Data masuk: array JSON atau satu item per baris. Item diterima body sebagai prev. Hasil: array JSON output akhir tiap item."),
+    ("Parallel", "Parallel: branches (daftar key node awal tiap jalur), next (lanjutan). Hasil: array JSON output akhir tiap jalur."),
+    ("Semua node", "Semua node: key, label, type, next?, retries? (0 sampai 10), timeout_secs? (hanya RunShellCommand)."),
+];
+
+fn guide(topic: Option<&str>) -> Result<String, String> {
+    let topic = topic.map(str::trim).filter(|t| !t.is_empty());
+    let Some(topic) = topic else { return Ok(GUIDE_OVERVIEW.to_string()) };
+    let lower = topic.to_lowercase();
+    match lower.as_str() {
+        "buat" | "create" | "tulis" => Ok(GUIDE_CREATE.to_string()),
+        "template" | "variabel" | "variable" => Ok(GUIDE_TEMPLATE.to_string()),
+        "perilaku" | "behavior" => Ok(GUIDE_BEHAVIOR.to_string()),
+        "pemicu" | "trigger" => Ok(GUIDE_TRIGGERS.to_string()),
+        "node" | "semua" => Ok(NODE_GUIDE.iter().map(|(_, text)| *text).collect::<Vec<_>>().join("\n")),
+        _ => NODE_GUIDE
+            .iter()
+            .find(|(name, _)| name.to_lowercase() == lower)
+            .map(|(_, text)| text.to_string())
+            .ok_or_else(|| {
+                format!("topik '{topic}' tidak ada. Pilih: buat, template, node, perilaku, pemicu, atau nama jenis node (mis. RunShellCommand)")
+            }),
+    }
+}
+
+// ---------------------------------------------------------------- pemanggilan alat
+
+const LOCAL_ONLY: &str = "membuat atau mengubah workflow hanya bisa dari AI di komputer ini, tidak lewat akses jarak jauh.";
+const PENDING_REVIEW: &str = "workflow ini dibuat/diubah AI atau diimpor dan belum diperiksa user. Minta user membukanya di Flow12, memeriksa tiap node, lalu mengaktifkannya sendiri.";
 
 fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<String, String> {
     let store = WorkflowStore::new(root);
@@ -137,6 +513,7 @@ fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<St
         }
     };
     let pretty = |value: Value| serde_json::to_string_pretty(&value).map_err(|e| e.to_string());
+    let run_limits = Limits { chars: RUN_CHARS, lines: RUN_LINES, steps: 100 };
 
     match name {
         "list_workflows" => {
@@ -151,20 +528,29 @@ fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<St
                             .map(|n| format!("{} ({})", n.label, n.kind.type_name()))
                             .collect();
                         nodes.sort();
-                        json!({ "id": wf.id, "name": wf.name, "enabled": wf.enabled, "nodes": nodes })
+                        let mut item = json!({ "id": wf.id, "name": wf.name, "enabled": wf.enabled, "nodes": nodes });
+                        if wf.pending_review {
+                            item["pending_review"] = json!(true);
+                        }
+                        item
                     })
                     .collect(),
             )
         }
+        "get_workflow" => {
+            let workflow = store.load(permitted()?).map_err(|e| e.to_string())?;
+            Ok(Cleaner::new(root).text(&pretty(workflow_spec::to_spec(&workflow))?))
+        }
         "run_workflow" => {
             let id = permitted()?;
             let workflow = store.load(id).map_err(|e| e.to_string())?;
-            // Hasil impor selalu nonaktif; AI tidak boleh melewati pemeriksaan itu.
+            // Hasil impor dan buatan AI selalu nonaktif; AI tidak boleh melewati pemeriksaan itu.
             if !workflow.enabled {
-                return Err(
-                    "workflow ini nonaktif. Minta user memeriksa lalu mengaktifkannya di Flow12."
-                        .to_string(),
-                );
+                return Err(if workflow.pending_review {
+                    PENDING_REVIEW.to_string()
+                } else {
+                    "workflow ini nonaktif. Minta user memeriksa lalu mengaktifkannya di Flow12.".to_string()
+                });
             }
             // Lewat daemon bila aktif. Dicek dulu supaya eksekusi yang gagal
             // di tengah jalan tidak diulang secara lokal.
@@ -180,26 +566,139 @@ fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<St
                 daemon::record(root, &run);
                 run
             };
-            pretty(shorten(&run)?)
+            let result = brief(&run, &Cleaner::new(root), &run_limits);
+            let failed = is_failed(&result);
+            let text = pretty(result)?;
+            // Eksekusi yang gagal ditandai error, supaya tidak terbaca sebagai berhasil.
+            if failed {
+                Err(text)
+            } else {
+                Ok(text)
+            }
         }
         "workflow_history" => {
-            let runs = run_log::recent(root, permitted()?, 5).map_err(|e| e.to_string())?;
-            pretty(runs.iter().map(shorten).collect::<Result<_, _>>()?)
+            let id = permitted()?;
+            let limit = arguments["limit"].as_u64().unwrap_or(5).clamp(1, 10) as usize;
+            let runs = run_log::recent(root, id, limit).map_err(|e| e.to_string())?;
+            let cleaner = Cleaner::new(root);
+            let limits = Limits { chars: HISTORY_CHARS, lines: HISTORY_LINES, steps: HISTORY_STEPS };
+            pretty(runs.iter().map(|run| brief(run, &cleaner, &limits)).collect())
+        }
+        "get_run" => {
+            let run_id = arguments["run_id"]
+                .as_str()
+                .and_then(|text| Uuid::parse_str(text).ok())
+                .ok_or_else(|| "argumen 'run_id' harus ID eksekusi yang valid".to_string())?;
+            let run = run_log::find(root, run_id).map_err(|e| e.to_string())?;
+            // Eksekusi dari workflow yang tidak diizinkan dijawab sama seperti yang tidak ada.
+            let run = run.filter(|run| is_allowed(run.workflow_id)).ok_or_else(|| "eksekusi tidak ditemukan".to_string())?;
+            pretty(brief(&run, &Cleaner::new(root), &run_limits))
+        }
+        "get_guide" => guide(arguments["topic"].as_str()),
+        "set_workflow_enabled" => {
+            let id = permitted()?;
+            let enabled = arguments["enabled"].as_bool().ok_or("argumen 'enabled' harus true atau false")?;
+            let mut workflow = store.load(id).map_err(|e| e.to_string())?;
+            if enabled && workflow.pending_review {
+                return Err(PENDING_REVIEW.to_string());
+            }
+            if workflow.enabled == enabled {
+                return pretty(json!({ "id": id, "enabled": enabled, "changed": false }));
+            }
+            workflow.enabled = enabled;
+            store.save(&mut workflow).map_err(|e| e.to_string())?;
+            pretty(json!({ "id": id, "name": workflow.name, "enabled": enabled, "changed": true }))
+        }
+        "create_workflow" | "update_workflow" => {
+            if access == Access::Remote {
+                return Err(LOCAL_ONLY.to_string());
+            }
+            let base = if name == "update_workflow" {
+                Some(store.load(id()?).map_err(|e| e.to_string())?)
+            } else {
+                None
+            };
+            let was_active = base.as_ref().is_some_and(|b| b.enabled);
+            let (mut workflow, warnings) = workflow_spec::from_spec(arguments, base.as_ref())?;
+            store.save_for_ai(&mut workflow).map_err(|e| e.to_string())?;
+            let mut note = "Tersimpan sebagai usulan: nonaktif dan menunggu user memeriksa lalu mengaktifkannya sendiri di aplikasi Flow12. AI tidak bisa mengaktifkannya. Jelaskan ke user apa yang kamu buat (terutama perintah, URL, dan skrip) dan minta ia memeriksanya.".to_string();
+            if was_active {
+                note.push_str(" Workflow ini tadinya aktif dan sekarang nonaktif sampai disetujui lagi.");
+            }
+            pretty(json!({
+                "id": workflow.id,
+                "name": workflow.name,
+                "nodes": workflow.nodes.len(),
+                "enabled": false,
+                "pending_review": true,
+                "warnings": warnings,
+                "next_step": note,
+            }))
         }
         _ => Err(format!("alat '{name}' tidak ada")),
     }
 }
 
-/// Memotong output yang panjang supaya tidak membanjiri percakapan.
-fn shorten(run: &Execution) -> Result<Value, String> {
-    let mut value = serde_json::to_value(run).map_err(|e| e.to_string())?;
-    for step in value["steps"].as_array_mut().into_iter().flatten() {
-        let Some(output) = step["output"].as_str() else {
-            continue;
-        };
-        if let Some((cut, _)) = output.char_indices().nth(OUTPUT_LIMIT) {
-            step["output"] = json!(format!("{}… (dipotong)", &output[..cut]));
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_dikenal_disensor_dan_teks_lain_utuh() {
+        let url = "https://api.telegram.org/bot123456789:AAEhBP0abcdefghijklmnopqrstuvwxyz123/sendMessage gagal";
+        let clean = scrub_tokens(url);
+        assert_eq!(clean, "https://api.telegram.org/bot•••/sendMessage gagal");
+
+        let own = "Authorization: Bearer f12_0123456789abcdef0123456789abcdef selesai";
+        assert_eq!(scrub_tokens(own), "Authorization: Bearer ••• selesai");
+
+        for keep in [
+            "jam 12:30:45 selesai",
+            "rasio 123456:abc",
+            "pid 12345678901234:AAEhBP0abcdefghijklmnopqrstuvwxyz123",
+            "f12_pendek",
+            "tulisan biasa • dengan unicode é",
+            "",
+        ] {
+            assert_eq!(scrub_tokens(keep), keep, "{keep}");
         }
     }
-    Ok(value)
+
+    #[test]
+    fn secret_terdaftar_disensor_sebelum_dipotong() {
+        let secret = "rahasia-panjang-1234567890".to_string();
+        let cleaner = Cleaner { secrets: vec![secret.clone()] };
+        let text = format!("{}{secret}{}", "x".repeat(990), "y".repeat(50));
+        let shown = compact(&cleaner.text(&text), 1000, 10);
+        assert!(!shown.contains("rahasia-panjang"), "secret yang terbelah di batas potong tidak boleh lolos");
+        assert!(shown.contains("•••"));
+    }
+
+    #[test]
+    fn json_dirampingkan_dan_baris_dibatasi() {
+        let items: Vec<Value> = (0..30).map(|i| json!({ "n": i, "entities": [1, 2] })).collect();
+        let slim = slim_json(&json!({ "result": items, "caption_entities": [] }).to_string()).unwrap();
+        assert!(!slim.contains("entities") && slim.contains("10 item lainnya"));
+        assert_eq!(slim_json("bukan json"), None);
+        assert_eq!(compact("a\nb\nc", 100, 2), "a\nb\n… (1 baris lainnya)");
+        assert!(compact(&"x".repeat(50), 10, 5).ends_with("… (dipotong)"));
+    }
+
+    #[test]
+    fn pesan_gagal_dipecah_jadi_exit_code_dan_stderr() {
+        let failure = parse_failure("'ls' gagal (exit status: 2): ls: tidak ada\nbaris dua");
+        assert_eq!(failure.exit_code, Some(2));
+        assert_eq!(failure.stderr.as_deref(), Some("ls: tidak ada\nbaris dua"));
+        assert_eq!(failure.error, "'ls' gagal (exit status: 2)");
+
+        let windows = parse_failure("'prog' gagal (exit code: 1): bad");
+        assert_eq!(windows.exit_code, Some(1));
+        let signal = parse_failure("'x' gagal (signal: 9 (SIGKILL)): ");
+        assert_eq!((signal.exit_code, signal.stderr), (None, None));
+        let timeout = parse_failure("'sleep' melewati batas waktu 5 detik");
+        assert!(timeout.timed_out && timeout.exit_code.is_none());
+        let http = parse_failure("HTTP 401 Unauthorized");
+        assert_eq!((http.error.as_str(), http.exit_code), ("HTTP 401 Unauthorized", None));
+    }
 }
+

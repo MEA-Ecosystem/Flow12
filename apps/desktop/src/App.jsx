@@ -89,6 +89,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
   const [edges, setEdges, onEdgesChange] = useEdgesState([]);
   const [name, setName] = useState("");
   const [enabled, setEnabled] = useState(true);
+  const [pendingReview, setPendingReview] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [saveState, setSaveState] = useState("saved"); // "saved" | "saving" | "unsaved"
   const [message, setMessage] = useState(null);
@@ -137,6 +138,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
     setEdges(loaded.edges);
     setName(workflow.name);
     setEnabled(workflow.enabled);
+    setPendingReview(Boolean(workflow.pending_review));
     setDirty(false);
     setSaveState("saved");
     setMessage(null);
@@ -287,6 +289,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
     try {
       const saved = await api.save_workflow({ workflow: build() });
       base.current = saved;
+      setPendingReview(Boolean(saved.pending_review));
       setDirty(false);
       setSaveState("saved");
       onSaved(saved);
@@ -845,6 +848,16 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
           </button>
         </div>
 
+        {pendingReview && !enabled && (
+          <div className="review-banner" role="note">
+            <Icon name="alertCircle" size={17} />
+            <span>
+              Dibuat atau diubah oleh AI, atau diimpor, dan belum kamu periksa. Cek tiap node (terutama perintah, URL, dan
+              skrip), lalu pilih <b>Aktif</b> kalau sudah yakin. Selama belum, AI tidak bisa menjalankan atau mengaktifkannya.
+            </span>
+          </div>
+        )}
+
         {message && (
           <div className={`snack snack-${message.kind}`} role="status">
             <Icon name={message.kind === "ok" ? "checkCircle" : "alertCircle"} size={17} />
@@ -1232,7 +1245,9 @@ function Home({ list, onOpen, onTemplate, onNew, onImport }) {
                       {trig?.title ?? "Workflow"} · {Object.keys(w.nodes).length} node
                     </small>
                   </span>
-                  <span className={`state-tag ${w.enabled ? "on" : ""}`}>{w.enabled ? "Aktif" : "Nonaktif"}</span>
+                  <span className={`state-tag ${w.enabled ? "on" : ""}`}>
+                    {w.enabled ? "Aktif" : w.pending_review ? "Perlu diperiksa" : "Nonaktif"}
+                  </span>
                 </button>
               );
             })}
@@ -1781,7 +1796,7 @@ export default function App() {
                       <span className="wf-text">
                         <span className="wf-name">{w.name}</span>
                         <span className="wf-meta">
-                          {w.enabled ? trig?.title : "Nonaktif"}
+                          {w.enabled ? trig?.title : w.pending_review ? "Perlu diperiksa" : "Nonaktif"}
                           {w.id === currentId && dirty && <span className="unsaved"> · belum disimpan</span>}
                         </span>
                       </span>

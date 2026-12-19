@@ -197,3 +197,17 @@ Detail lebih lanjut akan ditambahkan mendekati waktu pengerjaan v2 — lihat [ro
 - Funnel dicek ulang berkala (30 detik). Saat daemon berhenti dengan wajar, Funnel yang dinyalakan Flow12 ikut dimatikan.
 - Hanya tautan `https://*.tailscale.com` yang bisa dibuka dari UI.
 
+## 18. Alat MCP: hasil yang jujur, ringkas, tersensor, dan tulisan AI selalu menunggu persetujuan
+
+**Keputusan:**
+- **Hasil jujur.** `run_workflow` mengembalikan `isError: true` kalau eksekusi gagal, dengan `status`, `failed_node`, dan per langkah gagal: `error`, `exit_code`, `stderr` (dan `timed_out`). Langkah berhasil membawa `output`.
+- **Ringkas.** Output dirampingkan: JSON dibersihkan dari kunci bising (`entities`, `caption_entities`), array dibatasi 20 item, dan baris serta karakter dibatasi (hasil eksekusi 40 baris/2.000 karakter, riwayat 6 baris/300 karakter). `workflow_history` ringkas (default 5, maksimal 10); detail satu eksekusi lewat `get_run`.
+- **Sensor sebelum dipotong.** Nilai secret disensor lagi saat membaca (log lama dan definisi workflow ikut), dan baru setelah itu teks dipotong. Ditambah pola token yang dikenal (token bot Telegram, token MCP `f12_...`) sebagai jaring pengaman untuk token yang diketik langsung di node.
+- **Alat baru:** `get_workflow` (isi lengkap, bentuk sederhana dengan key `n1`, `n2`, ...), `get_run`, `get_guide`, `set_workflow_enabled`, `create_workflow`, `update_workflow`. Server mengirim `instructions` saat sambungan dibuka.
+- **Tulisan AI menunggu persetujuan user.** `create_workflow` dan `update_workflow` selalu menyimpan workflow nonaktif dengan tanda `pending_review`, termasuk saat mengubah workflow yang tadinya aktif. Tanda itu hanya dihapus saat user mengaktifkan workflow di aplikasi (`save_for_user`); AI tidak bisa menjalankan atau mengaktifkannya (`run_workflow` dan `set_workflow_enabled(true)` menolak). Hasil impor memakai tanda yang sama. Mematikan workflow boleh.
+- **Hanya AI di komputer ini yang boleh menulis.** Alat tulis tidak diumumkan dan ditolak untuk akses jarak jauh.
+
+**Alasan:** AI yang bisa menulis workflow bisa menyusun perintah yang menjalankan program di komputer user. Persetujuan harus datang dari user di aplikasi, bukan dari kalimat di percakapan, dan tidak boleh bisa dilewati lewat alat lain (aktifkan, impor, ubah workflow yang sudah disetujui).
+
+**Konsekuensi:** `Workflow` punya kolom `pending_review` (kosong = false, tidak ditulis bila false). UI menampilkan label "Perlu diperiksa" dan banner di editor. Penyimpanan dari UI mengabaikan nilai `pending_review` kiriman klien.
+

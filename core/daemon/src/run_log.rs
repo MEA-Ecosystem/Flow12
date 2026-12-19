@@ -43,6 +43,22 @@ pub fn recent(data_dir: &Path, workflow_id: Uuid, limit: usize) -> std::io::Resu
         .collect())
 }
 
+/// Satu eksekusi berdasarkan ID-nya (pencarian dari yang terbaru).
+pub fn find(data_dir: &Path, run_id: Uuid) -> std::io::Result<Option<Execution>> {
+    let text = match std::fs::read_to_string(log_path(data_dir)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let needle = run_id.to_string();
+    Ok(text
+        .lines()
+        .rev()
+        .filter(|line| line.contains(&needle))
+        .filter_map(|line| serde_json::from_str::<Execution>(line).ok())
+        .find(|run| run.id == run_id))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,5 +80,7 @@ mod tests {
         let balik: Execution = serde_json::from_str(isi.lines().next().unwrap()).unwrap();
         assert_eq!(balik.id, run.id);
         assert_eq!(recent(tmp.path(), run.workflow_id, 1).unwrap().len(), 1);
+        assert_eq!(find(tmp.path(), run.id).unwrap().unwrap().id, run.id);
+        assert!(find(tmp.path(), Uuid::new_v4()).unwrap().is_none());
     }
 }

@@ -27,3 +27,4 @@ pub mod transfer;
 pub mod tailscale;
 pub mod tunnel;
 pub mod variables;
+pub mod workflow_spec;

@@ -104,6 +104,23 @@ impl WorkflowStore {
         })
     }
 
+    /// Simpanan dari user di aplikasi. Menandai workflow aktif berarti user sudah
+    /// memeriksanya, jadi tanda `pending_review` dihapus. Selama masih nonaktif,
+    /// tanda dari simpanan sebelumnya dipertahankan; tanda kiriman UI diabaikan.
+    pub fn save_for_user(&self, workflow: &mut Workflow) -> Result<(), StorageError> {
+        workflow.pending_review = !workflow.enabled
+            && self.load(workflow.id).map(|before| before.pending_review).unwrap_or(false);
+        self.save(workflow)
+    }
+
+    /// Simpanan dari AI (MCP): selalu nonaktif dan menunggu pemeriksaan user,
+    /// bahkan untuk workflow yang tadinya aktif.
+    pub fn save_for_ai(&self, workflow: &mut Workflow) -> Result<(), StorageError> {
+        workflow.enabled = false;
+        workflow.pending_review = true;
+        self.save(workflow)
+    }
+
     /// Membaca satu workflow berdasarkan ID.
     pub fn load(&self, id: Uuid) -> Result<Workflow, StorageError> {
         let path = workflow_file_path(&self.root, id);

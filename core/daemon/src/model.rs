@@ -33,6 +33,12 @@ pub struct Workflow {
     #[serde(default = "default_true")]
     pub enabled: bool,
 
+    /// Dibuat atau diubah oleh AI (lewat MCP), atau diimpor, dan belum diperiksa
+    /// user. Selama true, workflow nonaktif dan AI tidak bisa mengaktifkannya;
+    /// hanya user di aplikasi yang bisa (mengaktifkan menghapus tanda ini).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending_review: bool,
+
     /// Seluruh node dalam workflow ini, key = [`NodeId`].
     pub nodes: HashMap<NodeId, Node>,
 
@@ -73,6 +79,7 @@ impl Workflow {
             id: Uuid::new_v4(),
             name: name.into(),
             enabled: true,
+            pending_review: false,
             nodes,
             entry_node: entry_id,
             created_at: now,
@@ -232,7 +239,7 @@ pub struct Node {
 impl Node {
     /// Semua NodeId yang direferensikan node ini sebagai tujuan alur
     /// berikutnya — dipakai untuk validasi struktural.
-    fn referenced_next_ids(&self) -> Vec<NodeId> {
+    pub(crate) fn referenced_next_ids(&self) -> Vec<NodeId> {
         let mut ids = Vec::new();
         if let Some(n) = &self.next {
             ids.push(n.clone());
