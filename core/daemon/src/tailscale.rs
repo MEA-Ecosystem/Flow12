@@ -31,6 +31,8 @@ const STATUS_TIMEOUT: Duration = Duration::from_secs(8);
 const FUNNEL_TIMEOUT: Duration = Duration::from_secs(25);
 const OFF_TIMEOUT: Duration = Duration::from_secs(15);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(10);
+/// Cukup lama untuk mengetik kata sandi di dialog sistem.
+const GRANT_TIMEOUT: Duration = Duration::from_secs(120);
 const RETRY_DELAY: Duration = Duration::from_secs(15);
 const RECHECK: Duration = Duration::from_secs(30);
 
@@ -329,6 +331,68 @@ pub fn login(bin: &Path) -> Result<LoginOutcome, Problem> {
     }
 }
 
+
+// ---------------------------------------------------------------- izin operator (Linux)
+
+/// `OperatorUser` dari `tailscale debug prefs` (JSON). `None` kalau belum diatur.
+pub fn parse_operator(text: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(text.trim()).ok()?;
+    v["OperatorUser"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+/// Nama akun yang aman dijadikan argumen perintah (tanpa spasi, tanda hubung di depan, dsb).
+pub fn valid_user(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 32
+        && !name.starts_with(['-', '.'])
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+pub fn current_user() -> Option<String> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    ["USER", "LOGNAME"].iter().find_map(|k| std::env::var(k).ok()).filter(|n| valid_user(n))
+}
+
+/// Apakah akun ini sudah jadi operator Tailscale. Kalau tidak bisa dipastikan dianggap sudah:
+/// kegagalan nyata tetap muncul dengan pesan yang jelas saat perintahnya dijalankan.
+fn operator_ok(bin: &Path) -> bool {
+    let Some(user) = current_user() else { return true };
+    match run_cli(bin, &["debug", "prefs"], STATUS_TIMEOUT) {
+        Ok(out) if out.ok => parse_operator(&out.text).as_deref() == Some(user.as_str()),
+        _ => true,
+    }
+}
+
+/// Menjalankan `tailscale set --operator=<akun>` lewat `pkexec`, yang memunculkan dialog kata sandi
+/// sistem. Flow12 tidak pernah melihat kata sandinya.
+pub fn grant_operator(bin: &Path) -> Result<(), String> {
+    if !cfg!(target_os = "linux") {
+        return Err("izin ini hanya diperlukan di Linux".into());
+    }
+    let user = current_user().ok_or("nama akunmu tidak terbaca; salin perintahnya dan jalankan di terminal")?;
+    let pkexec = ["/usr/bin/pkexec", "/bin/pkexec"]
+        .iter()
+        .map(Path::new)
+        .find(|p| p.exists())
+        .ok_or("pkexec tidak ditemukan; salin perintahnya dan jalankan di terminal")?;
+    let bin_text = bin.to_str().ok_or("lokasi tailscale tidak bisa dibaca")?;
+    let flag = format!("--operator={user}");
+    let out = run_cli(pkexec, &[bin_text, "set", &flag], GRANT_TIMEOUT)?;
+    if out.timed_out {
+        return Err("waktu habis menunggu kata sandi; coba lagi".into());
+    }
+    if out.ok {
+        return Ok(());
+    }
+    let last = out.text.lines().rev().map(str::trim).find(|l| !l.is_empty());
+    Err(match last {
+        Some(line) => format!("izin tidak diberikan: {}", line.chars().take(200).collect::<String>()),
+        None => "izin dibatalkan atau kata sandi salah".into(),
+    })
+}
+
 // ---------------------------------------------------------------- status untuk UI
 
 #[derive(Debug, Clone, Serialize)]
@@ -343,6 +407,10 @@ pub struct Status {
     /// Hal yang perlu dilakukan user sebelum Funnel bisa dinyalakan (kalau ada).
     pub problem: Option<String>,
     pub download_url: &'static str,
+    /// Linux: akun ini sudah boleh mengendalikan Tailscale tanpa sudo. Di OS lain selalu true.
+    pub operator_ok: bool,
+    /// Nama akun Linux yang dipakai untuk izin operator (untuk ditampilkan di UI).
+    pub user: Option<String>,
 }
 
 fn os_name() -> &'static str {
@@ -365,6 +433,8 @@ pub fn status_of(bin: Option<&Path>) -> Status {
         auth_url: None,
         problem: None,
         download_url: DOWNLOAD_URL,
+        operator_ok: true,
+        user: current_user(),
     };
     let Some(bin) = bin else { return status };
     match node_status(bin) {
@@ -377,6 +447,7 @@ pub fn status_of(bin: Option<&Path>) -> Status {
             };
             status.host = node.dns_name;
             status.auth_url = node.auth_url;
+            status.operator_ok = operator_ok(bin);
         }
         Err(problem) => {
             status.state = if problem == Problem::DaemonDown { "daemon_down" } else { "unknown" };
@@ -586,6 +657,16 @@ impl Drop for FunnelRunner {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn izin_operator_dibaca_dan_nama_akun_divalidasi() {
+        assert_eq!(parse_operator(r#"{"OperatorUser":"kudo","Hostname":"x"}"#).as_deref(), Some("kudo"));
+        assert_eq!(parse_operator(r#"{"OperatorUser":""}"#), None);
+        assert_eq!(parse_operator(r#"{"Hostname":"x"}"#), None);
+        assert_eq!(parse_operator("bukan json"), None);
+        assert!(valid_user("kudo") && valid_user("evan.al-munawar_1"));
+        assert!(!valid_user("") && !valid_user("-rf") && !valid_user("a b") && !valid_user("a;b") && !valid_user(&"x".repeat(33)));
+    }
     use super::*;
 
     const STATUS_OK: &str = r#"{"Version":"1.80.0","BackendState":"Running","AuthURL":"","Self":{"DNSName":"Laptop-Kudo.tail1234.ts.net.","Online":true}}"#;

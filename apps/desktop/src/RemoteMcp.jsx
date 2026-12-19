@@ -220,7 +220,7 @@ export default function RemoteMcp({ onError, page = null, go = () => {} }) {
             <CloudflareNamed onError={onError} view={view} run={run} onGuide={() => go("panduan")} />
           )}
           {view.mode === "normal" && view.provider === "tailscale" && (
-            <TailscalePanel onError={onError} view={view} run={run} />
+            <TailscalePanel onError={onError} view={view} run={run} onAccess={() => go("akses")} />
           )}
         </section>
 

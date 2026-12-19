@@ -4,7 +4,7 @@ import { api } from "./api";
 const mb = (bytes) => (bytes / 1024 / 1024).toFixed(1);
 
 /** Kalimat status tunnel untuk pengguna, dari niat (view.tunnel) dan laporan daemon. */
-export function tunnelLine(view, wanted) {
+export function tunnelLine(view, wanted, provider = "Cloudflare") {
   const state = view.tunnel_state ?? { phase: "stopped" };
   if (!wanted) return { tone: "off", text: "Tunnel mati" };
   if (!view.enabled) return { tone: "wait", text: "Menunggu MCP jarak jauh diaktifkan" };
@@ -15,7 +15,7 @@ export function tunnelLine(view, wanted) {
     case "failed":
       return { tone: "fail", text: `${state.message ?? "Tunnel gagal"}. Mencoba lagi otomatis.` };
     case "starting":
-      return { tone: "wait", text: state.message ?? "Menyambung ke Cloudflare..." };
+      return { tone: "wait", text: state.message ?? `Menyambung ke ${provider}...` };
     default:
       return { tone: "wait", text: "Menyiapkan tunnel..." };
   }

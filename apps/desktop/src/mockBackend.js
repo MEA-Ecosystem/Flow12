@@ -19,7 +19,7 @@ const cfStatus = () => ({
 // Tiruan remote-access.json. Token baru "terlihat" lewat remote_token, seperti aslinya.
 const remote = { enabled: false, port: 7821, public_host: null, token: null, workflows: new Set(), tunnel: false, mode: "try", provider: "cloudflare", named: false, tunnelToken: null };
 // Tiruan tunnel yang dijalankan daemon: menyambung sebentar, lalu "hidup" dengan alamat acak.
-const ts = { installed: false, loggedIn: false, checks: 0 };
+const ts = { installed: false, loggedIn: false, checks: 0, operator: false };
 const tun = { phase: "stopped", host: null, own: false };
 let tunTimer;
 const stopMockTunnel = () => {
@@ -220,7 +220,13 @@ export default async function call(name, args) {
         auth_url: null,
         problem: null,
         download_url: "https://tailscale.com/download",
+        operator_ok: ts.operator,
+        user: "kudo",
       };
+    case "tailscale_grant_operator":
+      await sleep(700);
+      ts.operator = true;
+      return null;
     case "tailscale_login":
       await sleep(500);
       ts.loggedIn = true;

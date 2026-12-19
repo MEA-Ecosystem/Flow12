@@ -401,6 +401,17 @@ async fn tailscale_login() -> CmdResult<TailscaleLogin> {
     .map_err(|e| e.to_string())?
 }
 
+/// Memberi akun ini izin mengendalikan Tailscale tanpa sudo (Linux, lewat dialog kata sandi sistem).
+#[tauri::command]
+async fn tailscale_grant_operator() -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let bin = tailscale::locate().ok_or_else(|| tailscale::Problem::NotInstalled.message())?;
+        tailscale::grant_operator(&bin)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Membuka halaman Tailscale (unduhan, login, pengaktifan Funnel) di browser. Hanya domain tailscale.com.
 #[tauri::command]
 fn open_tailscale_url(app: tauri::AppHandle, url: String) -> CmdResult<()> {
@@ -761,6 +772,7 @@ fn main() {
             cloudflared_remove,
             tailscale_status,
             tailscale_login,
+            tailscale_grant_operator,
             open_tailscale_url,
             start_daemon,
             stop_daemon,
