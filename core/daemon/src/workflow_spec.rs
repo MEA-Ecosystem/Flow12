@@ -169,7 +169,7 @@ pub fn from_spec(spec: &Value, base: Option<&Workflow>) -> Result<(Workflow, Vec
 
         let input_fields: Vec<String> = flat.keys().cloned().collect();
         let kind: NodeKind = serde_json::from_value(Value::Object(flat))
-            .map_err(|e| format!("node '{key}' tidak valid: {e} (lihat get_guide untuk isian tiap jenis node)"))?;
+            .map_err(|e| format!("node '{key}' tidak valid: {e} (lihat get_node_help untuk isian jenis node ini)"))?;
         if let Ok(Value::Object(back)) = serde_json::to_value(&kind) {
             for field in input_fields.iter().filter(|f| !back.contains_key(*f) && *f != "language") {
                 warnings.push(format!("node '{key}': isian '{field}' tidak dikenal untuk jenis ini dan diabaikan"));

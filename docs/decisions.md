@@ -211,3 +211,9 @@ Detail lebih lanjut akan ditambahkan mendekati waktu pengerjaan v2 — lihat [ro
 
 **Konsekuensi:** `Workflow` punya kolom `pending_review` (kosong = false, tidak ditulis bila false). UI menampilkan label "Perlu diperiksa" dan banner di editor. Penyimpanan dari UI mengabaikan nilai `pending_review` kiriman klien.
 
+## 19. Tulisan AI jarak jauh, panduan berlapis
+
+- **Konteks:** keputusan #18 ("menunggu persetujuan user") dimaksudkan untuk semua AI, termasuk konektor claude.ai yang punya dialog persetujuan alat sendiri. Implementasi awal keliru membatasi `create_workflow`/`update_workflow` ke `Access::Local`.
+- **Keputusan:** kedua alat tersedia juga untuk `Access::Remote` tanpa mekanisme tambahan: hasil selalu nonaktif + `pending_review`, dan `update_workflow` memakai daftar izin jarak jauh seperti `get_workflow` dan `run_workflow` (ID tak ada dan tak diizinkan dijawab sama). Workflow baru dari jauh tidak otomatis masuk daftar izin: user mencentangnya sendiri.
+- **Panduan berlapis:** `get_guide` = ringkasan master (+ daftar jenis node); `get_node_help(types[])` = isian rinci beberapa jenis sekaligus. Topik `node` di `get_guide` tetap ada untuk kompatibilitas tapi tidak disarankan.
+

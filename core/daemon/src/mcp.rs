@@ -29,7 +29,7 @@ const STDERR_CHARS: usize = 1_000;
 /// Dikirim ke AI saat sambungan dibuka, supaya pemakaiannya benar tanpa menebak.
 const INSTRUCTIONS: &str = "Flow12 menjalankan workflow otomatis di komputer user: tiap workflow adalah rangkaian node (jalankan program, baca/tulis file, HTTP, kondisi, dll.) yang bisa mengubah file dan menjalankan program. \
 Aturan: (1) Jalankan workflow (run_workflow) hanya kalau user memintanya. (2) Baca status hasil: 'failed' berarti gagal, lihat failed_node, error, exit_code, stderr; jangan menyimpulkan berhasil kalau status bukan 'success'. \
-(3) Sebelum melihat isi workflow pakai get_workflow; sebelum menulis atau mengubahnya baca get_guide (topik 'buat'). \
+(3) Sebelum melihat isi workflow pakai get_workflow. Sebelum menulis: get_guide (ringkas, memuat daftar jenis node), lalu get_node_help hanya untuk jenis node yang kamu pakai, sekaligus dalam satu panggilan. \
 (4) create_workflow dan update_workflow hanya menyimpan usulan: workflow selalu nonaktif dan baru bisa dipakai setelah user memeriksa dan mengaktifkannya sendiri di aplikasi Flow12. Jelaskan ke user apa yang kamu buat dan minta ia memeriksanya. \
 (5) Nilai rahasia (secret) tidak pernah terlihat; di workflow dipanggil lewat {{var.NAMA}}. Jangan menulis token atau password langsung ke workflow.";
 
@@ -100,7 +100,7 @@ fn error(id: Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
-fn tools(access: Access) -> Value {
+fn tools(_access: Access) -> Value {
     let by_id = json!({
         "type": "object",
         "properties": { "id": { "type": "string", "description": "ID dari list_workflows" } },
@@ -123,7 +123,7 @@ fn tools(access: Access) -> Value {
         }
         json!({ "type": "object", "properties": properties, "required": required })
     };
-    let mut all = json!([
+    let all = json!([
         {
             "name": "list_workflows",
             "description": "Daftar workflow Flow12 di komputer ini beserta ID, status aktif, dan node-nya.",
@@ -162,10 +162,19 @@ fn tools(access: Access) -> Value {
         },
         {
             "name": "get_guide",
-            "description": "Panduan memakai Flow12: jenis node dan isiannya, template {{prev.output}} dan {{var.NAMA}}, dan cara menulis workflow untuk create_workflow/update_workflow. Tanpa topik: ringkasan dan daftar topik.",
+            "description": "Panduan ringkas Flow12 (hemat token): konsep, daftar jenis node, alat. Tanpa topik = ringkasan. Topik: buat, template, perilaku, pemicu. Isian per jenis node: pakai get_node_help.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "topic": { "type": "string", "description": "mis. buat, template, node, perilaku, atau nama jenis node seperti RunShellCommand" } },
+                "properties": { "topic": { "type": "string", "description": "buat, template, perilaku, pemicu (kosong = ringkasan)" } },
+            },
+        },
+        {
+            "name": "get_node_help",
+            "description": "Isian rinci beberapa jenis node sekaligus (maks. 8), mis. HttpRequest dan Condition. Minta semua yang kamu perlukan dalam satu panggilan.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "types": { "type": "array", "items": { "type": "string" }, "description": "nama jenis node, mis. RunShellCommand" } },
+                "required": ["types"],
             },
         },
         {
@@ -182,21 +191,15 @@ fn tools(access: Access) -> Value {
         },
         {
             "name": "create_workflow",
-            "description": "Membuat workflow baru. Hanya usulan: tersimpan nonaktif dan menunggu user memeriksa lalu mengaktifkannya sendiri di aplikasi Flow12; AI tidak bisa mengaktifkannya. Hanya dari AI di komputer ini. Baca get_guide topik 'buat' dulu, dan jelaskan isinya ke user.",
+            "description": "Membuat workflow baru. Hanya usulan: tersimpan nonaktif dan menunggu user memeriksa lalu mengaktifkannya sendiri di aplikasi Flow12; AI tidak bisa mengaktifkannya. Baca get_guide lalu get_node_help dulu, dan jelaskan isinya ke user.",
             "inputSchema": spec(false),
         },
         {
             "name": "update_workflow",
-            "description": "Mengganti seluruh isi workflow yang ada (ambil bentuk saat ini dari get_workflow, ubah, kirim utuh). Workflow jadi nonaktif dan menunggu user memeriksa lalu mengaktifkannya lagi, bahkan kalau tadinya aktif. Hanya dari AI di komputer ini.",
+            "description": "Mengganti seluruh isi workflow yang ada (ambil bentuk saat ini dari get_workflow, ubah, kirim utuh). Workflow jadi nonaktif dan menunggu user memeriksa lalu mengaktifkannya lagi, bahkan kalau tadinya aktif.",
             "inputSchema": spec(true),
         },
     ]);
-    // Menulis workflow hanya untuk AI di komputer ini; AI jarak jauh tidak diberi tahu alatnya ada.
-    if access == Access::Remote {
-        if let Some(list) = all.as_array_mut() {
-            list.retain(|tool| !matches!(tool["name"].as_str(), Some("create_workflow" | "update_workflow")));
-        }
-    }
     all
 }
 
@@ -390,8 +393,9 @@ fn is_failed(value: &Value) -> bool {
 
 const GUIDE_OVERVIEW: &str = "\
 Flow12: workflow = rangkaian node. Satu node trigger di awal, lalu node aksi/logika yang disambung. Data tiap node diteruskan ke node berikutnya sebagai teks (`prev`).
-Alat: list_workflows, get_workflow, run_workflow, workflow_history, get_run, set_workflow_enabled, create_workflow, update_workflow, get_guide.
-Topik get_guide: buat (cara menulis workflow), template (`{{prev.output}}` dan `{{var.NAMA}}`), node (semua jenis node), perilaku (urutan, gagal, ulang), pemicu, atau nama jenis node (mis. RunShellCommand, HttpRequest, Condition).
+Alat: list_workflows, get_workflow, run_workflow, workflow_history, get_run, set_workflow_enabled, create_workflow, update_workflow, get_guide, get_node_help.
+Jenis node: TriggerManual/TriggerSchedule/TriggerFileWatch (pemicu); RunShellCommand, HttpRequest; ReadFile, WriteFile, AppendFile, ListFiles, MoveFile, CopyFile, DeleteFile, Query (file/data); Condition, Switch, Transform (logika); Delay; ForEach, Parallel (banyak jalur).
+Isian tiap jenis: get_node_help(types:[...]), minta beberapa jenis sekaligus (maks. 8). Topik lain di get_guide(topic): buat (contoh dan aturan menulis), template, perilaku, pemicu.
 Aturan: jalankan hanya atas permintaan user. Workflow yang kamu buat/ubah selalu nonaktif sampai user memeriksa dan mengaktifkannya sendiri di Flow12.";
 
 const GUIDE_CREATE: &str = "\
@@ -481,9 +485,36 @@ fn guide(topic: Option<&str>) -> Result<String, String> {
     }
 }
 
+const MAX_HELP_TYPES: usize = 8;
+
+/// Isian beberapa jenis node sekaligus, supaya AI tidak perlu satu panggilan per jenis.
+fn node_help(types: &[String]) -> Result<String, String> {
+    if types.is_empty() || types.len() > MAX_HELP_TYPES {
+        return Err(format!("'types' harus berisi 1 sampai {MAX_HELP_TYPES} nama jenis node"));
+    }
+    let mut found = Vec::new();
+    let mut unknown = Vec::new();
+    for wanted in types {
+        let lower = wanted.trim().to_lowercase();
+        match NODE_GUIDE.iter().find(|(name, _)| name.to_lowercase() == lower) {
+            Some((_, text)) if !found.contains(text) => found.push(*text),
+            Some(_) => {}
+            None => unknown.push(wanted.trim().to_string()),
+        }
+    }
+    if found.is_empty() {
+        let names: Vec<&str> = NODE_GUIDE.iter().map(|(name, _)| *name).collect();
+        return Err(format!("jenis node tidak dikenal: {}. Pilih dari: {}", unknown.join(", "), names.join(", ")));
+    }
+    let mut text = found.join("\n");
+    if !unknown.is_empty() {
+        text.push_str(&format!("\n(tidak dikenal: {})", unknown.join(", ")));
+    }
+    Ok(text)
+}
+
 // ---------------------------------------------------------------- pemanggilan alat
 
-const LOCAL_ONLY: &str = "membuat atau mengubah workflow hanya bisa dari AI di komputer ini, tidak lewat akses jarak jauh.";
 const PENDING_REVIEW: &str = "workflow ini dibuat/diubah AI atau diimpor dan belum diperiksa user. Minta user membukanya di Flow12, memeriksa tiap node, lalu mengaktifkannya sendiri.";
 
 fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<String, String> {
@@ -595,6 +626,13 @@ fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<St
             pretty(brief(&run, &Cleaner::new(root), &run_limits))
         }
         "get_guide" => guide(arguments["topic"].as_str()),
+        "get_node_help" => {
+            let types: Vec<String> = arguments["types"]
+                .as_array()
+                .map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            node_help(&types)
+        }
         "set_workflow_enabled" => {
             let id = permitted()?;
             let enabled = arguments["enabled"].as_bool().ok_or("argumen 'enabled' harus true atau false")?;
@@ -610,11 +648,8 @@ fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<St
             pretty(json!({ "id": id, "name": workflow.name, "enabled": enabled, "changed": true }))
         }
         "create_workflow" | "update_workflow" => {
-            if access == Access::Remote {
-                return Err(LOCAL_ONLY.to_string());
-            }
             let base = if name == "update_workflow" {
-                Some(store.load(id()?).map_err(|e| e.to_string())?)
+                Some(store.load(permitted()?).map_err(|e| e.to_string())?)
             } else {
                 None
             };
@@ -622,6 +657,9 @@ fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<St
             let (mut workflow, warnings) = workflow_spec::from_spec(arguments, base.as_ref())?;
             store.save_for_ai(&mut workflow).map_err(|e| e.to_string())?;
             let mut note = "Tersimpan sebagai usulan: nonaktif dan menunggu user memeriksa lalu mengaktifkannya sendiri di aplikasi Flow12. AI tidak bisa mengaktifkannya. Jelaskan ke user apa yang kamu buat (terutama perintah, URL, dan skrip) dan minta ia memeriksanya.".to_string();
+            if access == Access::Remote && !is_allowed(workflow.id) {
+                note.push_str(" Agar bisa kamu lihat atau jalankan dari jauh setelah disetujui, user perlu mencentangnya di Pengaturan MCP jarak jauh.");
+            }
             if was_active {
                 note.push_str(" Workflow ini tadinya aktif dan sekarang nonaktif sampai disetujui lagi.");
             }

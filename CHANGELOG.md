@@ -6,6 +6,10 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 
 ## [Unreleased]
 
+### Diubah (MCP)
+- `create_workflow` dan `update_workflow` kini juga tersedia untuk AI jarak jauh (konektor claude.ai). Persetujuan tetap di tangan user: hasilnya selalu nonaktif + `pending_review`, dan dialog persetujuan alat dari konektor ikut berlaku. `update_workflow` mengikuti daftar izin jarak jauh seperti alat lain
+- `get_guide` tanpa topik menjadi ringkasan hemat token (konsep, daftar jenis node, alat); isian rinci lewat alat baru `get_node_help` (beberapa jenis node sekaligus, maks. 8) supaya jumlah panggilan dan token turun
+
 ### Diubah (tampilan)
 - Tombol **Jalankan** berupa pil tonal tipis dengan lingkaran play, petunjuk `Ctrl ↵`, dan garis progres tipis saat berjalan
 - Titik koneksi node tidak lagi berkedut saat di-hover: pembesaran dipindah ke lapisan visual (`::before`) sehingga `transform` bawaan React Flow tidak tertimpa; area sentuh diperlebar dan `connectionRadius` dinaikkan agar sambungan menempel dari jarak lebih jauh

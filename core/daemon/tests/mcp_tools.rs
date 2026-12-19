@@ -58,13 +58,15 @@ fn server_memberi_petunjuk_dan_daftar_alat_lengkap() {
     let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for expected in [
         "list_workflows", "get_workflow", "run_workflow", "workflow_history", "get_run", "get_guide",
-        "set_workflow_enabled", "create_workflow", "update_workflow",
+        "set_workflow_enabled", "create_workflow", "update_workflow", "get_node_help",
     ] {
         assert!(names.contains(&expected), "{expected} hilang: {names:?}");
     }
     let remote = ask_as(tmp.path(), Access::Remote, "tools/list", json!({}));
     let remote_names: Vec<&str> = remote["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert!(!remote_names.contains(&"create_workflow") && !remote_names.contains(&"update_workflow"));
+    // Persetujuan user lewat pending_review (dan dialog konektor), jadi AI jarak jauh juga boleh menulis usulan.
+    assert!(remote_names.contains(&"create_workflow") && remote_names.contains(&"update_workflow"));
+    assert!(remote_names.contains(&"get_node_help"));
     assert!(remote_names.contains(&"get_workflow") && remote_names.contains(&"get_run"));
     let enabled_tool = list["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "set_workflow_enabled").unwrap();
     assert!(enabled_tool["description"].as_str().unwrap().contains("hanya kalau user memintanya"));
@@ -81,6 +83,27 @@ fn panduan_per_topik_dan_topik_asing_dijelaskan() {
     assert!(node.contains("command") && node.contains("stderr"));
     let (error, unknown) = tool(tmp.path(), "get_guide", json!({ "topic": "tidak-ada" }));
     assert!(error && unknown.contains("Pilih:"));
+}
+
+#[test]
+fn ringkasan_memuat_daftar_node_dan_isian_diminta_sekaligus() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_, overview) = tool(tmp.path(), "get_guide", json!({}));
+    assert!(overview.contains("get_node_help") && overview.contains("RunShellCommand") && overview.contains("ForEach"));
+    assert!(overview.len() < 2_000, "ringkasan harus hemat token: {} karakter", overview.len());
+
+    let (error, text) = tool(tmp.path(), "get_node_help", json!({ "types": ["httprequest", "Condition", "HttpRequest", "Gaib"] }));
+    assert!(!error, "{text}");
+    assert!(text.contains("url, method") && text.contains("on_true") && text.contains("tidak dikenal: Gaib"));
+    assert_eq!(text.matches("HttpRequest:").count(), 1, "jenis yang sama tidak diulang");
+
+    let (error, text) = tool(tmp.path(), "get_node_help", json!({ "types": ["Gaib"] }));
+    assert!(error && text.contains("Pilih dari:"));
+    let (error, _) = tool(tmp.path(), "get_node_help", json!({ "types": [] }));
+    assert!(error);
+    let many: Vec<String> = (0..9).map(|i| format!("n{i}")).collect();
+    let (error, _) = tool(tmp.path(), "get_node_help", json!({ "types": many }));
+    assert!(error, "lebih dari 8 jenis ditolak");
 }
 
 #[test]
@@ -170,12 +193,41 @@ fn get_workflow_bisa_dikirim_balik_dan_secret_di_definisi_tersensor() {
 }
 
 #[test]
-fn tulisan_ai_hanya_dari_komputer_ini_dan_eksekusi_lain_tidak_bisa_diintip() {
+fn tulisan_ai_jarak_jauh_tetap_usulan_dan_eksekusi_lain_tidak_bisa_diintip() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let (error, text) = tool_as(root, Access::Remote, "create_workflow", spec("Dari jauh", "echo", json!([])));
-    assert!(error && text.contains("di komputer ini"), "{text}");
-    assert!(WorkflowStore::new(root).load_all().unwrap().is_empty());
+    assert!(!error, "{text}");
+    let created = json_of(&text);
+    assert_eq!(created["enabled"], false);
+    assert_eq!(created["pending_review"], true);
+    assert!(created["next_step"].as_str().unwrap().contains("Pengaturan MCP jarak jauh"));
+    let saved = WorkflowStore::new(root).load_all().unwrap();
+    assert!(saved.len() == 1 && !saved[0].enabled && saved[0].pending_review);
+
+    // Workflow milik user yang tidak diizinkan: dijawab sama seperti ID yang tidak ada.
+    let mut mine = Workflow::new_empty("Milik user");
+    WorkflowStore::new(root).save(&mut mine).unwrap();
+    let mut attempt = spec("Timpa", "echo", json!([]));
+    attempt["id"] = json!(mine.id);
+    let (denied_error, denied) = tool_as(root, Access::Remote, "update_workflow", attempt);
+    let mut ghost = spec("Timpa", "echo", json!([]));
+    ghost["id"] = json!(uuid_nol());
+    let (_, missing) = tool_as(root, Access::Remote, "update_workflow", ghost);
+    assert!(denied_error && denied == missing, "{denied} vs {missing}");
+    assert_eq!(WorkflowStore::new(root).load(mine.id).unwrap().name, "Milik user");
+
+    // Setelah diizinkan, boleh diubah dari jauh (tetap jadi usulan nonaktif).
+    remote::update(root, |a| {
+        a.allow(mine.id);
+        Ok(())
+    })
+    .unwrap();
+    let mut allowed = spec("Diubah", "echo", json!([]));
+    allowed["id"] = json!(mine.id);
+    let (error, text) = tool_as(root, Access::Remote, "update_workflow", allowed);
+    assert!(!error, "{text}");
+    assert!(WorkflowStore::new(root).load(mine.id).unwrap().pending_review);
 
     let mut workflow = Workflow::new_empty("Rahasia");
     WorkflowStore::new(root).save(&mut workflow).unwrap();
