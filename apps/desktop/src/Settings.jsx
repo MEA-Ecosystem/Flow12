@@ -18,7 +18,7 @@ export default function Settings({ onClose, onError, onCopyMcp, confirmDaemon = 
   const pathRef = useRef(path);
   pathRef.current = path;
   const go = (...next) => setPath(next);
-  const back = () => setPath((p) => p.slice(0, -1));
+  const back = () => setPath(stepBack);
 
   const [autostart, setAutostart] = useState(null); // null = belum diketahui
 
@@ -41,7 +41,7 @@ export default function Settings({ onClose, onError, onCopyMcp, confirmDaemon = 
     // Panel yang melayang di atas halaman ditutup lebih dulu.
     const onKey = (e) => {
       if (e.key !== "Escape" || document.querySelector(".drawer, .daemon-pop")) return;
-      if (pathRef.current.length > 0) setPath((p) => p.slice(0, -1));
+      if (pathRef.current.length > 0) setPath(stepBack);
       else onClose();
     };
     window.addEventListener("keydown", onKey);
@@ -63,7 +63,7 @@ export default function Settings({ onClose, onError, onCopyMcp, confirmDaemon = 
   // Tombol kembali di tingkat pertama mengarah ke "Pengaturan", di tingkat kedua ke induknya.
   const head = top && (
     <NavHead
-      backLabel={sub ? TITLES[top] : "Pengaturan"}
+      backLabel={sub === "panduan" ? remoteTitle("koneksi") : sub ? TITLES[top] : "Pengaturan"}
       title={sub ? remoteTitle(sub) : TITLES[top]}
       onBack={back}
     />
@@ -71,7 +71,7 @@ export default function Settings({ onClose, onError, onCopyMcp, confirmDaemon = 
 
   return (
     <div className="settings-page" aria-label="Pengaturan">
-      <div className="settings-wrap">
+      <div className={`settings-wrap${sub === "panduan" ? " is-wide" : ""}`}>
         {!top && <h1>Pengaturan</h1>}
 
         {!top && (
@@ -139,6 +139,11 @@ export default function Settings({ onClose, onError, onCopyMcp, confirmDaemon = 
   );
 }
 
+// Mundur satu tingkat; panduan Cloudflare kembali ke Koneksi & tunnel, bukan ke menu MCP jarak jauh.
+function stepBack(p) {
+  return p[p.length - 1] === "panduan" ? ["remote", "koneksi"] : p.slice(0, -1);
+}
+
 function remoteTitle(id) {
-  return { koneksi: "Koneksi & tunnel", akses: "URL & token", workflow: "Workflow untuk AI" }[id] ?? id;
+  return { koneksi: "Koneksi & tunnel", akses: "URL & token", workflow: "Workflow untuk AI", panduan: "Panduan Cloudflare" }[id] ?? id;
 }

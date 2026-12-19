@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import Cloudflared from "./Cloudflared";
 import CloudflareNamed from "./CloudflareNamed";
+import CloudflareGuide from "./CloudflareGuide";
 import TailscalePanel from "./TailscalePanel";
 import { NavRow } from "./SettingsNav";
 
@@ -143,6 +144,8 @@ export default function RemoteMcp({ onError, page = null, go = () => {} }) {
     workflow: workflows.length === 0 ? "Belum ada workflow" : `${allowed.size} dari ${workflows.length} diizinkan`,
   };
 
+  if (page === "panduan") return <CloudflareGuide port={view.port} />;
+
   if (page === "koneksi") {
     return (
       <div className="remote-mcp">
@@ -214,7 +217,7 @@ export default function RemoteMcp({ onError, page = null, go = () => {} }) {
           )}
 
           {view.mode === "normal" && view.provider === "cloudflare" && (
-            <CloudflareNamed onError={onError} view={view} run={run} />
+            <CloudflareNamed onError={onError} view={view} run={run} onGuide={() => go("panduan")} />
           )}
           {view.mode === "normal" && view.provider === "tailscale" && (
             <TailscalePanel onError={onError} view={view} run={run} />
