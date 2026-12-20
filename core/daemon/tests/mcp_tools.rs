@@ -4,6 +4,7 @@ use flow12d::mcp::{handle_as, Access};
 use flow12d::model::Workflow;
 use flow12d::remote;
 use flow12d::storage::WorkflowStore;
+use flow12d::variables::VariableStore;
 use serde_json::{json, Value};
 use std::path::Path;
 use uuid::Uuid;
@@ -59,7 +60,7 @@ fn server_memberi_petunjuk_dan_daftar_alat_lengkap() {
     let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for expected in [
         "list_workflows", "get_workflow", "run_workflow", "workflow_history", "get_run", "get_guide",
-        "set_workflow_enabled", "create_workflow", "update_workflow", "delete_workflow", "get_node_help",
+        "set_workflow_enabled", "create_workflow", "update_workflow", "delete_workflow", "list_variables", "get_node_help",
     ] {
         assert!(names.contains(&expected), "{expected} hilang: {names:?}");
     }
@@ -256,6 +257,20 @@ fn tulisan_ai_jarak_jauh_tetap_usulan_dan_eksekusi_lain_tidak_bisa_diintip() {
     assert!(!error && json_of(&text)["run_id"] == run_id.as_str());
     let (error, _) = tool_as(root, Access::Remote, "set_workflow_enabled", json!({ "id": workflow.id, "enabled": false }));
     assert!(!error, "mematikan workflow yang diizinkan boleh");
+}
+
+#[test]
+fn list_variables_hanya_nama_tanpa_nilai() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    VariableStore::new(root).set("tokengh", false, "nilai-rahasia-1234").unwrap();
+
+    for access in [Access::Local, Access::Remote] {
+        let (error, text) = tool_as(root, access, "list_variables", json!({}));
+        assert!(!error, "{text}");
+        assert_eq!(json_of(&text), json!({ "variables": ["tokengh"] }));
+        assert!(!text.contains("1234") && !text.contains("secret") && !text.contains("plaintext"), "{text}");
+    }
 }
 
 #[test]
