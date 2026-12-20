@@ -120,13 +120,9 @@ fn usulan_ai_selalu_menunggu_user_dan_tidak_bisa_dilewati() {
     assert_eq!((created["enabled"].as_bool(), created["pending_review"].as_bool()), (Some(false), Some(true)));
     let id = created["id"].as_str().unwrap().to_string();
 
-    // Tidak bisa dijalankan dan tidak bisa diaktifkan oleh AI.
+    // Belum bisa dijalankan sebelum diaktifkan.
     let (error, text) = tool(root, "run_workflow", json!({ "id": id }));
-    assert!(error && text.contains("belum disetujui user"), "{text}");
-    let (error, text) = tool(root, "set_workflow_enabled", json!({ "id": id, "enabled": true }));
-    assert!(error && text.contains("belum disetujui user"), "{text}");
-    let (error, _) = tool(root, "set_workflow_enabled", json!({ "id": id, "enabled": true, "user_approved": false }));
-    assert!(error);
+    assert!(error && text.contains("belum diaktifkan"), "{text}");
     let listed = json_of(&tool(root, "list_workflows", json!({})).1);
     assert_eq!(listed[0]["pending_review"], true);
 
@@ -299,7 +295,7 @@ fn run_node_hanya_untuk_workflow_aktif_dan_satu_node() {
     let root = tmp.path();
     let id = json_of(&tool(root, "create_workflow", spec("Uji", "echo", json!(["halo"]))).1)["id"].as_str().unwrap().to_string();
     let (error, text) = tool(root, "run_node", json!({ "id": id, "node": "Perintah" }));
-    assert!(error && text.contains("belum disetujui user"), "{text}");
+    assert!(error && text.contains("belum diaktifkan"), "{text}");
 
     user_approves(root, &id);
     let (error, text) = tool(root, "run_node", json!({ "id": id, "node": "perintah" }));
@@ -377,7 +373,7 @@ fn list_variables_hanya_nama_tanpa_nilai() {
 }
 
 #[test]
-fn hapus_workflow_wajib_persetujuan_dan_membersihkan_izin() {
+fn hapus_workflow_membersihkan_izin() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let created = json_of(&tool(root, "create_workflow", spec("Hapus aku", "echo", json!([]))).1);
@@ -385,21 +381,14 @@ fn hapus_workflow_wajib_persetujuan_dan_membersihkan_izin() {
     let uuid = Uuid::parse_str(&id).unwrap();
     assert!(remote::load(root).unwrap().allows(uuid));
 
-    // Tanpa persetujuan: ditolak, workflow tetap ada, pesan menyebut namanya.
-    let (error, text) = tool(root, "delete_workflow", json!({ "id": id }));
-    assert!(error && text.contains("Hapus aku"), "{text}");
-    let (error, _) = tool(root, "delete_workflow", json!({ "id": id, "user_approved": false }));
-    assert!(error);
-    assert!(WorkflowStore::new(root).load(uuid).is_ok());
-
     // Workflow milik user yang tidak diizinkan tidak bisa dihapus dari jauh.
     let mut mine = Workflow::new_empty("Milik user");
     WorkflowStore::new(root).save(&mut mine).unwrap();
-    let (error, _) = tool_as(root, Access::Remote, "delete_workflow", json!({ "id": mine.id, "user_approved": true }));
+    let (error, _) = tool_as(root, Access::Remote, "delete_workflow", json!({ "id": mine.id }));
     assert!(error && WorkflowStore::new(root).load(mine.id).is_ok());
 
-    // Disetujui: terhapus, dan izin jarak jauhnya ikut hilang.
-    let (error, text) = tool_as(root, Access::Remote, "delete_workflow", json!({ "id": id, "user_approved": true }));
+    // Terhapus, dan izin jarak jauhnya ikut hilang.
+    let (error, text) = tool_as(root, Access::Remote, "delete_workflow", json!({ "id": id }));
     assert!(!error, "{text}");
     assert!(WorkflowStore::new(root).load(uuid).is_err());
     assert!(!remote::load(root).unwrap().allows(uuid));
@@ -412,7 +401,7 @@ fn user_menyetujui_lewat_chat_mengaktifkan_usulan_ai() {
     let created = json_of(&tool(root, "create_workflow", spec("Usulan", "echo", json!(["halo"]))).1);
     let id = created["id"].as_str().unwrap().to_string();
 
-    let (error, text) = tool(root, "set_workflow_enabled", json!({ "id": id, "enabled": true, "user_approved": true }));
+    let (error, text) = tool(root, "set_workflow_enabled", json!({ "id": id, "enabled": true }));
     assert!(!error, "{text}");
     let workflow = WorkflowStore::new(root).load(id.parse().unwrap()).unwrap();
     assert!(workflow.enabled && !workflow.pending_review);
