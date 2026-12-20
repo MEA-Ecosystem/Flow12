@@ -59,7 +59,7 @@ fn server_memberi_petunjuk_dan_daftar_alat_lengkap() {
     let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for expected in [
         "list_workflows", "get_workflow", "run_workflow", "workflow_history", "get_run", "get_guide",
-        "set_workflow_enabled", "create_workflow", "update_workflow", "get_node_help",
+        "set_workflow_enabled", "create_workflow", "update_workflow", "delete_workflow", "get_node_help",
     ] {
         assert!(names.contains(&expected), "{expected} hilang: {names:?}");
     }
@@ -256,6 +256,35 @@ fn tulisan_ai_jarak_jauh_tetap_usulan_dan_eksekusi_lain_tidak_bisa_diintip() {
     assert!(!error && json_of(&text)["run_id"] == run_id.as_str());
     let (error, _) = tool_as(root, Access::Remote, "set_workflow_enabled", json!({ "id": workflow.id, "enabled": false }));
     assert!(!error, "mematikan workflow yang diizinkan boleh");
+}
+
+#[test]
+fn hapus_workflow_wajib_persetujuan_dan_membersihkan_izin() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let created = json_of(&tool(root, "create_workflow", spec("Hapus aku", "echo", json!([]))).1);
+    let id = created["id"].as_str().unwrap().to_string();
+    let uuid = Uuid::parse_str(&id).unwrap();
+    assert!(remote::load(root).unwrap().allows(uuid));
+
+    // Tanpa persetujuan: ditolak, workflow tetap ada, pesan menyebut namanya.
+    let (error, text) = tool(root, "delete_workflow", json!({ "id": id }));
+    assert!(error && text.contains("Hapus aku"), "{text}");
+    let (error, _) = tool(root, "delete_workflow", json!({ "id": id, "user_approved": false }));
+    assert!(error);
+    assert!(WorkflowStore::new(root).load(uuid).is_ok());
+
+    // Workflow milik user yang tidak diizinkan tidak bisa dihapus dari jauh.
+    let mut mine = Workflow::new_empty("Milik user");
+    WorkflowStore::new(root).save(&mut mine).unwrap();
+    let (error, _) = tool_as(root, Access::Remote, "delete_workflow", json!({ "id": mine.id, "user_approved": true }));
+    assert!(error && WorkflowStore::new(root).load(mine.id).is_ok());
+
+    // Disetujui: terhapus, dan izin jarak jauhnya ikut hilang.
+    let (error, text) = tool_as(root, Access::Remote, "delete_workflow", json!({ "id": id, "user_approved": true }));
+    assert!(!error, "{text}");
+    assert!(WorkflowStore::new(root).load(uuid).is_err());
+    assert!(!remote::load(root).unwrap().allows(uuid));
 }
 
 #[test]
