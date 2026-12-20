@@ -25,6 +25,7 @@ import Secrets from "./Secrets";
 import FloatingPanel, { usePanel } from "./FloatingPanel";
 import CommandSearch from "./CommandSearch";
 import Shortcuts from "./Shortcuts";
+import TerminalPanel from "./TerminalPanel";
 import WindowControls from "./WindowControls";
 import Icon from "./icons";
 
@@ -81,7 +82,7 @@ function Menu({ children, label = "Menu lain", icon = "more", align = "right", c
 /* ===================================================================
    Editor
    =================================================================== */
-function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShortcuts, onImport }) {
+function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShortcuts, onImport, onTerminal }) {
   const flow = useReactFlow();
   const zoom = useStore((s) => s.transform[2]);
   const [canvasEl, setCanvasEl] = useState(null);
@@ -546,6 +547,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
     { id: "lib", label: libraryOpen ? "Tutup Node Library" : "Buka Node Library", group: "default", icon: "library", hint: "Ctrl+Space", action: toggleLibrary },
     { id: "insp", label: inspectorOpen ? "Tutup Inspector" : "Buka Inspector", group: "default", icon: "sliders", hint: "Ctrl+I", action: toggleInspector },
     { id: "console", label: consoleExpanded ? "Perkecil Execution Console" : "Perbesar Execution Console", group: "default", icon: "terminalSquare", hint: "Ctrl+J", action: toggleConsole },
+    { id: "term", label: "Buka / sembunyikan terminal", group: "default", icon: "terminalSquare", hint: "Ctrl+`", action: onTerminal },
     { id: "map", label: minimap ? "Sembunyikan peta mini" : "Tampilkan peta mini", group: "default", icon: "map", action: toggleMinimap },
     { id: "lib-l", label: "Tempel Node Library ke kiri", group: "default", icon: "dockLeft", action: () => { setLibraryOpen(true); lib.dockTo("left"); } },
     { id: "lib-r", label: "Tempel Node Library ke kanan", group: "default", icon: "dockRight", action: () => { setLibraryOpen(true); lib.dockTo("right"); } },
@@ -559,6 +561,8 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
     const onKey = (e) => {
       // Kanvas tertutup halaman Pengaturan: pintasannya tidak boleh bekerja.
       if (document.querySelector(".settings-page")) return;
+      // Di dalam terminal semua tombol milik terminal (Ctrl+K, Ctrl+J, Esc, dst).
+      if (e.target?.closest?.(".term-panel")) return;
       if (e.key === "Escape" && !cmdOpen) {
         if (isTypingTarget(document.activeElement)) return;
         setNodes((all) => (all.some((n) => n.selected) ? all.map((n) => ({ ...n, selected: false })) : all));
@@ -1401,6 +1405,7 @@ export default function App() {
   const [daemonBusy, setDaemonBusy] = useState(false);
   const busyRef = useRef(false);
   const [shortcuts, setShortcuts] = useState(false);
+  const [termOpen, setTermOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [barSlot, setBarSlot] = useState(null);
   const [theme, setTheme] = useState(() => {
@@ -1664,6 +1669,13 @@ export default function App() {
   useEffect(() => {
     const onKey = (e) => {
       const mod = e.ctrlKey || e.metaKey;
+      if (mod && (e.key === "`" || e.code === "Backquote")) {
+        e.preventDefault();
+        setTermOpen((v) => !v);
+        return;
+      }
+      // Di dalam terminal semua tombol milik terminal (Ctrl+B, Ctrl+N, Esc, dst).
+      if (e.target?.closest?.(".term-panel")) return;
       if (e.key === "Escape") {
         setDrawer(false);
         setDaemonPop(false);
@@ -1704,6 +1716,10 @@ export default function App() {
         <button className={`rail-btn ${drawer ? "is-active" : ""}`} onClick={() => { setPage(null); setDrawer((v) => !v); }} title="Daftar workflow (Ctrl+B)" aria-expanded={drawer}>
           <Icon name="workflows" size={21} />
           <span>Workflow</span>
+        </button>
+        <button className={`rail-btn ${termOpen ? "is-active" : ""}`} onClick={() => setTermOpen((v) => !v)} title="Terminal (Ctrl+`)" aria-pressed={termOpen}>
+          <Icon name="terminalSquare" size={21} />
+          <span>Terminal</span>
         </button>
 
         <button className={`rail-btn ${page === "secrets" ? "is-active" : ""}`} onClick={() => { setDrawer(false); setPage((p) => (p === "secrets" ? null : "secrets")); }} title="Secret: variable global untuk workflow (mis. password SMTP, API key)">
@@ -1769,6 +1785,7 @@ export default function App() {
                 onDirty={setDirty}
                 onShortcuts={() => setShortcuts(true)}
                 onImport={importFile}
+                onTerminal={() => setTermOpen((v) => !v)}
                 onSaved={(saved) => setList((all) => all.map((w) => (w.id === saved.id ? saved : w)))}
                 onDeleted={async (id) => {
                   await api.delete_workflow({ id });
@@ -1782,6 +1799,7 @@ export default function App() {
             <Home list={list} onOpen={go} onTemplate={fromTemplate} onNew={startNew} onImport={importFile} />
           )}
         </div>
+        <TerminalPanel open={termOpen} onClose={() => setTermOpen(false)} theme={theme} />
       </div>
 
       {drawer && (

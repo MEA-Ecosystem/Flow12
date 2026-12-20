@@ -15,6 +15,7 @@ use flow12d::ipc::{is_unknown_request, send, Request, Response};
 use flow12d::model::Workflow;
 use flow12d::storage::{data_dir, WorkflowStore};
 use flow12d::variables::{Variable, VariableStore};
+use flow12d::term::{self, TermInfo};
 use flow12d::{cloudflared, daemon, live_log, mcp, remote, run_log, scheduler, tailscale, transfer, tunnel};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -141,6 +142,93 @@ async fn live_events(since: u64) -> CmdResult<live_log::Batch> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+// ---- Terminal terintegrasi -------------------------------------------------
+//
+// Sesi PTY hidup di daemon (lihat `core/daemon/src/term.rs`). Bagian ini hanya
+// jembatan tipis: meneruskan perintah lewat IPC dan tidak menyimpan apa pun.
+
+/// Satu panggilan IPC terminal. Daemon yang belum mengenal perintah terminal
+/// (aplikasi baru diperbarui, daemon lama belum dimulai ulang) dilaporkan
+/// sebagai `daemon_lama`, sama seperti log real-time.
+fn term_call(request: Request) -> CmdResult<Response> {
+    match send(&root()?, &request) {
+        Ok(Response::Error { message }) if is_unknown_request(&message) => Err(DAEMON_LAMA.into()),
+        Ok(Response::Error { message }) => Err(message),
+        Ok(response) => Ok(response),
+        Err(_) => Err("daemon tidak aktif".into()),
+    }
+}
+
+async fn term_blocking<T, F>(job: F) -> CmdResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> CmdResult<T> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(job)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Membuka terminal baru. Menyalakan daemon kalau belum aktif.
+#[tauri::command]
+async fn term_create(cwd: Option<String>, cols: u16, rows: u16) -> CmdResult<TermInfo> {
+    term_blocking(move || {
+        spawn_daemon()?;
+        let request = Request::TermCreate {
+            cwd,
+            shell: None,
+            cols,
+            rows,
+            origin: term::Origin::User,
+        };
+        match term_call(request)? {
+            Response::TermCreated { session } => Ok(session),
+            _ => Err("balasan daemon tidak dikenal".into()),
+        }
+    })
+    .await
+}
+
+/// Daftar terminal yang sedang hidup di daemon (kosong kalau daemon mati).
+#[tauri::command]
+async fn term_list() -> CmdResult<Vec<TermInfo>> {
+    term_blocking(|| {
+        if !daemon_up() {
+            return Ok(Vec::new());
+        }
+        match term_call(Request::TermList)? {
+            Response::TermList { sessions } => Ok(sessions),
+            _ => Err("balasan daemon tidak dikenal".into()),
+        }
+    })
+    .await
+}
+
+/// Output terminal sejak `since`. Menunggu sampai `wait_ms` kalau belum ada yang baru.
+#[tauri::command]
+async fn term_read(id: String, since: u64, wait_ms: u64) -> CmdResult<term::Chunk> {
+    term_blocking(move || match term_call(Request::TermRead { id, since, wait_ms })? {
+        Response::TermOutput { next, data, truncated, exited } => Ok(term::Chunk { next, data, truncated, exited }),
+        _ => Err("balasan daemon tidak dikenal".into()),
+    })
+    .await
+}
+
+#[tauri::command]
+async fn term_write(id: String, data: String) -> CmdResult<()> {
+    term_blocking(move || term_call(Request::TermWrite { id, data }).map(|_| ())).await
+}
+
+#[tauri::command]
+async fn term_resize(id: String, cols: u16, rows: u16) -> CmdResult<()> {
+    term_blocking(move || term_call(Request::TermResize { id, cols, rows }).map(|_| ())).await
+}
+
+#[tauri::command]
+async fn term_kill(id: String) -> CmdResult<()> {
+    term_blocking(move || term_call(Request::TermKill { id }).map(|_| ())).await
 }
 
 #[tauri::command]
@@ -746,6 +834,12 @@ fn main() {
             check_cron,
             history,
             live_events,
+            term_create,
+            term_list,
+            term_read,
+            term_write,
+            term_resize,
+            term_kill,
             daemon_running,
             list_variables,
             set_variable,

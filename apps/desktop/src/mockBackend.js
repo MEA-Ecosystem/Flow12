@@ -100,6 +100,42 @@ function emit(wf, runId, kind, extra = {}) {
   if (liveBus.length > 500) liveBus.shift();
 }
 
+// Terminal tiruan: shell mini yang hanya menggaungkan ketikan, supaya panel
+// terminal bisa dicoba di browser tanpa daemon. `exit` mengakhiri sesi.
+const terms = new Map(); // id -> { info, chunks: [{ seq, text }], seq, exit }
+const toB64 = (text) => btoa(unescape(encodeURIComponent(text)));
+function termPrint(t, text) {
+  t.seq += 1;
+  t.chunks.push({ seq: t.seq, text });
+}
+function termInput(t, data) {
+  for (const ch of data) {
+    if (t.exit !== null) return;
+    if (ch === "\r") {
+      const line = t.line.trim();
+      t.line = "";
+      termPrint(t, "\r\n");
+      if (line === "exit") {
+        t.exit = 0;
+        return;
+      }
+      if (line) termPrint(t, `(mode browser) ${line}: perintah nyata hanya jalan di aplikasi desktop\r\n`);
+      termPrint(t, "$ ");
+    } else if (ch === "\x7f") {
+      if (t.line) {
+        t.line = t.line.slice(0, -1);
+        termPrint(t, "\b \b");
+      }
+    } else if (ch === "\x03") {
+      t.line = "";
+      termPrint(t, "^C\r\n$ ");
+    } else if (ch >= " ") {
+      t.line += ch;
+      termPrint(t, ch);
+    }
+  }
+}
+
 function blank(name) {
   const id = crypto.randomUUID();
   const entry = crypto.randomUUID();
@@ -325,6 +361,37 @@ export default async function call(name, args) {
     case "stop_daemon":
       up = false;
       return null;
+    case "term_create": {
+      const id = crypto.randomUUID().slice(0, 8);
+      const info = { id, title: "mock-sh", shell: "/bin/mock-sh", cwd: "/home/kudo", origin: "user", created: now(), running: true, exit_code: null };
+      const t = { info, chunks: [], seq: 0, exit: null, line: "" };
+      terms.set(id, t);
+      termPrint(t, "Terminal tiruan (mode browser). Ketik apa saja, `exit` untuk keluar.\r\n$ ");
+      return info;
+    }
+    case "term_list":
+      return [...terms.values()].map((t) => ({ ...t.info, running: t.exit === null, exit_code: t.exit }));
+    case "term_write": {
+      const t = terms.get(args.id);
+      if (!t) throw "sesi terminal tidak ditemukan";
+      termInput(t, args.data);
+      return null;
+    }
+    case "term_resize":
+      if (!terms.has(args.id)) throw "sesi terminal tidak ditemukan";
+      return null;
+    case "term_kill":
+      if (!terms.delete(args.id)) throw "sesi terminal tidak ditemukan";
+      return null;
+    case "term_read": {
+      const t = terms.get(args.id);
+      if (!t) throw "sesi terminal tidak ditemukan";
+      const deadline = Date.now() + Math.min(args.waitMs ?? 0, 1000);
+      while (t.seq <= args.since && t.exit === null && Date.now() < deadline) await sleep(30);
+      const fresh = t.chunks.filter((c) => c.seq > args.since);
+      const next = fresh.length ? fresh[fresh.length - 1].seq : Math.min(args.since, t.seq);
+      return { next, data: toB64(fresh.map((c) => c.text).join("")), truncated: false, exited: next === t.seq ? t.exit : null };
+    }
     case "live_events": {
       const since = args.since > liveSeq ? 0 : args.since;
       return { epoch: liveEpoch, next: liveSeq, events: liveBus.filter((e) => e.seq > since) };

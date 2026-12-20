@@ -1,0 +1,36 @@
+/* ======================================================================
+   Terminal terintegrasi (panel bawah ala VSCode)
+   ====================================================================== */
+.term-panel {
+  position: relative; flex: none; display: flex; flex-direction: column; min-height: 0;
+  margin: 0 14px 14px 4px; overflow: hidden; border-radius: var(--r-xl);
+  background: var(--c-surface); border: 1px solid var(--c-border);
+}
+.term-panel.is-hidden { display: none; }
+.term-grip { position: absolute; top: 0; left: 0; right: 0; height: 9px; z-index: 3; cursor: ns-resize; touch-action: none; }
+.term-grip::after { content: ""; position: absolute; left: 50%; top: 3px; width: 44px; height: 4px; margin-left: -22px; border-radius: 3px; background: var(--c-border-strong); opacity: 0; transition: opacity 0.15s; }
+.term-grip:hover::after, body.resizing .term-grip::after { opacity: 1; }
+
+.term-head { flex: none; height: 42px; display: flex; align-items: center; gap: 8px; padding: 4px 8px 0 8px; }
+.term-tabs { display: flex; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.term-tabs::-webkit-scrollbar { display: none; }
+.term-tab { flex: none; display: flex; align-items: center; border-radius: 9px; color: var(--c-text-secondary); }
+.term-tab:hover { background: var(--c-surface-raised); color: var(--c-text-primary); }
+.term-tab.is-active { background: var(--c-accent-muted); color: var(--c-accent-text); }
+.term-tab-main { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 4px 0 10px; border: 0; background: transparent; color: inherit; font: inherit; font-size: 12.5px; cursor: pointer; }
+.term-tab-x { display: grid; place-items: center; width: 22px; height: 22px; margin-right: 4px; border: 0; border-radius: 6px; background: transparent; color: var(--c-text-muted); cursor: pointer; }
+.term-tab-x:hover { background: var(--c-surface); color: var(--c-text-primary); }
+.term-tab.is-ended .term-tab-main span:not(.term-ended):not(.term-badge) { opacity: 0.6; }
+.term-ended { font-size: 11px; color: var(--c-text-muted); }
+.term-badge { padding: 1px 6px; border-radius: 6px; font-size: 10.5px; font-weight: 700; background: var(--c-info-bg); color: var(--c-info-text); }
+
+.term-body { position: relative; flex: 1; min-height: 0; }
+.term-pane { position: absolute; inset: 0; display: none; }
+.term-pane.is-active { display: block; }
+.term-host { position: absolute; inset: 0; padding: 6px 0 6px 14px; }
+.term-host .xterm { height: 100%; }
+.term-host .xterm-viewport { background-color: transparent !important; }
+
+.term-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; color: var(--c-text-secondary); font-size: 13px; }
+.term-empty p { max-width: 460px; margin: 0; line-height: 1.5; }
+.term-banner { position: absolute; left: 12px; right: 12px; top: 6px; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 6px 6px 12px; border-radius: 10px; font-size: 12.5px; background: var(--c-danger-bg); color: var(--c-danger-text); border: 1px solid var(--c-danger-border); }

@@ -31,6 +31,8 @@ tar = "0.4"
 boa_engine = "0.22"
 croner = "5"
 interprocess = "2"
+portable-pty = "0.9"
+base64 = "0.22"
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 
 [dev-dependencies]

@@ -9,6 +9,7 @@ use crate::mcp_http::Supervisor;
 use crate::run_log;
 use crate::scheduler::Scheduler;
 use crate::storage::WorkflowStore;
+use crate::term;
 use crate::tunnel::Runner as TunnelRunner;
 use crate::variables::VariableStore;
 use anyhow::Context;
@@ -85,6 +86,13 @@ pub fn record(root: &Path, run: &Execution) {
     }
 }
 
+fn unit(result: Result<(), String>) -> Response {
+    match result {
+        Ok(()) => Response::Ok,
+        Err(message) => Response::Error { message },
+    }
+}
+
 fn answer(root: &Path, stop: &AtomicBool, request: Request) -> Response {
     match request {
         Request::Ping => Response::Ok,
@@ -114,6 +122,37 @@ fn answer(root: &Path, stop: &AtomicBool, request: Request) -> Response {
                 events: batch.events,
             }
         }
+        Request::TermCreate {
+            cwd,
+            shell,
+            cols,
+            rows,
+            origin,
+        } => match term::create(term::CreateOptions {
+            cwd,
+            shell,
+            cols,
+            rows,
+            origin,
+        }) {
+            Ok(session) => Response::TermCreated { session },
+            Err(message) => Response::Error { message },
+        },
+        Request::TermWrite { id, data } => unit(term::write(&id, &data)),
+        Request::TermResize { id, cols, rows } => unit(term::resize(&id, cols, rows)),
+        Request::TermKill { id } => unit(term::kill(&id)),
+        Request::TermList => Response::TermList {
+            sessions: term::list(),
+        },
+        Request::TermRead { id, since, wait_ms } => match term::read(&id, since, wait_ms) {
+            Ok(c) => Response::TermOutput {
+                next: c.next,
+                data: c.data,
+                truncated: c.truncated,
+                exited: c.exited,
+            },
+            Err(message) => Response::Error { message },
+        },
         Request::AuthCallback { code } => match auth::exchange_code(root, &code) {
             Ok(_session) => {
                 tracing::info!("login berhasil, token tersimpan");

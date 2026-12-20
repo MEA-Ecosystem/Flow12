@@ -6,6 +6,9 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 
 ## [Unreleased]
 
+### Ditambahkan (terminal)
+- **Terminal terintegrasi** ala VSCode: panel di bagian bawah (Ctrl+`, atau tombol Terminal di rail), beberapa tab, ukuran panel bisa diseret, warna mengikuti tema. Shell sungguhan di dalam PTY, jadi `vim`, `htop`, warna, dan Ctrl+C berfungsi seperti terminal biasa. Sesi hidup di daemon: menutup jendela tidak mematikan shell, dan membuka lagi memperlihatkan output terakhir. Ctrl+Shift+C/V untuk salin dan tempel. Setelah memperbarui aplikasi, matikan lalu nyalakan lagi daemon agar mengenali perintah terminal
+
 ### Diubah (MCP)
 - `create_workflow` dan `update_workflow` kini juga tersedia untuk AI jarak jauh (konektor claude.ai). Persetujuan tetap di tangan user: hasilnya selalu nonaktif + `pending_review`, dan dialog persetujuan alat dari konektor ikut berlaku. `update_workflow` mengikuti daftar izin jarak jauh seperti alat lain
 - `get_guide` tanpa topik menjadi ringkasan hemat token (konsep, daftar jenis node, alat); isian rinci lewat alat baru `get_node_help` (beberapa jenis node sekaligus, maks. 8) supaya jumlah panggilan dan token turun

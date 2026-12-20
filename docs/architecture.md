@@ -54,6 +54,19 @@ Tanggung jawab:
 
 UI ini **tidak pernah mengeksekusi node action secara langsung** — semua eksekusi node (shell command, file I/O, HTTP request) terjadi di sisi daemon.
 
+## Terminal Terintegrasi (`core/daemon/src/term.rs`)
+
+Panel terminal di bagian bawah aplikasi (Ctrl+`). Sesinya adalah shell sungguhan di dalam PTY yang **hidup di daemon**, sesuai prinsip bahwa UI tidak pernah menjalankan shell sendiri:
+
+```
+Terminal.jsx (xterm.js) --invoke--> src-tauri (jembatan tipis) --IPC--> daemon: term.rs (PTY + ring buffer)
+```
+
+- IPC tetap satu-permintaan-satu-balasan: `TermCreate`, `TermWrite`, `TermResize`, `TermKill`, `TermList`, dan `TermRead { since, wait_ms }`. `TermRead` bersifat long-poll: menunggu sampai ada output baru (maks. 5 detik), jadi ketikan terasa langsung tanpa koneksi streaming.
+- Output disimpan sebagai byte mentah (base64 di IPC) dengan nomor urut yang naik terus, di ring buffer 256 KB per sesi. UI yang dibuka ulang memasang diri lagi dari `since = 0` dan melihat output terakhir. Sesi tidak ikut mati saat jendela ditutup, tapi hilang kalau daemon berhenti.
+- Daemon lama yang belum mengenal perintah terminal dijawab sebagai `daemon_lama` (sama seperti log real-time), dan UI meminta daemon dimulai ulang.
+- Rencana tahap 2: server MCP memanggil modul yang sama dan membuat sesi dengan `origin = mcp`. Kebijakan izin untuk AI dipasang di satu tempat (`term.rs`). Lihat keputusan #20 di [decisions.md](decisions.md).
+
 ## Alur Data Workflow
 
 1. User menyusun node di kanvas → tersimpan sebagai file workflow (JSON) lokal

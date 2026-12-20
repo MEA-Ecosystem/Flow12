@@ -217,3 +217,10 @@ Detail lebih lanjut akan ditambahkan mendekati waktu pengerjaan v2 — lihat [ro
 - **Keputusan:** kedua alat tersedia juga untuk `Access::Remote` tanpa mekanisme tambahan: hasil selalu nonaktif + `pending_review`, dan `update_workflow` memakai daftar izin jarak jauh seperti `get_workflow` dan `run_workflow` (ID tak ada dan tak diizinkan dijawab sama). Workflow baru dari jauh tidak otomatis masuk daftar izin: user mencentangnya sendiri.
 - **Panduan berlapis:** `get_guide` = ringkasan master (+ daftar jenis node); `get_node_help(types[])` = isian rinci beberapa jenis sekaligus. Topik `node` di `get_guide` tetap ada untuk kompatibilitas tapi tidak disarankan.
 
+
+## 20. Terminal terintegrasi: PTY di daemon, UI hanya klien
+
+- **Konteks:** Flow12 mendapat terminal ala VSCode. Tahap 1 untuk dipakai langsung oleh user; tahap 2 (nanti) agar AI bisa memakainya lewat MCP, di terminal yang sama dengan yang dilihat user.
+- **Keputusan:** sesi PTY (crate `portable-pty`) hidup di daemon (`core/daemon/src/term.rs`), bukan di proses Tauri. UI (xterm.js) hanya klien, dan MCP nanti klien kedua yang memakai fungsi modul yang sama. Ini konsisten dengan prinsip "UI tidak pernah menjalankan shell sendiri".
+- **Transport:** tidak ada koneksi streaming baru. IPC tetap satu-permintaan-satu-balasan; output dibaca lewat `TermRead { since, wait_ms }` yang menunggu (long-poll, maks. 5 detik) sampai ada output baru, jadi latensi ketikan rendah tanpa mengubah `ipc::serve`. Input lewat `TermWrite`. Output memakai nomor urut byte dan ring buffer 256 KB per sesi, jadi UI yang dibuka ulang bisa memasang diri lagi dan melihat output terakhir.
+- **Konsekuensi:** sesi bertahan saat jendela UI ditutup, tapi hilang saat daemon berhenti. Tiap sesi punya `origin` (`user` atau `mcp`) dan semua operasi lewat `term.rs`, supaya kebijakan izin untuk AI (konfirmasi, daftar perintah, batas folder, timeout) kelak dipasang di satu tempat. Terminal milik user tidak butuh konfirmasi.

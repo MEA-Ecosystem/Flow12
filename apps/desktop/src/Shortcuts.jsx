@@ -32,9 +32,20 @@ export const SHORTCUT_GROUPS = [
       ["Node Library", "Ctrl+Space"],
       ["Inspector", "Ctrl+I"],
       ["Execution Console", "Ctrl+J"],
+      ["Terminal", "Ctrl+`"],
       ["Tutup panel yang aktif", "Esc"],
       ["Lipat / buka panel", "Klik 2× header"],
       ["Snap ke tepi", "Seret panel ke sisi"],
+    ],
+  ],
+  [
+    "Terminal",
+    [
+      ["Buka / sembunyikan terminal", "Ctrl+`"],
+      ["Salin teks terpilih", "Ctrl+Shift+C"],
+      ["Tempel", "Ctrl+Shift+V"],
+      ["Hentikan proses yang berjalan", "Ctrl+C"],
+      ["Ubah tinggi panel", "Seret tepi atas"],
     ],
   ],
 ];

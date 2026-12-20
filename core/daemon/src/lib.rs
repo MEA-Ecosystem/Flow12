@@ -23,6 +23,7 @@ pub mod run_log;
 pub mod scheduler;
 pub mod script;
 pub mod storage;
+pub mod term;
 pub mod transfer;
 pub mod tailscale;
 pub mod tunnel;

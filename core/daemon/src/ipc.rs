@@ -4,6 +4,7 @@
 use crate::auth::Profile;
 use crate::executor::Execution;
 use crate::live_log::LiveEvent;
+use crate::term::{Origin, TermInfo};
 use interprocess::local_socket::{prelude::*, ListenerOptions, Name, Stream};
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, BufReader, Write};
@@ -36,6 +37,24 @@ pub enum Request {
     /// Minta semua eksekusi yang sedang berjalan dari satu workflow berhenti
     /// (setelah node yang sedang berjalan selesai).
     StopWorkflow { id: Uuid },
+    /// Terminal: buat sesi baru (shell di dalam PTY). Lihat modul `term`.
+    TermCreate {
+        cwd: Option<String>,
+        shell: Option<String>,
+        cols: u16,
+        rows: u16,
+        #[serde(default)]
+        origin: Origin,
+    },
+    /// Terminal: kirim input (ketikan/teks tempel) ke sesi.
+    TermWrite { id: String, data: String },
+    /// Terminal: baca output sejak `since`; menunggu sampai `wait_ms`
+    /// kalau belum ada yang baru.
+    TermRead { id: String, since: u64, wait_ms: u64 },
+    TermResize { id: String, cols: u16, rows: u16 },
+    /// Terminal: hentikan proses sesi dan buang sesinya.
+    TermKill { id: String },
+    TermList,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -54,6 +73,18 @@ pub enum Response {
         events: Vec<LiveEvent>,
     },
     Error { message: String },
+    /// Balasan untuk `TermCreate`.
+    TermCreated { session: TermInfo },
+    /// Balasan untuk `TermRead`. `data` berisi byte mentah dalam base64;
+    /// kirim `next` sebagai `since` berikutnya.
+    TermOutput {
+        next: u64,
+        data: String,
+        truncated: bool,
+        exited: Option<i32>,
+    },
+    /// Balasan untuk `TermList`.
+    TermList { sessions: Vec<TermInfo> },
     /// Balasan untuk `AuthStatus`. `profile` berisi data tampilan
     /// (nama/avatar) kalau sudah pernah berhasil diambil sebelumnya --
     /// `None` berarti UI pakai fallback inisial, baik karena belum
