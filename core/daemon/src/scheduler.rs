@@ -75,6 +75,7 @@ impl Scheduler {
                 NodeKind::TriggerFileWatch { path, pattern } => {
                     check_files(state, path, pattern.as_deref(), vars)
                 }
+                NodeKind::TriggerWebhook { path, .. } => crate::webhook::take(path),
                 _ => None,
             };
             if let Some(input) = input {

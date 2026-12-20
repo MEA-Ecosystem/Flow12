@@ -112,7 +112,12 @@ impl NodeRunner for DefaultRunner {
             // Trigger meneruskan input dari pemicunya.
             NodeKind::TriggerManual
             | NodeKind::TriggerSchedule { .. }
-            | NodeKind::TriggerFileWatch { .. } => prev_output.to_string(),
+            | NodeKind::TriggerFileWatch { .. }
+            | NodeKind::TriggerWebhook { .. } => prev_output.to_string(),
+            NodeKind::Notify { title, message } => nodes::notify(title, message, prev_output, vars)?,
+            NodeKind::SetVariable { name, value } => {
+                nodes::set_variable(name, value, prev_output, vars)?
+            }
             NodeKind::HttpRequest {
                 url,
                 method,
@@ -191,7 +196,7 @@ impl NodeRunner for DefaultRunner {
                 prev_output.to_string()
             }
             // Dijalankan langsung oleh engine (butuh menjalankan jalur anak).
-            NodeKind::ForEach { .. } | NodeKind::Parallel { .. } => {
+            NodeKind::ForEach { .. } | NodeKind::Parallel { .. } | NodeKind::TryCatch { .. } => {
                 return Err("node ini dijalankan langsung oleh engine".to_string());
             }
         };
@@ -350,7 +355,8 @@ pub fn execute_observed(
         runner,
         observe: Mutex::new(observe),
         steps: Mutex::new(Vec::new()),
-        failed: AtomicBool::new(false),
+        failures: AtomicUsize::new(0),
+        handled: AtomicUsize::new(0),
     };
     engine.emit(RunEvent::Started { run_id: id });
 
@@ -359,7 +365,7 @@ pub fn execute_observed(
     let _ = engine.run_chain(&workflow.entry_node, input, None);
 
     let steps = std::mem::take(&mut *engine.steps.lock().unwrap_or_else(|p| p.into_inner()));
-    let status = if engine.failed.load(Ordering::SeqCst) {
+    let status = if engine.failures.load(Ordering::SeqCst) > engine.handled.load(Ordering::SeqCst) {
         Status::Failed
     } else {
         Status::Success
@@ -387,7 +393,10 @@ struct Engine<'a> {
     runner: &'a dyn NodeRunner,
     observe: Mutex<Observer<'a>>,
     steps: Mutex<Vec<Step>>,
-    failed: AtomicBool,
+    /// Jumlah node yang gagal, dan berapa di antaranya sudah ditangani TryCatch.
+    /// Eksekusi gagal kalau masih ada yang belum ditangani.
+    failures: AtomicUsize,
+    handled: AtomicUsize,
 }
 
 /// Pengamat peristiwa eksekusi (lihat [`execute_observed`]).
@@ -423,7 +432,7 @@ impl Engine<'_> {
         while let Some(id) = current {
             let node = &self.workflow.nodes[&id];
             if self.stop.load(Ordering::SeqCst) {
-                self.failed.store(true, Ordering::SeqCst);
+                self.failures.fetch_add(1, Ordering::SeqCst);
                 self.push_step(Step {
                     node_id: id.clone(),
                     label: node.label.clone(),
@@ -448,6 +457,12 @@ impl Engine<'_> {
                             next: node.next.clone(),
                         })
                 }
+                NodeKind::TryCatch { body, on_error } => self
+                    .run_trycatch(body.as_ref(), on_error.as_ref(), &prev_output, tag)
+                    .map(|output| Outcome {
+                        output,
+                        next: node.next.clone(),
+                    }),
                 NodeKind::Parallel { branches } => self
                     .run_parallel(branches, &prev_output, tag)
                     .map(|output| Outcome {
@@ -471,7 +486,7 @@ impl Engine<'_> {
                 }
                 Err(message) => {
                     current = None;
-                    self.failed.store(true, Ordering::SeqCst);
+                    self.failures.fetch_add(1, Ordering::SeqCst);
                     (Status::Failed, message)
                 }
             };
@@ -568,6 +583,46 @@ impl Engine<'_> {
             outputs.extend(slots.into_iter().flatten().filter_map(Result::ok));
         }
         Ok(to_json_array(outputs))
+    }
+
+    /// TryCatch: jalankan `body`; kalau gagal, jalankan `on_error` dengan
+    /// pesan error sebagai data masuk. Kegagalan yang tertangani tidak
+    /// membuat eksekusi gagal. Penghentian manual tidak ditangkap.
+    fn run_trycatch(
+        &self,
+        body: Option<&NodeId>,
+        on_error: Option<&NodeId>,
+        input: &str,
+        tag: Option<&str>,
+    ) -> Result<String, String> {
+        let Some(body) = body else {
+            return Err("jalur isi belum disambungkan ke node mana pun".to_string());
+        };
+        let steps_before = self.steps.lock().unwrap_or_else(|p| p.into_inner()).len();
+        let failures_before = self.failures.load(Ordering::SeqCst);
+        if let Ok(output) = self.run_chain(body, input, tag) {
+            return Ok(output);
+        }
+        if self.stop.load(Ordering::SeqCst) {
+            return Err("eksekusi dihentikan".to_string());
+        }
+        // Pesan error = langkah gagal terakhir di jalur isi (sudah disensor).
+        let error = {
+            let steps = self.steps.lock().unwrap_or_else(|p| p.into_inner());
+            steps[steps_before.min(steps.len())..]
+                .iter()
+                .rev()
+                .find(|s| s.status == Status::Failed)
+                .map_or_else(|| "gagal".to_string(), |s| s.output.clone())
+        };
+        let caught = self.failures.load(Ordering::SeqCst).saturating_sub(failures_before);
+        self.handled.fetch_add(caught, Ordering::SeqCst);
+        match on_error {
+            None => Ok(error),
+            Some(handler) => self
+                .run_chain(handler, &error, tag)
+                .map_err(|()| "jalur on_error juga gagal".to_string()),
+        }
     }
 
     /// Parallel: semua jalur sekaligus, lalu tunggu semuanya. Hasil: array
@@ -991,5 +1046,64 @@ mod tests {
         let run = execute_with(&foreach_wf(1, "b"), &runner, "a\nb\nc").unwrap();
         assert_eq!(run.status, Status::Success);
         assert_eq!(runner.puncak.load(Ordering::SeqCst), 1);
+    }
+
+    fn trycatch_wf(label_isi: &str, dengan_penanganan: bool) -> Workflow {
+        graf(
+            "t",
+            vec![
+                simpul("t", "t", NodeKind::TriggerManual, Some("tc")),
+                simpul(
+                    "tc",
+                    "tc",
+                    NodeKind::TryCatch {
+                        body: Some("b".into()),
+                        on_error: dengan_penanganan.then(|| "h".to_string()),
+                    },
+                    Some("akhir"),
+                ),
+                simpul("b", label_isi, NodeKind::TriggerManual, None),
+                simpul("h", "h", NodeKind::TriggerManual, None),
+                simpul("akhir", "akhir", NodeKind::TriggerManual, None),
+            ],
+        )
+    }
+
+    #[test]
+    fn trycatch_tanpa_error_memakai_output_jalur_isi() {
+        let run = execute_with(&trycatch_wf("ok", true), &FakeRunner, "a").unwrap();
+        assert_eq!(run.status, Status::Success);
+        assert_eq!(run.steps.last().unwrap().output, "a>t>ok>akhir");
+    }
+
+    #[test]
+    fn trycatch_error_tertangani_eksekusi_tetap_sukses() {
+        let run = execute_with(&trycatch_wf("gagal", true), &FakeRunner, "a").unwrap();
+        assert_eq!(run.status, Status::Success);
+        // Penanganan menerima pesan error sebagai data masuk, alur lanjut ke akhir.
+        assert_eq!(run.steps.last().unwrap().output, "rusak>h>akhir");
+    }
+
+    #[test]
+    fn trycatch_tanpa_penanganan_mengabaikan_error() {
+        let run = execute_with(&trycatch_wf("gagal", false), &FakeRunner, "a").unwrap();
+        assert_eq!(run.status, Status::Success);
+        assert_eq!(run.steps.last().unwrap().output, "rusak>akhir");
+    }
+
+    #[test]
+    fn trycatch_penanganan_yang_gagal_menggagalkan_eksekusi() {
+        let mut wf = trycatch_wf("gagal", true);
+        wf.nodes.get_mut("h").unwrap().label = "gagal".into();
+        let run = execute_with(&wf, &FakeRunner, "a").unwrap();
+        assert_eq!(run.status, Status::Failed);
+    }
+
+    #[test]
+    fn trycatch_tanpa_jalur_isi_gagal_jelas() {
+        let mut wf = trycatch_wf("ok", true);
+        wf.nodes.get_mut("tc").unwrap().kind = NodeKind::TryCatch { body: None, on_error: None };
+        let run = execute_with(&wf, &FakeRunner, "a").unwrap();
+        assert_eq!(run.status, Status::Failed);
     }
 }

@@ -484,7 +484,7 @@ fn is_failed(value: &Value) -> bool {
 const GUIDE_OVERVIEW: &str = "\
 Flow12: workflow = rangkaian node. Satu node trigger di awal, lalu node aksi/logika yang disambung. Data tiap node diteruskan ke node berikutnya sebagai teks (`prev`).
 Alat: list_workflows, get_workflow, run_workflow, workflow_history, get_run, set_workflow_enabled, create_workflow, update_workflow, delete_workflow, validate_workflow, duplicate_workflow, run_node, recent_runs, next_runs, stop_run, list_variables, get_guide, get_node_help.
-Jenis node: TriggerManual/TriggerSchedule/TriggerFileWatch (pemicu); RunShellCommand, HttpRequest; ReadFile, WriteFile, AppendFile, ListFiles, MoveFile, CopyFile, DeleteFile, Query (file/data); Condition, Switch, Transform (logika); Delay; ForEach, Parallel (banyak jalur).
+Jenis node: TriggerManual/TriggerSchedule/TriggerFileWatch/TriggerWebhook (pemicu); RunShellCommand, HttpRequest, Notify, SetVariable; ReadFile, WriteFile, AppendFile, ListFiles, MoveFile, CopyFile, DeleteFile, Query (file/data); Condition, Switch, Transform (logika); Delay; ForEach, Parallel, TryCatch (banyak jalur).
 Isian tiap jenis: get_node_help(types:[...]), minta beberapa jenis sekaligus (maks. 8). Topik lain di get_guide(topic): buat (contoh dan aturan menulis), template, perilaku, pemicu.
 Aturan: jalankan hanya atas permintaan user. delete_workflow permanen: hanya atas permintaan user. Workflow yang kamu buat/ubah selalu nonaktif dulu: jelaskan isinya ke user, lalu aktifkan dengan set_workflow_enabled kalau user setuju (atau user mengaktifkannya sendiri di Flow12).";
 
@@ -501,9 +501,9 @@ Menulis workflow untuk create_workflow / update_workflow (bentuk yang sama denga
 }
 Aturan:
 - Tiap node punya `key` unik (teks pendek), `label`, dan `type`; isian lain sesuai jenisnya (get_guide topik node).
-- Sambungan ditulis dengan key node tujuan: `next` (alur biasa), `on_true`/`on_false` (Condition), `cases[].next` dan `default` (Switch), `body` (ForEach), `branches` (Parallel). Node tanpa `next` mengakhiri alur.
-- Tepat satu trigger (TriggerManual, TriggerSchedule, atau TriggerFileWatch) dan harus node awal (`entry`, kosong = node pertama).
-- Tidak boleh ada alur berputar. Jalur `body` ForEach dan `branches` Parallel tidak boleh berbagi node dengan jalur lain.
+- Sambungan ditulis dengan key node tujuan: `next` (alur biasa), `on_true`/`on_false` (Condition), `cases[].next` dan `default` (Switch), `body` (ForEach/TryCatch), `on_error` (TryCatch), `branches` (Parallel). Node tanpa `next` mengakhiri alur.
+- Tepat satu trigger (TriggerManual/Schedule/FileWatch/Webhook) dan harus node awal (`entry`, kosong = node pertama).
+- Tidak boleh ada alur berputar. Jalur `body`/`on_error` dan `branches` tidak boleh berbagi node dengan jalur lain.
 - Opsi per node: `retries` (0 sampai 10; hati-hati untuk aksi yang tidak aman diulang) dan `timeout_secs` (khusus RunShellCommand).
 - Jangan menulis token atau password di workflow; minta user mendaftarkannya sebagai Secret dan pakai `{{var.NAMA}}`. Lihat nama variable yang ada dengan list_variables (hanya nama; nilainya tidak pernah terlihat). Kalau variable yang kamu butuhkan belum ada, minta user membuatnya di Flow12.
 - RunShellCommand menjalankan program langsung tanpa shell; untuk pipe pakai `sh -c` dan jangan sisipkan `{{prev.output}}` ke dalam skripnya.
@@ -529,10 +529,11 @@ const GUIDE_TRIGGERS: &str = "\
 Pemicu (hanya berlaku untuk workflow aktif dan daemon menyala; run_workflow tetap bisa dipakai untuk workflow aktif):
 - TriggerManual: hanya berjalan saat dijalankan (tombol Run atau run_workflow).
 - TriggerSchedule {cron_expr}: cron 5 kolom (menit jam tanggal bulan hari), waktu lokal. Jadwal yang terlewat saat daemon mati tidak disusulkan.
+- TriggerWebhook {path, secret_var}: POST ke /hook/<path>?key=<kunci> (butuh akses jarak jauh menyala). Kunci = isi variable `secret_var` (buat rahasia lewat UI; AI hanya tahu namanya). Output: isi permintaan.
 - TriggerFileWatch {path, pattern?}: memantau satu folder (tanpa subfolder); memicu setelah isi stabil, outputnya path yang baru/berubah/dihapus. Pola glob opsional, mis. \"*.jpg\".";
 
 /// (nama jenis node, uraian). Isian mengikuti nama field di file workflow.
-const NODE_GUIDE: [(&str, &str); 20] = [
+const NODE_GUIDE: [(&str, &str); 24] = [
     ("TriggerManual", "TriggerManual: tanpa isian. Dijalankan manual."),
     ("TriggerSchedule", "TriggerSchedule: cron_expr (cron 5 kolom, waktu lokal)."),
     ("TriggerFileWatch", "TriggerFileWatch: path (folder), pattern? (glob). Output: path file yang baru/berubah/dihapus."),
@@ -552,6 +553,10 @@ const NODE_GUIDE: [(&str, &str); 20] = [
     ("Switch", "Switch: expression (JavaScript, hasil teks), cases ([{value, next}] dicocokkan persis), default? (key node). Tak ada yang cocok dan tanpa default = alur berhenti (berhasil)."),
     ("ForEach", "ForEach: body (key node awal jalur per item), concurrency? (1 sampai 16, bawaan 1), next (lanjutan). Data masuk: array JSON atau satu item per baris. Item diterima body sebagai prev. Hasil: array JSON output akhir tiap item."),
     ("Parallel", "Parallel: branches (daftar key node awal tiap jalur), next (lanjutan). Hasil: array JSON output akhir tiap jalur."),
+    ("TriggerWebhook", "TriggerWebhook: path (a-z 0-9 - _, maks. 40), secret_var (nama variable berisi kunci; wajib). Output: body permintaan POST."),
+    ("Notify", "Notify: title, message (boleh {{prev.output}}/{{var.X}}). Notifikasi desktop; data diteruskan utuh."),
+    ("SetVariable", "SetVariable: name, value (template boleh). Menulis variable PLAINTEXT; ditolak jika name sudah rahasia atau value mengandung isi rahasia. Data diteruskan utuh. Baca lagi lewat {{var.name}}."),
+    ("TryCatch", "TryCatch: body (awal jalur dicoba), on_error? (awal jalur penanganan; menerima pesan error sebagai prev), next (lanjutan). Error tertangani = eksekusi tetap sukses. Tanpa on_error, error diabaikan dan pesannya jadi output."),
     ("Semua node", "Semua node: key, label, type, next?, retries? (0 sampai 10), timeout_secs? (hanya RunShellCommand)."),
 ];
 
@@ -805,8 +810,8 @@ fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<St
                 .values()
                 .find(|n| n.id == wanted || n.label.eq_ignore_ascii_case(wanted))
                 .ok_or_else(|| format!("node '{wanted}' tidak ditemukan; pakai label dari get_workflow"))?;
-            if matches!(node.kind, NodeKind::ForEach { .. } | NodeKind::Parallel { .. }) {
-                return Err("node ForEach/Parallel tidak bisa dijalankan sendiri; pakai run_workflow".to_string());
+            if matches!(node.kind, NodeKind::ForEach { .. } | NodeKind::Parallel { .. } | NodeKind::TryCatch { .. }) {
+                return Err("node ForEach/Parallel/TryCatch tidak bisa dijalankan sendiri; pakai run_workflow".to_string());
             }
             let input = arguments["input"].as_str().unwrap_or_default();
             let runner = DefaultRunner::new(VariableStore::new(root));

@@ -11,6 +11,7 @@ Node yang memulai eksekusi sebuah workflow. Setiap workflow harus diawali dengan
 | **Manual** | Workflow hanya berjalan ketika user menekan tombol "Run" di UI |
 | **Schedule** | Workflow berjalan otomatis sesuai jadwal cron (misal: setiap hari jam 7 pagi) |
 | **File Watch** | Workflow berjalan ketika ada perubahan (file baru/diubah/dihapus) di folder yang dipantau |
+| **Webhook** | Workflow berjalan saat ada `POST /hook/<path>?key=<kunci>` (atau header `X-Flow12-Key`). Kunci diambil dari variable `secret_var` dan wajib; jalur tak dikenal dan kunci salah sama-sama dijawab 401. Output: isi permintaan. Butuh akses jarak jauh menyala |
 
 ## Action Node
 
@@ -26,6 +27,8 @@ Node yang memulai eksekusi sebuah workflow. Setiap workflow harus diawali dengan
 | **Copy File** | Menyalin file atau folder (rekursif untuk folder) | Path asal, path tujuan | Path tujuan |
 | **Delete File** | Menghapus file atau folder | Path, opsi rekursif (untuk folder) | Path yang dihapus |
 | **Query (JSON/CSV)** | Mengambil satu nilai dari data JSON atau CSV tanpa menulis expression | Format (json/csv), jalur nilai | Nilai yang ditemukan (string) |
+| **Notify** | Notifikasi desktop (judul dan pesan boleh berisi template) | Judul, pesan | Data masuk diteruskan apa adanya |
+| **Set Variable** | Menulis variable plaintext dari sebuah nilai (template boleh). Menolak variable rahasia dan nilai yang mengandung isi rahasia | Nama, nilai | Data masuk diteruskan apa adanya |
 
 ## Logic Node
 
@@ -36,6 +39,7 @@ Node yang memulai eksekusi sebuah workflow. Setiap workflow harus diawali dengan
 | **Pilih jalur (Switch)** | Bercabang ke banyak jalur: hasil ekspresi dicocokkan dengan daftar nilai, tiap nilai punya jalur sendiri, ditambah jalur "lainnya" |
 | **Tunggu (Delay)** | Berhenti beberapa detik (0 sampai 3600), lalu meneruskan data apa adanya |
 | **Ulangi tiap item (ForEach)** | Menjalankan satu jalur untuk setiap item data, satu per satu atau beberapa sekaligus (thread terpisah) |
+| **Coba & tangani error (TryCatch)** | Menjalankan jalur `body`; kalau gagal, jalur `on_error` jalan dengan pesan error sebagai data, lalu alur lanjut dan eksekusi tetap berhasil. Tanpa `on_error`, error diabaikan |
 | **Jalankan bersamaan (Parallel)** | Menjalankan beberapa jalur sekaligus (thread terpisah), menunggu semuanya selesai, lalu menggabungkan hasilnya |
 
 ## Perilaku Node

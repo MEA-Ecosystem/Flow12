@@ -108,7 +108,39 @@ impl Workflow {
         }
 
         self.check_cycles()?;
-        self.check_branches()
+        self.check_branches()?;
+        self.check_fields()
+    }
+
+    /// Isian node baru yang bisa diperiksa tanpa menjalankan apa pun.
+    fn check_fields(&self) -> Result<(), ValidationError> {
+        for (id, node) in &self.nodes {
+            let reason = match &node.kind {
+                NodeKind::TriggerWebhook { path, secret_var } => {
+                    if !crate::webhook::valid_path(path) {
+                        Some("path webhook harus 1-40 karakter: huruf kecil, angka, - atau _")
+                    } else if secret_var.trim().is_empty() {
+                        Some("secret_var wajib diisi (nama variable berisi kunci webhook)")
+                    } else {
+                        None
+                    }
+                }
+                NodeKind::SetVariable { name, .. }
+                    if name.is_empty()
+                        || !name.chars().enumerate().all(|(i, c)| {
+                            c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit())
+                        }) =>
+                {
+                    Some("nama variable harus berupa huruf/angka/_ dan tidak diawali angka")
+                }
+                _ => None,
+            };
+            if let Some(reason) = reason {
+                return Err(ValidationError::InvalidNode { node: id.clone(), reason: reason.to_string() });
+            }
+        }
+        // Webhook dengan path sama di dua workflow dicek saat menyimpan (storage).
+        Ok(())
     }
 
     /// Semua node yang bisa dicapai dari `start` (termasuk `start`).
@@ -202,6 +234,8 @@ pub enum ValidationError {
     #[error("alur berputar tanpa henti, melibatkan node '{0}'")]
     Cycle(NodeId),
 
+    #[error("node '{node}' tidak valid: {reason}")]
+    InvalidNode { node: NodeId, reason: String },
     #[error("node '{node}' dipakai bersama oleh jalur anak node '{owner}' dan jalur lain; tiap jalur anak harus punya node sendiri")]
     SharedBranch { owner: NodeId, node: NodeId },
 }
@@ -258,6 +292,10 @@ impl Node {
             }
             NodeKind::ForEach { body, .. } => ids.extend(body.iter().cloned()),
             NodeKind::Parallel { branches } => ids.extend(branches.iter().cloned()),
+            NodeKind::TryCatch { body, on_error } => {
+                ids.extend(body.iter().cloned());
+                ids.extend(on_error.iter().cloned());
+            }
             _ => {}
         }
         ids
@@ -269,6 +307,9 @@ impl Node {
         match &self.kind {
             NodeKind::ForEach { body, .. } => body.iter().cloned().collect(),
             NodeKind::Parallel { branches } => branches.clone(),
+            NodeKind::TryCatch { body, on_error } => {
+                body.iter().chain(on_error.iter()).cloned().collect()
+            }
             _ => Vec::new(),
         }
     }
@@ -309,7 +350,31 @@ pub enum NodeKind {
         pattern: Option<String>,
     },
 
+    /// Workflow berjalan saat ada permintaan POST ke `/hook/<path>?key=...`
+    /// di server HTTP Flow12 (butuh akses jarak jauh menyala). Isi permintaan
+    /// jadi output node ini. Kunci diambil dari variable rahasia `secret_var`;
+    /// nilainya tidak pernah dikirim ke UI atau AI.
+    TriggerWebhook {
+        /// Nama jalur: huruf kecil, angka, `-`, `_` (maks. 40 karakter).
+        path: String,
+        /// Nama variable (sebaiknya rahasia) yang berisi kunci. Wajib.
+        secret_var: String,
+    },
+
     // ---- Action ----
+    /// Notifikasi desktop. `title` dan `message` boleh berisi template.
+    Notify {
+        title: String,
+        message: String,
+    },
+
+    /// Menulis variable plaintext dari nilai (template boleh). Data masuk
+    /// diteruskan apa adanya. Tidak bisa menyentuh variable rahasia.
+    SetVariable {
+        name: String,
+        value: String,
+    },
+
     HttpRequest {
         url: String,
         method: HttpMethod,
@@ -423,6 +488,16 @@ pub enum NodeKind {
         #[serde(default)]
         branches: Vec<NodeId>,
     },
+
+    /// Menjalankan jalur `body`. Kalau ada node di dalamnya gagal, jalur
+    /// `on_error` dijalankan dengan pesan error sebagai data masuk, lalu alur
+    /// lanjut lewat `next` (error dianggap sudah ditangani). Tanpa `on_error`,
+    /// error diabaikan dan pesannya diteruskan sebagai data.
+    TryCatch {
+        body: Option<NodeId>,
+        #[serde(default)]
+        on_error: Option<NodeId>,
+    },
 }
 
 fn default_concurrency() -> u8 {
@@ -444,6 +519,9 @@ impl NodeKind {
             NodeKind::TriggerManual => "TriggerManual",
             NodeKind::TriggerSchedule { .. } => "TriggerSchedule",
             NodeKind::TriggerFileWatch { .. } => "TriggerFileWatch",
+            NodeKind::TriggerWebhook { .. } => "TriggerWebhook",
+            NodeKind::Notify { .. } => "Notify",
+            NodeKind::SetVariable { .. } => "SetVariable",
             NodeKind::HttpRequest { .. } => "HttpRequest",
             NodeKind::RunShellCommand { .. } => "RunShellCommand",
             NodeKind::ReadFile { .. } => "ReadFile",
@@ -460,6 +538,7 @@ impl NodeKind {
             NodeKind::Switch { .. } => "Switch",
             NodeKind::ForEach { .. } => "ForEach",
             NodeKind::Parallel { .. } => "Parallel",
+            NodeKind::TryCatch { .. } => "TryCatch",
         }
     }
 }

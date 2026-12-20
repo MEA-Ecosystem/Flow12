@@ -119,7 +119,7 @@ export default function Inspector({ node, onChange, onRetype, step }) {
           <Field label="Nama node">
             <input value={node.data.label} onChange={(e) => onChange({ label: e.target.value })} />
           </Field>
-          {!node.data.isEntry && form.type !== "ForEach" && form.type !== "Parallel" && (
+          {!node.data.isEntry && form.type !== "ForEach" && form.type !== "Parallel" && form.type !== "TryCatch" && (
             <Field label="Coba ulang kalau gagal" hint="0 sampai 10 kali, jedanya makin lama.">
               <input type="number" min="0" max="10" value={node.data.run?.retries ?? 0}
                 onChange={(e) => onChange({ run: { ...node.data.run, retries: Math.min(10, Math.max(0, Number(e.target.value) || 0)) } })} />
@@ -155,6 +155,17 @@ export default function Inspector({ node, onChange, onRetype, step }) {
               <Field label="Pola nama file" hint="Opsional, contoh: *.jpg">
                 {text("pattern")}
               </Field>
+            </>
+          )}
+          {form.type === "TriggerWebhook" && (
+            <>
+              <Field label="Nama jalur" hint="Huruf kecil, angka, - atau _ (maks. 40). Alamat: /hook/nama-jalur?key=KUNCI, metode POST. Output node ini: isi permintaan.">
+                {text("path", { className: "mono", placeholder: "deploy" })}
+              </Field>
+              <Field label="Variable berisi kunci" hint="Nama variable (buat sebagai rahasia di menu Variable). Nilainya tidak pernah ditampilkan atau dikirim ke AI. Wajib.">
+                {text("secret_var", { className: "mono", placeholder: "WEBHOOK_KEY" })}
+              </Field>
+              <p className="note">Butuh akses jarak jauh menyala (server HTTP + tunnel) agar bisa dijangkau dari luar. Permintaan masuk dengan kunci salah ditolak. Maksimal 20 permintaan mengantre per jalur.</p>
             </>
           )}
           {form.type === "TriggerManual" && (
@@ -278,6 +289,31 @@ export default function Inspector({ node, onChange, onRetype, step }) {
             <Field as="div" label="Ekspresi JavaScript (true/false)" hint={`${JS} Data diteruskan apa adanya ke cabang.`}>
               {templated("expression", { multiline: true, rows: 4, label: "Ekspresi", vars: false })}
             </Field>
+          )}
+          {form.type === "Notify" && (
+            <>
+              <Field as="div" label="Judul" hint={PREV}>
+                {templated("title", { label: "Judul" })}
+              </Field>
+              <Field as="div" label="Pesan" hint="Data dari node sebelumnya diteruskan apa adanya.">
+                {templated("message", { multiline: true, rows: 3, label: "Pesan" })}
+              </Field>
+            </>
+          )}
+          {form.type === "SetVariable" && (
+            <>
+              <Field label="Nama variable" hint="Huruf, angka, _ (tidak diawali angka). Dibaca lagi lewat {{var.NAMA}}.">
+                {text("name", { className: "mono", placeholder: "TERAKHIR_DIPROSES" })}
+              </Field>
+              <Field as="div" label="Nilai" hint="Disimpan sebagai plaintext. Ditolak kalau nama itu variable rahasia, atau nilainya mengandung isi rahasia. Data diteruskan apa adanya.">
+                {templated("value", { multiline: true, rows: 3, label: "Nilai" })}
+              </Field>
+            </>
+          )}
+          {form.type === "TryCatch" && (
+            <p className="note">
+              Sambungkan jalur <strong>coba</strong> ke node yang dijalankan lebih dulu. Kalau ada yang gagal, jalur <strong>kalau gagal</strong> berjalan dan menerima pesan error sebagai data, lalu alur lanjut lewat <strong>lanjut</strong> (eksekusi tetap dianggap berhasil). Tanpa jalur penanganan, error diabaikan dan pesannya diteruskan. Kalau jalur penanganan juga gagal, eksekusi gagal. Node tidak boleh dipakai bersama jalur lain.
+            </p>
           )}
           {form.type === "Delay" && (
             <Field label="Lama tunggu (detik)" hint="0 sampai 3600 (1 jam). Data dari node sebelumnya diteruskan apa adanya.">

@@ -241,3 +241,37 @@ pub fn list_files(
     files.sort();
     Ok(files.join("\n"))
 }
+
+/// Notifikasi desktop. Data masuk diteruskan apa adanya.
+pub fn notify(title: &str, message: &str, prev: &str, vars: &VariableStore) -> Result<String, String> {
+    let title = render(title, prev, vars)?;
+    let message = render(message, prev, vars)?;
+    crate::notify::send(&title, &message)?;
+    Ok(prev.to_string())
+}
+
+/// Serempak ForEach/Parallel menulis `variables.json`; tanpa kunci ini
+/// tulisan bisa saling menimpa.
+static SET_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+const MAX_VALUE_CHARS: usize = 100_000;
+
+/// Menulis variable plaintext. Menolak variable rahasia (tidak bisa ditimpa)
+/// dan nilai yang mengandung isi rahasia (supaya rahasia tidak bocor jadi
+/// plaintext lewat `{{var.RAHASIA}}` atau output node sebelumnya).
+/// Data masuk diteruskan apa adanya.
+pub fn set_variable(name: &str, value: &str, prev: &str, vars: &VariableStore) -> Result<String, String> {
+    let value = render(value, prev, vars)?;
+    if value.chars().count() > MAX_VALUE_CHARS {
+        return Err(format!("nilai terlalu panjang (maks. {MAX_VALUE_CHARS} karakter)"));
+    }
+    if vars.redact(&value) != value {
+        return Err("nilai mengandung isi variable rahasia; tidak boleh disimpan sebagai plaintext".to_string());
+    }
+    let _guard = SET_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let existing = vars.list().map_err(|e| e.to_string())?;
+    if existing.iter().any(|v| v.name == name && v.is_secret) {
+        return Err(format!("variable '{name}' bersifat rahasia dan tidak bisa ditimpa oleh workflow"));
+    }
+    vars.set(name, false, &value).map_err(|e| e.to_string())?;
+    Ok(prev.to_string())
+}

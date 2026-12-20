@@ -74,6 +74,8 @@ function fromForm(form, links) {
       };
     case "ForEach":
       return { type, body: links.body ?? null, concurrency: clampConcurrency(form.concurrency) };
+    case "TryCatch":
+      return { type, body: links.body ?? null, on_error: links.on_error ?? null };
     case "Parallel":
       return {
         type,
@@ -120,6 +122,9 @@ export function toFlow(workflow) {
       link(k.default, "default");
     } else if (k.type === "ForEach") {
       link(k.body, "body");
+    } else if (k.type === "TryCatch") {
+      link(k.body, "body");
+      link(k.on_error, "on_error");
     } else if (k.type === "Parallel") {
       (k.branches || []).forEach((target, i) => link(target, `b${i}`));
     }
@@ -195,7 +200,7 @@ export function findSharedBranch(nodes, edges) {
   };
   for (const node of nodes) {
     const type = node.data.form.type;
-    if (type !== "ForEach" && type !== "Parallel") continue;
+    if (type !== "ForEach" && type !== "Parallel" && type !== "TryCatch") continue;
     const own = out.get(node.id) || [];
     const claimed = new Set();
     for (const edge of own.filter((e) => e.sourceHandle === "out")) {

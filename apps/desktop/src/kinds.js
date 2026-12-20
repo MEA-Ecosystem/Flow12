@@ -23,6 +23,13 @@ export const KINDS = {
     desc: "Jalan saat ada file baru atau berubah",
     blank: () => ({ path: "", pattern: "" }),
   },
+  TriggerWebhook: {
+    title: "Webhook",
+    group: "trigger",
+    icon: "globe",
+    desc: "Jalan saat ada permintaan POST masuk (pakai kunci rahasia)",
+    blank: () => ({ path: "", secret_var: "" }),
+  },
   RunShellCommand: {
     title: "Jalankan program",
     group: "action",
@@ -87,6 +94,20 @@ export const KINDS = {
     desc: "Memanggil alamat web",
     blank: () => ({ url: "https://", method: "GET", headersText: "", body: "" }),
   },
+  Notify: {
+    title: "Notifikasi",
+    group: "action",
+    icon: "info",
+    desc: "Menampilkan notifikasi di desktop",
+    blank: () => ({ title: "Flow12", message: "{{prev.output}}" }),
+  },
+  SetVariable: {
+    title: "Simpan variable",
+    group: "action",
+    icon: "key",
+    desc: "Menulis nilai ke variable plaintext untuk dipakai lagi",
+    blank: () => ({ name: "", value: "{{prev.output}}" }),
+  },
   Condition: {
     title: "Kondisi",
     group: "logic",
@@ -121,6 +142,13 @@ export const KINDS = {
     icon: "workflows",
     desc: "Beberapa jalur berjalan sekaligus, lalu digabung",
     blank: () => ({ count: 2 }),
+  },
+  TryCatch: {
+    title: "Coba & tangani error",
+    group: "logic",
+    icon: "bug",
+    desc: "Kalau jalur coba gagal, jalankan jalur penanganan dan lanjut",
+    blank: () => ({}),
   },
   Delay: {
     title: "Tunggu",
@@ -169,6 +197,12 @@ export function outputsOf(form) {
         { id: "body", label: "isi" },
         { id: "out", label: "lanjut" },
       ];
+    case "TryCatch":
+      return [
+        { id: "body", label: "coba" },
+        { id: "on_error", label: "kalau gagal" },
+        { id: "out", label: "lanjut" },
+      ];
     case "Parallel":
       return [
         ...Array.from({ length: parallelCount(form) }, (_, i) => ({ id: `b${i}`, label: `jalur ${i + 1}` })),
@@ -184,6 +218,10 @@ export function summary(form) {
   if (form.type === "Delay") return `${Number(form.seconds) || 0} detik`;
   if (form.type === "ForEach") return clampConcurrency(form.concurrency) > 1 ? `${clampConcurrency(form.concurrency)} item sekaligus` : "satu per satu";
   if (form.type === "Parallel") return `${parallelCount(form)} jalur sekaligus`;
+  if (form.type === "TriggerWebhook") return form.path ? `/hook/${form.path}` : "";
+  if (form.type === "Notify") return form.title || "";
+  if (form.type === "SetVariable") return form.name || "";
+  if (form.type === "TryCatch") return "coba, lalu tangani error";
   const text =
     form.cron_expr ||
     form.command ||

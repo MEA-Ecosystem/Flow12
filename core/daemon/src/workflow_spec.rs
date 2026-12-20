@@ -16,7 +16,7 @@ const MAX_NAME: usize = 100;
 const MAX_LABEL: usize = 80;
 /// Field (di tingkat node, setelah `kind` diratakan) yang berisi satu ID node,
 /// di jenis node mana pun.
-const SINGLE_LINKS: [&str; 4] = ["next", "on_true", "on_false", "default"];
+const SINGLE_LINKS: [&str; 5] = ["next", "on_true", "on_false", "default", "on_error"];
 
 /// `body` hanya sambungan ke node lain di `ForEach` (jalur isi perulangan).
 /// Di `HttpRequest`, `body` adalah teks isi permintaan, jadi tidak boleh
@@ -25,7 +25,7 @@ const FOREACH_BODY_LINK: &str = "body";
 
 /// Mengganti setiap acuan node di `fields` lewat `f` (ID ke key, atau sebaliknya).
 fn map_links(fields: &mut Map<String, Value>, f: &mut dyn FnMut(&str) -> Result<String, String>) -> Result<(), String> {
-    let is_foreach = fields.get("type").and_then(Value::as_str) == Some("ForEach");
+    let is_foreach = matches!(fields.get("type").and_then(Value::as_str), Some("ForEach" | "TryCatch"));
     let names = SINGLE_LINKS.into_iter().chain(is_foreach.then_some(FOREACH_BODY_LINK));
     for name in names {
         if let Some(Value::String(target)) = fields.get(name) {
@@ -113,7 +113,7 @@ pub fn to_spec(workflow: &Workflow) -> Value {
 }
 
 fn is_trigger(kind: &NodeKind) -> bool {
-    matches!(kind, NodeKind::TriggerManual | NodeKind::TriggerSchedule { .. } | NodeKind::TriggerFileWatch { .. })
+    matches!(kind, NodeKind::TriggerManual | NodeKind::TriggerSchedule { .. } | NodeKind::TriggerFileWatch { .. } | NodeKind::TriggerWebhook { .. })
 }
 
 /// Membangun workflow dari bentuk sederhana. `base`: workflow yang diganti isinya
@@ -194,7 +194,7 @@ pub fn from_spec(spec: &Value, base: Option<&Workflow>) -> Result<(Workflow, Vec
     let entry_key = spec["entry"].as_str().or_else(|| list[0]["key"].as_str()).unwrap_or_default();
     let entry = ids.get(entry_key).cloned().ok_or_else(|| format!("'entry' menunjuk key '{entry_key}' yang tidak ada"))?;
     if !is_trigger(&nodes[&entry].kind) {
-        return Err("node awal (entry) harus trigger: TriggerManual, TriggerSchedule, atau TriggerFileWatch".into());
+        return Err("node awal (entry) harus trigger: TriggerManual, TriggerSchedule, TriggerFileWatch, atau TriggerWebhook".into());
     }
     if nodes.values().filter(|n| is_trigger(&n.kind)).count() != 1 {
         return Err("workflow harus punya tepat satu node trigger".into());

@@ -6,6 +6,9 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 
 ## [Unreleased]
 
+### Ditambahkan (node baru)
+- **4 node baru**: `TriggerWebhook` (pemicu lewat `POST /hook/<path>?key=<kunci>`, kunci dari variable `secret_var`, butuh akses jarak jauh menyala), `Notify` (notifikasi desktop), `SetVariable` (tulis variable plaintext; menolak variable rahasia), dan `TryCatch` (jalur `body` dengan penanganan error lewat `on_error`). Semuanya tersedia di editor, Inspector, dan alat MCP (`NODE_GUIDE`)
+
 ### Ditambahkan (terminal untuk AI)
 - **AI bisa memakai terminal lewat MCP** (`terminal_open`, `terminal_run`, `terminal_send`, `terminal_read`, `terminal_list`, `terminal_close`). Bawaannya **mati**; nyalakan di Pengaturan, MCP, Terminal untuk AI. Tiap perintah menunggu persetujuanmu lewat dialog di Flow12, terminal buatan AI tampil sebagai tab bertanda AI, dan AI tidak bisa menyentuh terminal milikmu. Hanya untuk AI lokal. Mendukung bash, zsh, dan sh; PowerShell belum didukung. Setelah memperbarui, mulai ulang daemon
 

@@ -208,6 +208,7 @@ fn serve_connection(root: &Path, mut stream: TcpStream, local_port: u16) {
 struct Req {
     method: String,
     path: String,
+    query: String,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
 }
@@ -394,10 +395,14 @@ fn read_request(stream: &mut TcpStream) -> Result<Req, Option<Resp>> {
         read_more(stream, &mut body, deadline)?;
     }
     body.truncate(length);
-    let path = head.path.split('?').next().unwrap_or("").to_string();
+    let (path, query) = match head.path.split_once('?') {
+        Some((path, query)) => (path.to_string(), query.to_string()),
+        None => (head.path.clone(), String::new()),
+    };
     Ok(Req {
         method: head.method,
         path,
+        query,
         headers: head.headers,
         body,
     })
@@ -444,7 +449,44 @@ fn origin_allowed(req: &Req, config: &RemoteAccess) -> bool {
     }
 }
 
+/// Webhook: `POST /hook/<path>?key=<kunci>` (atau header `X-Flow12-Key`).
+/// Kunci diperiksa di `webhook::accept`; jalur tak dikenal dan kunci salah
+/// dijawab sama (401).
+fn route_hook(root: &Path, req: &Req, name: &str, local_port: u16) -> Resp {
+    let config = match remote::load(root) {
+        Ok(config) => config,
+        Err(_) => return Resp::error(503, "pengaturan tidak terbaca"),
+    };
+    if !config.enabled() {
+        return Resp::error(503, "akses jarak jauh sedang nonaktif");
+    }
+    if !host_allowed(req, &config, local_port) {
+        return Resp::error(403, "host tidak diizinkan");
+    }
+    if req.method != "POST" {
+        return Resp::error(405, "gunakan POST").with_header("Allow", "POST");
+    }
+    let from_query = req
+        .query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("key="))
+        .unwrap_or("");
+    let from_header = req.header_values("x-flow12-key");
+    let key = match from_header.as_slice() {
+        [one] => one.trim(),
+        _ => from_query,
+    };
+    match crate::webhook::accept(root, name, key, &req.body) {
+        202 => Resp::json(202, &json!({"ok": true})),
+        429 => Resp::error(429, "antrean penuh, coba lagi nanti"),
+        _ => Resp::error(401, "tidak diizinkan").with_header("WWW-Authenticate", "Key"),
+    }
+}
+
 fn route(root: &Path, req: &Req, local_port: u16) -> Resp {
+    if let Some(name) = req.path.strip_prefix("/hook/") {
+        return route_hook(root, req, name, local_port);
+    }
     if req.path != "/mcp" {
         return Resp::error(404, "tidak ditemukan");
     }
@@ -514,6 +556,7 @@ mod tests {
 
     fn req_with(headers: &[(&str, &str)]) -> Req {
         Req {
+            query: String::new(),
             method: "POST".into(),
             path: "/mcp".into(),
             headers: headers.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(),
