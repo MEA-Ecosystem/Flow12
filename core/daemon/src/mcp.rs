@@ -3,7 +3,9 @@
 //!
 //! Protokolnya JSON-RPC 2.0, satu pesan per baris.
 
-use crate::executor::{execute, DefaultRunner, Execution, Status};
+use crate::executor::{execute, DefaultRunner, Execution, NodeRunner, Status};
+use crate::model::NodeKind;
+use crate::scheduler;
 use crate::ipc::{send, Request, Response};
 use crate::remote::{self, RemoteAccess};
 use crate::storage::WorkflowStore;
@@ -29,9 +31,9 @@ const STDERR_CHARS: usize = 1_000;
 /// Dikirim ke AI saat sambungan dibuka, supaya pemakaiannya benar tanpa menebak.
 const INSTRUCTIONS: &str = "Flow12 menjalankan workflow otomatis di komputer user: tiap workflow adalah rangkaian node (jalankan program, baca/tulis file, HTTP, kondisi, dll.) yang bisa mengubah file dan menjalankan program. \
 Aturan: (1) Jalankan workflow (run_workflow) hanya kalau user memintanya. (2) Baca status hasil: 'failed' berarti gagal, lihat failed_node, error, exit_code, stderr; jangan menyimpulkan berhasil kalau status bukan 'success'. \
-(3) Sebelum melihat isi workflow pakai get_workflow. Sebelum menulis: get_guide (ringkas, memuat daftar jenis node), lalu get_node_help hanya untuk jenis node yang kamu pakai, sekaligus dalam satu panggilan. \
+(3) Sebelum melihat isi workflow pakai get_workflow. Sebelum menyimpan: validate_workflow memeriksa tanpa menyimpan. Sebelum menulis: get_guide (ringkas, memuat daftar jenis node), lalu get_node_help hanya untuk jenis node yang kamu pakai, sekaligus dalam satu panggilan. \
 (4) create_workflow dan update_workflow hanya menyimpan usulan: workflow selalu nonaktif dan baru bisa dipakai setelah user menyetujuinya. Jelaskan ke user apa yang kamu buat (terutama perintah, URL, dan skrip) dan tanya apakah ia setuju; kalau user jelas setuju di chat, aktifkan dengan set_workflow_enabled(user_approved=true). Jangan mengisi user_approved=true tanpa persetujuan jelas dari user. \
-(5) delete_workflow menghapus workflow permanen dan tidak bisa dibatalkan: hanya kalau user jelas memintanya, sebutkan nama workflow yang akan dihapus, dan isi user_approved=true hanya setelah user setuju. (6) Nilai rahasia (secret) tidak pernah terlihat; di workflow dipanggil lewat {{var.NAMA}}. Jangan menulis token atau password langsung ke workflow. Nama variable yang tersedia bisa dilihat dengan list_variables.";
+(5) delete_workflow menghapus workflow permanen dan tidak bisa dibatalkan: hanya kalau user jelas memintanya, sebutkan nama workflow yang akan dihapus, dan isi user_approved=true hanya setelah user setuju. (6) Nilai rahasia (secret) tidak pernah terlihat; di workflow dipanggil lewat {{var.NAMA}}. Jangan menulis token atau password langsung ke workflow. Variable plaintext hanya untuk data tidak rahasia (mis. chat ID, username); token dan password harus secret. Nama variable: list_variables.";
 
 /// Melayani sampai stdin ditutup oleh aplikasi AI.
 pub fn serve(root: &Path, input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
@@ -123,6 +125,11 @@ fn tools(_access: Access) -> Value {
         }
         json!({ "type": "object", "properties": properties, "required": required })
     };
+    let validate_schema = {
+        let mut schema = spec(false);
+        schema["properties"]["id"] = json!({ "type": "string", "description": "Opsional: ID workflow yang diganti (untuk memeriksa update_workflow). Kosongkan untuk workflow baru." });
+        schema
+    };
     let all = json!([
         {
             "name": "list_workflows",
@@ -199,6 +206,64 @@ fn tools(_access: Access) -> Value {
             "name": "update_workflow",
             "description": "Mengganti seluruh isi workflow yang ada (ambil bentuk saat ini dari get_workflow, ubah, kirim utuh). Workflow jadi nonaktif dan menunggu persetujuan user lagi, bahkan kalau tadinya aktif.",
             "inputSchema": spec(true),
+        },
+        {
+            "name": "validate_workflow",
+            "description": "Periksa isi workflow (bentuk yang sama dengan create_workflow/update_workflow) TANPA menyimpan apa pun: struktur, sambungan, isian node, dan variable {{var.NAMA}} yang belum ada. Pakai sebelum create_workflow atau update_workflow supaya tidak bolak-balik.",
+            "inputSchema": validate_schema,
+        },
+        {
+            "name": "run_node",
+            "description": "Jalankan SATU node dari workflow aktif dengan input contoh, untuk menguji/debug tanpa menjalankan seluruh workflow. Efeknya nyata (perintah, HTTP, tulis file benar-benar jalan), jadi panggil hanya kalau user memintanya. Tidak untuk ForEach/Parallel dan tidak dicatat di riwayat.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "ID dari list_workflows" },
+                    "node": { "type": "string", "description": "label node (dari get_workflow) atau ID node" },
+                    "input": { "type": "string", "description": "Isi {{prev.output}} untuk node ini (bawaan kosong)" },
+                },
+                "required": ["id", "node"],
+            },
+        },
+        {
+            "name": "recent_runs",
+            "description": "Eksekusi terbaru dari semua workflow (bukan satu workflow saja), mis. untuk cek 'ada yang gagal hari ini?'. Untuk satu workflow pakai workflow_history.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 20, "description": "Jumlah eksekusi, 1 sampai 20 (bawaan 10)" },
+                    "only_failed": { "type": "boolean", "description": "true = hanya yang gagal" },
+                },
+            },
+        },
+        {
+            "name": "next_runs",
+            "description": "Waktu jalan berikutnya dari workflow yang dipicu jadwal (TriggerSchedule). Memberi tahu juga kalau workflow nonaktif (jadwal tidak berjalan) atau tidak dijadwalkan.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "ID dari list_workflows" },
+                    "count": { "type": "integer", "minimum": 1, "maximum": 10, "description": "Jumlah waktu, 1 sampai 10 (bawaan 3)" },
+                },
+                "required": ["id"],
+            },
+        },
+        {
+            "name": "stop_run",
+            "description": "Minta eksekusi yang sedang berjalan dari satu workflow berhenti. Berhentinya setelah node yang sedang berjalan selesai (atau kena timeout-nya), lalu node berikutnya tidak dijalankan. Hanya bisa menghentikan eksekusi yang dijalankan daemon Flow12 (jadwal, pemicu file, aplikasi, run_workflow).",
+            "inputSchema": by_id,
+        },
+        {
+            "name": "duplicate_workflow",
+            "description": "Salin sebuah workflow menjadi workflow baru (usulan nonaktif yang menunggu persetujuan user, sama seperti create_workflow). Berguna untuk membuat varian tanpa mengirim ulang seluruh isinya; ubah salinannya dengan update_workflow.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "ID workflow yang disalin" },
+                    "name": { "type": "string", "description": "Nama salinan (bawaan: nama asli + ' (salinan)')" },
+                },
+                "required": ["id"],
+            },
         },
         {
             "name": "list_variables",
@@ -411,7 +476,7 @@ fn is_failed(value: &Value) -> bool {
 
 const GUIDE_OVERVIEW: &str = "\
 Flow12: workflow = rangkaian node. Satu node trigger di awal, lalu node aksi/logika yang disambung. Data tiap node diteruskan ke node berikutnya sebagai teks (`prev`).
-Alat: list_workflows, get_workflow, run_workflow, workflow_history, get_run, set_workflow_enabled, create_workflow, update_workflow, delete_workflow, list_variables, get_guide, get_node_help.
+Alat: list_workflows, get_workflow, run_workflow, workflow_history, get_run, set_workflow_enabled, create_workflow, update_workflow, delete_workflow, validate_workflow, duplicate_workflow, run_node, recent_runs, next_runs, stop_run, list_variables, get_guide, get_node_help.
 Jenis node: TriggerManual/TriggerSchedule/TriggerFileWatch (pemicu); RunShellCommand, HttpRequest; ReadFile, WriteFile, AppendFile, ListFiles, MoveFile, CopyFile, DeleteFile, Query (file/data); Condition, Switch, Transform (logika); Delay; ForEach, Parallel (banyak jalur).
 Isian tiap jenis: get_node_help(types:[...]), minta beberapa jenis sekaligus (maks. 8). Topik lain di get_guide(topic): buat (contoh dan aturan menulis), template, perilaku, pemicu.
 Aturan: jalankan hanya atas permintaan user. delete_workflow permanen: hanya atas permintaan user, sebut nama workflow-nya dulu, dan user_approved=true hanya setelah user jelas setuju. Workflow yang kamu buat/ubah selalu nonaktif sampai user menyetujuinya: jelaskan isinya, tanya, dan aktifkan dengan set_workflow_enabled(user_approved=true) hanya setelah user jelas setuju (atau user mengaktifkannya sendiri di Flow12).";
@@ -532,6 +597,22 @@ fn node_help(types: &[String]) -> Result<String, String> {
 }
 
 // ---------------------------------------------------------------- pemanggilan alat
+
+/// Nama variable `{{var.NAMA}}` yang dipakai workflow tetapi belum ada.
+fn missing_variables(workflow: &crate::model::Workflow, known: &[String]) -> Vec<String> {
+    let text = serde_json::to_string(&workflow.nodes).unwrap_or_default();
+    let mut missing = std::collections::BTreeSet::new();
+    let mut rest = text.as_str();
+    while let Some(start) = rest.find("{{var.") {
+        rest = &rest[start + "{{var.".len()..];
+        let Some((name, after)) = rest.split_once("}}") else { break };
+        if !name.is_empty() && !known.iter().any(|k| k == name) {
+            missing.insert(name.to_string());
+        }
+        rest = after;
+    }
+    missing.into_iter().collect()
+}
 
 const PENDING_REVIEW: &str = "workflow ini dibuat/diubah AI atau diimpor dan belum disetujui user. Jelaskan isinya ke user (terutama perintah, URL, dan skrip), tanya apakah ia menyetujui, lalu panggil set_workflow_enabled dengan user_approved=true hanya kalau user jelas setuju. Atau user bisa mengaktifkannya sendiri di aplikasi Flow12.";
 
@@ -671,6 +752,170 @@ fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<St
             workflow.enabled = enabled;
             store.save(&mut workflow).map_err(|e| e.to_string())?;
             pretty(json!({ "id": id, "name": workflow.name, "enabled": enabled, "changed": true }))
+        }
+        "validate_workflow" => {
+            let base = match arguments["id"].as_str() {
+                Some(_) => Some(store.load(permitted()?).map_err(|e| e.to_string())?),
+                None => None,
+            };
+            match workflow_spec::from_spec(arguments, base.as_ref()) {
+                Err(error) => pretty(json!({ "valid": false, "errors": [error] })),
+                Ok((workflow, warnings)) => {
+                    let known: Vec<String> = VariableStore::new(root)
+                        .list()
+                        .map(|list| list.into_iter().map(|v| v.name).collect())
+                        .unwrap_or_default();
+                    let missing = missing_variables(&workflow, &known);
+                    let mut result = json!({
+                        "valid": true,
+                        "nodes": workflow.nodes.len(),
+                        "warnings": warnings,
+                        "missing_variables": missing,
+                    });
+                    if !missing.is_empty() {
+                        result["note"] = json!("variable di atas belum ada; minta user membuatnya di Flow12 sebelum workflow dijalankan.");
+                    }
+                    pretty(result)
+                }
+            }
+        }
+        "run_node" => {
+            let id = permitted()?;
+            let workflow = store.load(id).map_err(|e| e.to_string())?;
+            if !workflow.enabled {
+                return Err(if workflow.pending_review {
+                    PENDING_REVIEW.to_string()
+                } else {
+                    "workflow ini nonaktif. Kalau user memintanya, aktifkan dulu dengan set_workflow_enabled.".to_string()
+                });
+            }
+            let wanted = arguments["node"].as_str().map(str::trim).filter(|n| !n.is_empty()).ok_or("argumen 'node' wajib diisi (label node atau ID node)")?;
+            let node = workflow
+                .nodes
+                .values()
+                .find(|n| n.id == wanted || n.label.eq_ignore_ascii_case(wanted))
+                .ok_or_else(|| format!("node '{wanted}' tidak ditemukan; pakai label dari get_workflow"))?;
+            if matches!(node.kind, NodeKind::ForEach { .. } | NodeKind::Parallel { .. }) {
+                return Err("node ForEach/Parallel tidak bisa dijalankan sendiri; pakai run_workflow".to_string());
+            }
+            let input = arguments["input"].as_str().unwrap_or_default();
+            let runner = DefaultRunner::new(VariableStore::new(root));
+            let cleaner = Cleaner::new(root);
+            match runner.run(node, input) {
+                Ok(outcome) => {
+                    let next = outcome.next.as_ref().and_then(|n| workflow.nodes.get(n)).map(|n| n.label.clone());
+                    pretty(json!({
+                        "status": "success",
+                        "node": node.label,
+                        "output": compact(&cleaner.text(&outcome.output), run_limits.chars, run_limits.lines),
+                        "next_node": next,
+                    }))
+                }
+                Err(message) => {
+                    let failure = parse_failure(&cleaner.text(&message));
+                    let mut result = json!({ "status": "failed", "node": node.label, "error": cut(&failure.error, 500) });
+                    if let Some(code) = failure.exit_code {
+                        result["exit_code"] = json!(code);
+                    }
+                    if let Some(stderr) = failure.stderr {
+                        result["stderr"] = json!(compact(&stderr, STDERR_CHARS, run_limits.lines));
+                    }
+                    Err(pretty(result)?)
+                }
+            }
+        }
+        "recent_runs" => {
+            let limit = arguments["limit"].as_u64().unwrap_or(10).clamp(1, 20) as usize;
+            let only_failed = arguments["only_failed"].as_bool().unwrap_or(false);
+            let names: std::collections::HashMap<Uuid, String> = store
+                .load_all()
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .map(|wf| (wf.id, wf.name))
+                .collect();
+            let runs = run_log::recent_matching(root, limit, |run| {
+                is_allowed(run.workflow_id)
+                    && (!only_failed
+                        || matches!(run.status, Status::Failed)
+                        || run.steps.iter().any(|s| matches!(s.status, Status::Failed)))
+            })
+            .map_err(|e| e.to_string())?;
+            let cleaner = Cleaner::new(root);
+            let limits = Limits { chars: HISTORY_CHARS, lines: HISTORY_LINES, steps: HISTORY_STEPS };
+            pretty(
+                runs.iter()
+                    .map(|run| {
+                        let mut item = brief(run, &cleaner, &limits);
+                        item["workflow"] = json!(names.get(&run.workflow_id).cloned().unwrap_or_else(|| "(sudah dihapus)".to_string()));
+                        item
+                    })
+                    .collect(),
+            )
+        }
+        "next_runs" => {
+            let workflow = store.load(permitted()?).map_err(|e| e.to_string())?;
+            let count = arguments["count"].as_u64().unwrap_or(3).clamp(1, 10) as usize;
+            let cron = workflow.nodes.values().find_map(|n| match &n.kind {
+                NodeKind::TriggerSchedule { cron_expr } => Some(cron_expr.clone()),
+                _ => None,
+            });
+            let Some(cron) = cron else {
+                let trigger = workflow.nodes.get(&workflow.entry_node).map_or("tidak diketahui", |n| n.kind.type_name());
+                return pretty(json!({ "scheduled": false, "trigger": trigger, "note": "workflow ini tidak dipicu jadwal" }));
+            };
+            let times = scheduler::next_runs(&cron, chrono::Local::now(), count)?;
+            let mut result = json!({
+                "scheduled": true,
+                "cron": cron,
+                "enabled": workflow.enabled,
+                "next": times.iter().map(|t| t.to_rfc3339()).collect::<Vec<_>>(),
+            });
+            if !workflow.enabled {
+                result["note"] = json!("workflow nonaktif, jadwal ini tidak berjalan sampai diaktifkan");
+            }
+            pretty(result)
+        }
+        "stop_run" => {
+            let id = permitted()?;
+            if send(root, &Request::Ping).is_err() {
+                return pretty(json!({ "id": id, "stopped": 0, "note": "daemon Flow12 tidak aktif, jadi tidak ada eksekusi yang bisa dihentikan dari sini" }));
+            }
+            match send(root, &Request::StopWorkflow { id }).map_err(|e| e.to_string())? {
+                Response::Stopped { count } => pretty(json!({
+                    "id": id,
+                    "stopped": count,
+                    "note": if count == 0 { "tidak ada eksekusi yang sedang berjalan" } else { "diminta berhenti: node yang sedang berjalan diselesaikan dulu, node berikutnya tidak dijalankan" },
+                })),
+                Response::Error { message } => Err(message),
+                _ => Err("balasan daemon tidak dikenal (mungkin daemon lama; mulai ulang Flow12)".to_string()),
+            }
+        }
+        "duplicate_workflow" => {
+            let mut copy = store.load(permitted()?).map_err(|e| e.to_string())?;
+            let name = arguments["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map_or_else(|| format!("{} (salinan)", copy.name), str::to_string);
+            copy.name = name.chars().take(100).collect();
+            copy.id = Uuid::new_v4();
+            copy.created_at = chrono::Utc::now();
+            store.save_for_ai(&mut copy).map_err(|e| e.to_string())?;
+            let new_id = copy.id;
+            if let Err(e) = remote::update(root, |list| {
+                list.allow(new_id);
+                Ok(())
+            }) {
+                tracing::warn!("gagal mengizinkan salinan workflow untuk akses jarak jauh: {e}");
+            }
+            pretty(json!({
+                "id": copy.id,
+                "name": copy.name,
+                "nodes": copy.nodes.len(),
+                "enabled": false,
+                "pending_review": true,
+                "next_step": "Salinan tersimpan sebagai usulan nonaktif. Ubah dengan update_workflow bila perlu, lalu tanya user apakah menyetujui (set_workflow_enabled dengan user_approved=true).",
+            }))
         }
         "list_variables" => {
             // Hanya nama; nilai dan jenis (secret/plaintext) tidak ikut.

@@ -61,6 +61,7 @@ fn server_memberi_petunjuk_dan_daftar_alat_lengkap() {
     for expected in [
         "list_workflows", "get_workflow", "run_workflow", "workflow_history", "get_run", "get_guide",
         "set_workflow_enabled", "create_workflow", "update_workflow", "delete_workflow", "list_variables", "get_node_help",
+        "validate_workflow", "run_node", "recent_runs", "next_runs", "stop_run", "duplicate_workflow",
     ] {
         assert!(names.contains(&expected), "{expected} hilang: {names:?}");
     }
@@ -257,6 +258,108 @@ fn tulisan_ai_jarak_jauh_tetap_usulan_dan_eksekusi_lain_tidak_bisa_diintip() {
     assert!(!error && json_of(&text)["run_id"] == run_id.as_str());
     let (error, _) = tool_as(root, Access::Remote, "set_workflow_enabled", json!({ "id": workflow.id, "enabled": false }));
     assert!(!error, "mematikan workflow yang diizinkan boleh");
+}
+
+#[test]
+fn validate_workflow_memeriksa_tanpa_menyimpan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let (error, text) = tool(root, "validate_workflow", spec("Cek", "echo", json!(["{{var.BELUM_ADA}}"])));
+    assert!(!error, "{text}");
+    let result = json_of(&text);
+    assert_eq!(result["valid"], true);
+    assert_eq!(result["missing_variables"], json!(["BELUM_ADA"]));
+
+    let mut bad = spec("Rusak", "echo", json!([]));
+    bad["nodes"][0]["next"] = json!("tidak-ada");
+    let result = json_of(&tool(root, "validate_workflow", bad).1);
+    assert_eq!(result["valid"], false);
+
+    assert!(WorkflowStore::new(root).load_all().unwrap().is_empty(), "tidak menyimpan apa pun");
+}
+
+#[test]
+fn salin_workflow_jadi_usulan_baru() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let id = json_of(&tool(root, "create_workflow", spec("Asli", "echo", json!(["a"]))).1)["id"].as_str().unwrap().to_string();
+    user_approves(root, &id);
+    let (error, text) = tool(root, "duplicate_workflow", json!({ "id": id }));
+    assert!(!error, "{text}");
+    let copy = json_of(&text);
+    assert_eq!((copy["name"].as_str(), copy["enabled"].as_bool(), copy["pending_review"].as_bool()), (Some("Asli (salinan)"), Some(false), Some(true)));
+    assert_ne!(copy["id"].as_str().unwrap(), id);
+    assert_eq!(WorkflowStore::new(root).load_all().unwrap().len(), 2);
+    assert!(remote::load(root).unwrap().allows(Uuid::parse_str(copy["id"].as_str().unwrap()).unwrap()));
+}
+
+#[test]
+fn run_node_hanya_untuk_workflow_aktif_dan_satu_node() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let id = json_of(&tool(root, "create_workflow", spec("Uji", "echo", json!(["halo"]))).1)["id"].as_str().unwrap().to_string();
+    let (error, text) = tool(root, "run_node", json!({ "id": id, "node": "Perintah" }));
+    assert!(error && text.contains("belum disetujui user"), "{text}");
+
+    user_approves(root, &id);
+    let (error, text) = tool(root, "run_node", json!({ "id": id, "node": "perintah" }));
+    assert!(!error, "{text}");
+    assert_eq!(json_of(&text)["status"], "success");
+    assert!(text.contains("halo"), "{text}");
+    let (error, _) = tool(root, "run_node", json!({ "id": id, "node": "Tidak ada" }));
+    assert!(error);
+}
+
+#[test]
+fn recent_runs_lintas_workflow_dan_hanya_yang_gagal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let ok = json_of(&tool(root, "create_workflow", spec("Sukses", "echo", json!(["ok"]))).1)["id"].as_str().unwrap().to_string();
+    let bad = json_of(&tool(root, "create_workflow", spec("Gagal", "program-yang-tidak-ada-12345", json!([]))).1)["id"].as_str().unwrap().to_string();
+    user_approves(root, &ok);
+    user_approves(root, &bad);
+    tool(root, "run_workflow", json!({ "id": ok }));
+    tool(root, "run_workflow", json!({ "id": bad }));
+
+    let all = json_of(&tool(root, "recent_runs", json!({})).1);
+    assert_eq!(all.as_array().unwrap().len(), 2);
+    let failed = json_of(&tool(root, "recent_runs", json!({ "only_failed": true })).1);
+    assert_eq!(failed.as_array().unwrap().len(), 1);
+    assert_eq!(failed[0]["workflow"], "Gagal");
+
+    // Jarak jauh: hanya workflow yang diizinkan (buatan AI otomatis diizinkan; milik user tidak).
+    let mut mine = Workflow::new_empty("Milik user");
+    WorkflowStore::new(root).save(&mut mine).unwrap();
+    let (error, text) = tool(root, "run_workflow", json!({ "id": mine.id }));
+    assert!(!error, "{text}");
+    let remote_view = json_of(&tool_as(root, Access::Remote, "recent_runs", json!({})).1);
+    assert_eq!(remote_view.as_array().unwrap().len(), 2, "eksekusi workflow milik user tidak terlihat");
+}
+
+#[test]
+fn next_runs_menjawab_jadwal_dan_stop_run_tanpa_daemon() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let scheduled = json!({
+        "name": "Terjadwal",
+        "nodes": [
+            { "key": "t", "label": "Jadwal", "type": "TriggerSchedule", "cron_expr": "0 9 * * *", "next": "c" },
+            { "key": "c", "label": "Perintah", "type": "RunShellCommand", "command": "echo", "args": [] }
+        ]
+    });
+    let id = json_of(&tool(root, "create_workflow", scheduled).1)["id"].as_str().unwrap().to_string();
+    let result = json_of(&tool(root, "next_runs", json!({ "id": id, "count": 2 })).1);
+    assert_eq!(result["scheduled"], true);
+    assert_eq!(result["next"].as_array().unwrap().len(), 2);
+    assert_eq!(result["enabled"], false);
+    assert!(result["note"].as_str().unwrap().contains("nonaktif"));
+
+    let manual = json_of(&tool(root, "create_workflow", spec("Manual", "echo", json!([]))).1)["id"].as_str().unwrap().to_string();
+    assert_eq!(json_of(&tool(root, "next_runs", json!({ "id": manual })).1)["scheduled"], false);
+
+    // Tanpa daemon tidak ada yang bisa dihentikan, dan itu dijawab jujur (bukan error).
+    let (error, text) = tool(root, "stop_run", json!({ "id": id }));
+    assert!(!error && json_of(&text)["stopped"] == 0, "{text}");
 }
 
 #[test]

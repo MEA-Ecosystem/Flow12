@@ -43,6 +43,26 @@ pub fn recent(data_dir: &Path, workflow_id: Uuid, limit: usize) -> std::io::Resu
         .collect())
 }
 
+/// Eksekusi terakhir lintas workflow yang lolos `keep`, terbaru lebih dulu.
+pub fn recent_matching(
+    data_dir: &Path,
+    limit: usize,
+    keep: impl Fn(&Execution) -> bool,
+) -> std::io::Result<Vec<Execution>> {
+    let text = match std::fs::read_to_string(log_path(data_dir)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    Ok(text
+        .lines()
+        .rev()
+        .filter_map(|line| serde_json::from_str::<Execution>(line).ok())
+        .filter(|run| keep(run))
+        .take(limit)
+        .collect())
+}
+
 /// Satu eksekusi berdasarkan ID-nya (pencarian dari yang terbaru).
 pub fn find(data_dir: &Path, run_id: Uuid) -> std::io::Result<Option<Execution>> {
     let text = match std::fs::read_to_string(log_path(data_dir)) {

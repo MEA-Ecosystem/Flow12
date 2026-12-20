@@ -33,6 +33,9 @@ pub enum Request {
     /// Log real-time: peristiwa eksekusi dengan nomor urut di atas `since`
     /// (0 untuk semuanya). Lihat modul `live_log`.
     Events { since: u64 },
+    /// Minta semua eksekusi yang sedang berjalan dari satu workflow berhenti
+    /// (setelah node yang sedang berjalan selesai).
+    StopWorkflow { id: Uuid },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -41,6 +44,8 @@ pub enum Response {
     Ok,
     Alarm { ringing: bool },
     Run { execution: Execution },
+    /// Balasan untuk `StopWorkflow`: jumlah eksekusi yang diminta berhenti.
+    Stopped { count: usize },
     /// Balasan untuk `Events`. Kirim `next` sebagai `since` berikutnya;
     /// kalau `epoch` berubah, daemon restart dan UI harus mulai dari awal.
     Events {

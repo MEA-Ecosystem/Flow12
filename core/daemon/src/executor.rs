@@ -16,7 +16,7 @@ use crate::{http, nodes, python, query, script};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -28,6 +28,34 @@ const MAX_ITEMS: usize = 10_000;
 const MAX_CONCURRENCY: usize = 16;
 /// Batas jalur dalam satu node Parallel.
 const MAX_BRANCHES: usize = 32;
+
+/// Eksekusi yang sedang berjalan di proses ini: (ID eksekusi, ID workflow, tanda berhenti).
+static ACTIVE: Mutex<Vec<(Uuid, Uuid, Arc<AtomicBool>)>> = Mutex::new(Vec::new());
+
+/// Meminta semua eksekusi yang sedang berjalan dari satu workflow berhenti.
+/// Berhentinya kooperatif: node yang sedang berjalan diselesaikan dulu (batasnya
+/// `timeout_secs` node itu), lalu eksekusi dihentikan sebelum node berikutnya.
+/// Mengembalikan jumlah eksekusi yang diminta berhenti.
+pub fn stop_workflow_runs(workflow_id: Uuid) -> usize {
+    let list = ACTIVE.lock().unwrap_or_else(|p| p.into_inner());
+    let mut count = 0;
+    for (_, wf, flag) in list.iter() {
+        if *wf == workflow_id {
+            flag.store(true, Ordering::SeqCst);
+            count += 1;
+        }
+    }
+    count
+}
+
+/// Mencabut eksekusi dari daftar saat selesai, termasuk kalau thread-nya panik.
+struct ActiveGuard(Uuid);
+
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        ACTIVE.lock().unwrap_or_else(|p| p.into_inner()).retain(|(run, _, _)| *run != self.0);
+    }
+}
 
 /// Hasil satu node yang berhasil.
 pub struct Outcome {
@@ -310,7 +338,14 @@ pub fn execute_observed(
 
     let id = Uuid::new_v4();
     let started_at = Utc::now();
+    let stop = Arc::new(AtomicBool::new(false));
+    ACTIVE
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .push((id, workflow.id, Arc::clone(&stop)));
+    let _active = ActiveGuard(id);
     let engine = Engine {
+        stop,
         workflow,
         runner,
         observe: Mutex::new(observe),
@@ -346,6 +381,8 @@ pub fn execute_observed(
 /// ketika ada ForEach/Parallel, jadi semua yang berubah ada di dalam
 /// `Mutex` atau atomik.
 struct Engine<'a> {
+    /// Diset `stop_workflow_runs`; diperiksa sebelum tiap node.
+    stop: Arc<AtomicBool>,
     workflow: &'a Workflow,
     runner: &'a dyn NodeRunner,
     observe: Mutex<Observer<'a>>,
@@ -385,6 +422,17 @@ impl Engine<'_> {
         // Aman dari loop tanpa henti: `validate` sudah menolak alur berputar.
         while let Some(id) = current {
             let node = &self.workflow.nodes[&id];
+            if self.stop.load(Ordering::SeqCst) {
+                self.failed.store(true, Ordering::SeqCst);
+                self.push_step(Step {
+                    node_id: id.clone(),
+                    label: node.label.clone(),
+                    status: Status::Failed,
+                    output: "eksekusi dihentikan sebelum node ini dijalankan".to_string(),
+                    finished_at: Utc::now(),
+                });
+                return Err(());
+            }
             let mut shown = node.clone();
             if let Some(tag) = tag {
                 shown.label = format!("{} [{}]", node.label, tag);

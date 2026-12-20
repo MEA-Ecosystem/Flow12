@@ -34,8 +34,9 @@ pub struct Workflow {
     pub enabled: bool,
 
     /// Dibuat atau diubah oleh AI (lewat MCP), atau diimpor, dan belum diperiksa
-    /// user. Selama true, workflow nonaktif dan AI tidak bisa mengaktifkannya;
-    /// hanya user di aplikasi yang bisa (mengaktifkan menghapus tanda ini).
+    /// user. Selama true, workflow nonaktif dan AI hanya bisa mengaktifkannya
+    /// dengan persetujuan eksplisit user di chat; user juga bisa mengaktifkannya
+    /// di aplikasi (mengaktifkan menghapus tanda ini).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pending_review: bool,
 

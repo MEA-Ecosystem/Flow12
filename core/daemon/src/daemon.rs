@@ -103,6 +103,9 @@ fn answer(root: &Path, stop: &AtomicBool, request: Request) -> Response {
             stop.store(true, Ordering::SeqCst);
             Response::Ok
         }
+        Request::StopWorkflow { id } => Response::Stopped {
+            count: crate::executor::stop_workflow_runs(id),
+        },
         Request::Events { since } => {
             let batch = live_log::poll(since);
             Response::Events {
