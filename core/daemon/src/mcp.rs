@@ -30,7 +30,7 @@ const STDERR_CHARS: usize = 1_000;
 const INSTRUCTIONS: &str = "Flow12 menjalankan workflow otomatis di komputer user: tiap workflow adalah rangkaian node (jalankan program, baca/tulis file, HTTP, kondisi, dll.) yang bisa mengubah file dan menjalankan program. \
 Aturan: (1) Jalankan workflow (run_workflow) hanya kalau user memintanya. (2) Baca status hasil: 'failed' berarti gagal, lihat failed_node, error, exit_code, stderr; jangan menyimpulkan berhasil kalau status bukan 'success'. \
 (3) Sebelum melihat isi workflow pakai get_workflow. Sebelum menulis: get_guide (ringkas, memuat daftar jenis node), lalu get_node_help hanya untuk jenis node yang kamu pakai, sekaligus dalam satu panggilan. \
-(4) create_workflow dan update_workflow hanya menyimpan usulan: workflow selalu nonaktif dan baru bisa dipakai setelah user memeriksa dan mengaktifkannya sendiri di aplikasi Flow12. Jelaskan ke user apa yang kamu buat dan minta ia memeriksanya. \
+(4) create_workflow dan update_workflow hanya menyimpan usulan: workflow selalu nonaktif dan baru bisa dipakai setelah user menyetujuinya. Jelaskan ke user apa yang kamu buat (terutama perintah, URL, dan skrip) dan tanya apakah ia setuju; kalau user jelas setuju di chat, aktifkan dengan set_workflow_enabled(user_approved=true). Jangan mengisi user_approved=true tanpa persetujuan jelas dari user. \
 (5) Nilai rahasia (secret) tidak pernah terlihat; di workflow dipanggil lewat {{var.NAMA}}. Jangan menulis token atau password langsung ke workflow.";
 
 /// Melayani sampai stdin ditutup oleh aplikasi AI.
@@ -581,7 +581,7 @@ fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<St
                 return Err(if workflow.pending_review {
                     PENDING_REVIEW.to_string()
                 } else {
-                    "workflow ini nonaktif. Minta user memeriksa lalu mengaktifkannya di Flow12.".to_string()
+                    "workflow ini nonaktif. Kalau user memintanya, aktifkan dulu dengan set_workflow_enabled.".to_string()
                 });
             }
             // Lewat daemon bila aktif. Dicek dulu supaya eksekusi yang gagal
