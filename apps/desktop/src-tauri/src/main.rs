@@ -16,6 +16,7 @@ use flow12d::model::Workflow;
 use flow12d::storage::{data_dir, WorkflowStore};
 use flow12d::variables::{Variable, VariableStore};
 use flow12d::term::{self, TermInfo};
+use flow12d::term_ai::{Approval, Mode as TermAiMode};
 use flow12d::{cloudflared, daemon, live_log, mcp, remote, run_log, scheduler, tailscale, transfer, tunnel};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -229,6 +230,54 @@ async fn term_resize(id: String, cols: u16, rows: u16) -> CmdResult<()> {
 #[tauri::command]
 async fn term_kill(id: String) -> CmdResult<()> {
     term_blocking(move || term_call(Request::TermKill { id }).map(|_| ())).await
+}
+
+// ---- Terminal untuk AI ------------------------------------------------------
+//
+// Mode akses dan persetujuan per perintah. Hanya aplikasi yang bisa mengubah
+// mode dan menjawab permintaan; AI lewat MCP tidak punya jalan ke sini.
+
+/// Mode akses terminal untuk AI: "off" (bawaan) atau "ask".
+#[tauri::command]
+async fn term_ai_mode() -> CmdResult<TermAiMode> {
+    term_blocking(|| {
+        // Mode ada di file; tidak perlu daemon untuk membacanya.
+        Ok(flow12d::term_ai::load(&root()?))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn term_ai_set_mode(mode: TermAiMode) -> CmdResult<()> {
+    term_blocking(move || flow12d::term_ai::save(&root()?, mode)).await
+}
+
+/// Permintaan AI yang menunggu jawaban user (kosong kalau daemon mati).
+#[tauri::command]
+async fn term_approvals() -> CmdResult<Vec<Approval>> {
+    term_blocking(|| {
+        if !daemon_up() {
+            return Ok(Vec::new());
+        }
+        match term_call(Request::TermApprovals)? {
+            Response::TermApprovals { items } => Ok(items),
+            _ => Err("balasan daemon tidak dikenal".into()),
+        }
+    })
+    .await
+}
+
+/// Jawaban user: izinkan atau tolak satu permintaan.
+#[tauri::command]
+async fn term_decide(id: String, allow: bool) -> CmdResult<()> {
+    term_blocking(move || term_call(Request::TermDecide { id, allow }).map(|_| ())).await
+}
+
+/// Memunculkan jendela utama (dari tray atau minimize), supaya permintaan
+/// persetujuan dari AI tidak tersembunyi.
+#[tauri::command]
+fn focus_window(app: tauri::AppHandle) {
+    tray::show_window(&app);
 }
 
 #[tauri::command]
@@ -840,6 +889,11 @@ fn main() {
             term_write,
             term_resize,
             term_kill,
+            term_ai_mode,
+            term_ai_set_mode,
+            term_approvals,
+            term_decide,
+            focus_window,
             daemon_running,
             list_variables,
             set_variable,

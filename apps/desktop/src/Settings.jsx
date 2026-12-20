@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { AlertSettings } from "./Alerts";
 import RemoteMcp from "./RemoteMcp";
+import TerminalAi from "./TerminalAi";
 import { NavRow, NavHead } from "./SettingsNav";
 
 // Judul tiap halaman. Kuncinya dipakai sebagai jalur: ["remote", "koneksi"].
@@ -124,6 +125,9 @@ export default function Settings({ onClose, onError, onCopyMcp, confirmDaemon = 
               <button className="btn btn-small" onClick={onCopyMcp}>
                 Salin konfigurasi MCP
               </button>
+            </section>
+            <section>
+              <TerminalAi onError={onError} />
             </section>
           </div>
         )}

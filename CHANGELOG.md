@@ -6,6 +6,9 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 
 ## [Unreleased]
 
+### Ditambahkan (terminal untuk AI)
+- **AI bisa memakai terminal lewat MCP** (`terminal_open`, `terminal_run`, `terminal_send`, `terminal_read`, `terminal_list`, `terminal_close`). Bawaannya **mati**; nyalakan di Pengaturan, MCP, Terminal untuk AI. Tiap perintah menunggu persetujuanmu lewat dialog di Flow12, terminal buatan AI tampil sebagai tab bertanda AI, dan AI tidak bisa menyentuh terminal milikmu. Hanya untuk AI lokal. Mendukung bash, zsh, dan sh; PowerShell belum didukung. Setelah memperbarui, mulai ulang daemon
+
 ### Ditambahkan (terminal)
 - **Terminal terintegrasi** ala VSCode: panel di bagian bawah (Ctrl+`, atau tombol Terminal di rail), beberapa tab, ukuran panel bisa diseret, warna mengikuti tema. Shell sungguhan di dalam PTY, jadi `vim`, `htop`, warna, dan Ctrl+C berfungsi seperti terminal biasa. Sesi hidup di daemon: menutup jendela tidak mematikan shell, dan membuka lagi memperlihatkan output terakhir. Ctrl+Shift+C/V untuk salin dan tempel. Setelah memperbarui aplikasi, matikan lalu nyalakan lagi daemon agar mengenali perintah terminal
 

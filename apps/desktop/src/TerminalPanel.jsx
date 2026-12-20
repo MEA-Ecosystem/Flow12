@@ -35,7 +35,11 @@ function problemText(e) {
   return msg;
 }
 
+const SYNC_MS = 2500;
+const NEW_TAB_GRACE_MS = 5000; // tab yang baru dibuat belum tentu sudah ada di daftar daemon
+
 const toTab = (info) => ({
+  born: Date.now(),
   id: info.id,
   title: info.title,
   origin: info.origin,
@@ -79,6 +83,43 @@ export default function TerminalPanel({ open, onClose, theme }) {
   useEffect(() => {
     if (open && !booted.current) boot();
   }, [open, boot]);
+
+  // Sesi dibuat atau ditutup dari luar panel (AI lewat MCP): ikuti daftar daemon.
+  useEffect(() => {
+    if (!open) return undefined;
+    let alive = true;
+    const sync = async () => {
+      try {
+        const list = await api.term_list();
+        if (!alive) return;
+        const ids = new Set(list.map((i) => i.id));
+        setTabs((all) => {
+          const known = new Set(all.map((t) => t.id));
+          const added = list.filter((i) => !known.has(i.id)).map(toTab);
+          const kept = all.filter((t) => ids.has(t.id) || Date.now() - t.born < NEW_TAB_GRACE_MS);
+          return added.length === 0 && kept.length === all.length ? all : [...kept, ...added];
+        });
+      } catch {
+        /* daemon mati atau lama: tab yang ada tetap apa adanya */
+      }
+    };
+    const timer = setInterval(sync, SYNC_MS);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [open]);
+
+  // Tab aktif hilang (ditutup dari luar): pindah ke yang lain; kalau habis, tutup panel.
+  useEffect(() => {
+    if (!booted.current || loading) return;
+    if (tabs.length === 0) {
+      booted.current = false;
+      closeRef.current();
+    } else if (active && !tabs.some((t) => t.id === active)) {
+      setActive(tabs[0].id);
+    }
+  }, [tabs, active, loading]);
 
   const addTab = async () => {
     setProblem(null);

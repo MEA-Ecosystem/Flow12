@@ -67,6 +67,25 @@ Terminal.jsx (xterm.js) --invoke--> src-tauri (jembatan tipis) --IPC--> daemon: 
 - Daemon lama yang belum mengenal perintah terminal dijawab sebagai `daemon_lama` (sama seperti log real-time), dan UI meminta daemon dimulai ulang.
 - Rencana tahap 2: server MCP memanggil modul yang sama dan membuat sesi dengan `origin = mcp`. Kebijakan izin untuk AI dipasang di satu tempat (`term.rs`). Lihat keputusan #20 di [decisions.md](decisions.md).
 
+## Terminal untuk AI (`core/daemon/src/mcp_terminal.rs`, `term_ai.rs`)
+
+AI lokal bisa memakai terminal lewat alat MCP `terminal_open`, `terminal_run`, `terminal_send`, `terminal_read`, `terminal_list`, `terminal_close`. Sesinya adalah sesi terminal biasa dengan `origin = mcp`, jadi user melihatnya sebagai tab bertanda "AI" di panel terminal.
+
+```
+AI --stdio--> flow12d mcp --IPC--> daemon: term.rs (sesi PTY)
+                  |                       ^
+                  +-- TermAsk (menunggu) -+--> term_ai.rs (antrean) <--IPC-- UI: dialog Izinkan / Tolak
+```
+
+Pengaman (alasannya di [decisions.md](decisions.md) #21):
+- **Mode** `off` (bawaan) atau `ask`, di `terminal-ai.json`. Hanya aplikasi yang bisa mengubahnya (Pengaturan, MCP, Terminal untuk AI).
+- **Persetujuan per perintah:** `terminal_run` dan `terminal_send` memasukkan permintaan ke antrean di daemon dan menunggu user menekan Izinkan di aplikasi (maks. 45 detik, lalu batal). Ctrl+C murni tidak butuh persetujuan.
+- **Hanya AI lokal:** alat ini tidak muncul dan ditolak untuk akses jarak jauh.
+- **Hanya sesi milik AI:** terminal user tidak bisa dilihat atau diketik AI. Maksimal 4 terminal AI sekaligus.
+- **Output ke AI** dibersihkan dari escape ANSI, disensor (nilai secret dan pola token yang sama dengan alat workflow), dan dipotong (16.000 karakter, bagian tengah dibuang).
+
+`terminal_run` mengetik perintah yang dibungkus penanda awal dan akhir acak, lalu membaca output sampai penanda akhir (berisi kode keluar). Shell yang didukung: bash, zsh, sh/dash. PowerShell belum didukung.
+
 ## Alur Data Workflow
 
 1. User menyusun node di kanvas → tersimpan sebagai file workflow (JSON) lokal
