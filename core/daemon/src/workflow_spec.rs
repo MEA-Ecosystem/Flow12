@@ -14,12 +14,20 @@ use uuid::Uuid;
 const MAX_NODES: usize = 60;
 const MAX_NAME: usize = 100;
 const MAX_LABEL: usize = 80;
-/// Field (di tingkat node, setelah `kind` diratakan) yang berisi satu ID node.
-const SINGLE_LINKS: [&str; 5] = ["next", "on_true", "on_false", "default", "body"];
+/// Field (di tingkat node, setelah `kind` diratakan) yang berisi satu ID node,
+/// di jenis node mana pun.
+const SINGLE_LINKS: [&str; 4] = ["next", "on_true", "on_false", "default"];
+
+/// `body` hanya sambungan ke node lain di `ForEach` (jalur isi perulangan).
+/// Di `HttpRequest`, `body` adalah teks isi permintaan, jadi tidak boleh
+/// diperlakukan sebagai acuan node.
+const FOREACH_BODY_LINK: &str = "body";
 
 /// Mengganti setiap acuan node di `fields` lewat `f` (ID ke key, atau sebaliknya).
 fn map_links(fields: &mut Map<String, Value>, f: &mut dyn FnMut(&str) -> Result<String, String>) -> Result<(), String> {
-    for name in SINGLE_LINKS {
+    let is_foreach = fields.get("type").and_then(Value::as_str) == Some("ForEach");
+    let names = SINGLE_LINKS.into_iter().chain(is_foreach.then_some(FOREACH_BODY_LINK));
+    for name in names {
         if let Some(Value::String(target)) = fields.get(name) {
             let mapped = f(target)?;
             fields.insert(name.into(), Value::String(mapped));
@@ -308,5 +316,72 @@ mod tests {
         assert!(sw["default"].as_str().unwrap().starts_with('n'));
         let par = nodes.iter().find(|n| n["type"] == "Parallel").unwrap();
         assert_eq!(par["branches"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn body_httprequest_adalah_teks_bukan_acuan_node() {
+        let spec = json!({
+            "name": "Kirim pesan",
+            "nodes": [
+                { "key": "t", "type": "TriggerManual", "next": "h" },
+                {
+                    "key": "h", "type": "HttpRequest", "method": "POST",
+                    "url": "https://contoh.com/x",
+                    "headers": { "Content-Type": "application/json" },
+                    "body": "{\"chat_id\": \"1\", \"text\": \"halo {{prev.output}}\"}"
+                }
+            ]
+        });
+        let (workflow, warnings) = from_spec(&spec, None).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+
+        // Bolak-balik: isi `body` tidak boleh berubah.
+        let out = to_spec(&workflow);
+        let http = out["nodes"].as_array().unwrap().iter().find(|n| n["type"] == "HttpRequest").unwrap();
+        assert_eq!(http["body"], spec["nodes"][1]["body"]);
+        let (again, warnings) = from_spec(&out, Some(&workflow)).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(to_spec(&again)["nodes"], out["nodes"]);
+    }
+
+    #[test]
+    fn body_httprequest_yang_mirip_key_node_tidak_diterjemahkan() {
+        // Teks body yang kebetulan sama dengan key node tidak boleh diganti jadi ID/key lain.
+        let spec = json!({
+            "name": "Mirip key",
+            "nodes": [
+                { "key": "t", "type": "TriggerManual", "next": "h" },
+                { "key": "h", "type": "HttpRequest", "method": "POST", "url": "https://contoh.com/x", "body": "t" }
+            ]
+        });
+        let (workflow, _) = from_spec(&spec, None).unwrap();
+        let out = to_spec(&workflow);
+        let http = out["nodes"].as_array().unwrap().iter().find(|n| n["type"] == "HttpRequest").unwrap();
+        assert_eq!(http["body"], "t");
+    }
+
+    #[test]
+    fn body_foreach_tetap_sambungan_node() {
+        let spec = json!({
+            "name": "Ulang",
+            "nodes": [
+                { "key": "t", "type": "TriggerManual", "next": "f" },
+                { "key": "f", "type": "ForEach", "body": "isi" },
+                { "key": "isi", "type": "Delay", "seconds": 1 }
+            ]
+        });
+        let (workflow, warnings) = from_spec(&spec, None).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let out = to_spec(&workflow);
+        let nodes = out["nodes"].as_array().unwrap();
+        let each = nodes.iter().find(|n| n["type"] == "ForEach").unwrap();
+        let isi = each["body"].as_str().unwrap();
+        assert!(isi.starts_with('n'), "body ForEach harus jadi key node: {isi}");
+        assert!(nodes.iter().any(|n| n["key"] == isi && n["type"] == "Delay"));
+
+        // Acuan ke node yang tidak ada tetap ditolak.
+        let mut rusak = spec.clone();
+        rusak["nodes"][1]["body"] = json!("tidak-ada");
+        assert!(from_spec(&rusak, None).unwrap_err().contains("menyambung ke 'tidak-ada' yang tidak ada"));
     }
 }
