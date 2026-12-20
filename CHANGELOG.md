@@ -6,6 +6,8 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-20
+
 ### Ditambahkan (node baru)
 - **4 node baru**: `TriggerWebhook` (pemicu lewat `POST /hook/<path>?key=<kunci>`, kunci dari variable `secret_var`, butuh akses jarak jauh menyala), `Notify` (notifikasi desktop), `SetVariable` (tulis variable plaintext; menolak variable rahasia), dan `TryCatch` (jalur `body` dengan penanganan error lewat `on_error`). Semuanya tersedia di editor, Inspector, dan alat MCP (`NODE_GUIDE`)
 
