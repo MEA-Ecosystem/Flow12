@@ -120,9 +120,11 @@ fn usulan_ai_selalu_menunggu_user_dan_tidak_bisa_dilewati() {
 
     // Tidak bisa dijalankan dan tidak bisa diaktifkan oleh AI.
     let (error, text) = tool(root, "run_workflow", json!({ "id": id }));
-    assert!(error && text.contains("belum diperiksa user"), "{text}");
+    assert!(error && text.contains("belum disetujui user"), "{text}");
     let (error, text) = tool(root, "set_workflow_enabled", json!({ "id": id, "enabled": true }));
-    assert!(error && text.contains("belum diperiksa user"), "{text}");
+    assert!(error && text.contains("belum disetujui user"), "{text}");
+    let (error, _) = tool(root, "set_workflow_enabled", json!({ "id": id, "enabled": true, "user_approved": false }));
+    assert!(error);
     let listed = json_of(&tool(root, "list_workflows", json!({})).1);
     assert_eq!(listed[0]["pending_review"], true);
 
@@ -254,6 +256,28 @@ fn tulisan_ai_jarak_jauh_tetap_usulan_dan_eksekusi_lain_tidak_bisa_diintip() {
     assert!(!error && json_of(&text)["run_id"] == run_id.as_str());
     let (error, _) = tool_as(root, Access::Remote, "set_workflow_enabled", json!({ "id": workflow.id, "enabled": false }));
     assert!(!error, "mematikan workflow yang diizinkan boleh");
+}
+
+#[test]
+fn user_menyetujui_lewat_chat_mengaktifkan_usulan_ai() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let created = json_of(&tool(root, "create_workflow", spec("Usulan", "echo", json!(["halo"]))).1);
+    let id = created["id"].as_str().unwrap().to_string();
+
+    let (error, text) = tool(root, "set_workflow_enabled", json!({ "id": id, "enabled": true, "user_approved": true }));
+    assert!(!error, "{text}");
+    let workflow = WorkflowStore::new(root).load(id.parse().unwrap()).unwrap();
+    assert!(workflow.enabled && !workflow.pending_review);
+    let (error, text) = tool(root, "run_workflow", json!({ "id": id }));
+    assert!(!error, "{text}");
+
+    // Diubah AI lagi: kembali nonaktif dan menunggu persetujuan.
+    let mut body = spec("Usulan", "echo", json!(["halo2"]));
+    body["id"] = json!(id);
+    assert!(!tool(root, "update_workflow", body).0);
+    let workflow = WorkflowStore::new(root).load(id.parse().unwrap()).unwrap();
+    assert!(!workflow.enabled && workflow.pending_review);
 }
 
 fn uuid_nol() -> String {

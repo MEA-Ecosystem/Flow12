@@ -131,7 +131,13 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
   const fitRef = useRef(null);
   const draggingRef = useRef(false);
 
+  // Penanda versi yang sedang tampil: simpanan dari editor ini tidak memuat ulang,
+  // tapi perubahan dari luar (mis. AI lewat MCP) langsung diterapkan.
+  const seen = useRef(null);
   useEffect(() => {
+    const key = `${workflow.id}|${workflow.updated_at}`;
+    if (seen.current === key) return;
+    seen.current = key;
     const loaded = toFlow(workflow);
     base.current = workflow;
     setNodes(loaded.nodes);
@@ -148,7 +154,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
     setHist({ u: 0, r: 0 });
     api.history({ id: workflow.id }).then(setRuns).catch(() => setRuns([]));
     setTimeout(() => fitRef.current?.(false), 220);
-  }, [workflow.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [workflow.id, workflow.updated_at]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => onDirty(dirty), [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -289,6 +295,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
     try {
       const saved = await api.save_workflow({ workflow: build() });
       base.current = saved;
+      seen.current = `${saved.id}|${saved.updated_at}`;
       setPendingReview(Boolean(saved.pending_review));
       setDirty(false);
       setSaveState("saved");
@@ -852,8 +859,8 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
           <div className="review-banner" role="note">
             <Icon name="alertCircle" size={17} />
             <span>
-              Dibuat atau diubah oleh AI, atau diimpor, dan belum kamu periksa. Cek tiap node (terutama perintah, URL, dan
-              skrip), lalu pilih <b>Aktif</b> kalau sudah yakin. Selama belum, AI tidak bisa menjalankan atau mengaktifkannya.
+              Dibuat atau diubah oleh AI, atau diimpor, dan belum kamu setujui. Cek tiap node (terutama perintah, URL, dan
+              skrip), lalu pilih <b>Aktif</b> di sini, atau setujui langsung lewat chat dengan AI-nya.
             </span>
           </div>
         )}
