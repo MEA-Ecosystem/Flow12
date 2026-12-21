@@ -94,6 +94,19 @@ Node yang memulai eksekusi sebuah workflow. Setiap workflow harus diawali dengan
 - Setelah semua jalur selesai, hasilnya digabung jadi array JSON (urut sesuai nomor jalur, aturan sisip nilai sama seperti ForEach) dan diteruskan ke jalur `lanjut` (`next`).
 - Kalau satu jalur gagal, jalur lain tetap diselesaikan, lalu node Parallel gagal dan eksekusi berhenti.
 
+### Jalankan workflow (SubWorkflow)
+
+Menjalankan **workflow lain** sebagai satu langkah, jadi alur yang dipakai berulang cukup dibuat sekali.
+
+- Isian: pilih workflow yang dijalankan. File hanya menyimpan ID-nya; isinya tidak disalin.
+- Data masuk node menjadi input node pertama workflow anak. Output akhir anak menjadi output node ini, lalu alur lanjut lewat `next`.
+- **Auto sinkron:** anak dibaca dari file aslinya setiap kali dijalankan. Mengedit anak di workflow aslinya langsung berlaku di semua induk yang memakainya. Di node, tombol **Buka workflow asli** membawamu ke sana; isinya tidak bisa diedit dari induk.
+- Pemicu anak tidak dipakai saat dipanggil, dan anak boleh nonaktif (hanya dipanggil, tidak dijadwalkan).
+- Anak gagal = node ini gagal dan induk berhenti. Langkah anak tampil di log induk dengan awalan `Nama anak ›`. Opsi coba ulang tidak berlaku untuk node ini.
+- Tidak boleh berputar (A memanggil B memanggil A), ditolak saat menyimpan. Maksimal 8 tingkat.
+- Anak yang belum kamu periksa (dibuat/diubah AI atau diimpor) tidak dijalankan induk sampai kamu membukanya dan mengaktifkannya di aplikasi.
+- Workflow yang masih dipakai sebagai anak tidak bisa dihapus. Mengekspor induk tidak ikut membawa anaknya.
+
 ### Aturan jalur anak
 
 - Jalur `isi` ForEach dan jalur-jalur Parallel berjalan sendiri sampai habis, jadi **tidak boleh berbagi node** satu sama lain, dan tidak boleh tersambung ke jalur `lanjut` node pemiliknya. Workflow yang melanggar ditolak saat disimpan atau dijalankan, dan editor menolak sambungan seperti itu sejak awal. Untuk menggabungkan hasil, pakai jalur `lanjut`.

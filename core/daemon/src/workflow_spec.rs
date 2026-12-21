@@ -240,6 +240,39 @@ mod tests {
     }
 
     #[test]
+    fn sub_workflow_dibaca_dan_ditulis_dengan_workflow_id_apa_adanya() {
+        let anak = Uuid::new_v4();
+        let spec = json!({
+            "name": "Induk",
+            "nodes": [
+                { "key": "t", "type": "TriggerManual", "next": "s" },
+                { "key": "s", "label": "Bersihkan", "type": "SubWorkflow", "workflow_id": anak.to_string() }
+            ]
+        });
+        let (workflow, warnings) = from_spec(&spec, None).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(workflow.sub_workflow_ids(), vec![anak]);
+
+        // `workflow_id` adalah ID workflow lain, bukan key node: tidak boleh ikut diganti.
+        let back = to_spec(&workflow);
+        let sub = back["nodes"].as_array().unwrap().iter().find(|n| n["type"] == "SubWorkflow").unwrap();
+        assert_eq!(sub["workflow_id"], anak.to_string());
+    }
+
+    #[test]
+    fn sub_workflow_dengan_id_ngawur_ditolak_dengan_pesan_jelas() {
+        let spec = json!({
+            "name": "Induk",
+            "nodes": [
+                { "key": "t", "type": "TriggerManual", "next": "s" },
+                { "key": "s", "type": "SubWorkflow", "workflow_id": "bukan-uuid" }
+            ]
+        });
+        let err = from_spec(&spec, None).unwrap_err();
+        assert!(err.contains("node 's' tidak valid"), "{err}");
+    }
+
+    #[test]
     fn spec_menjadi_workflow_valid_dengan_posisi_otomatis_dan_kembali_lagi() {
         let (workflow, warnings) = from_spec(&sample(), None).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");

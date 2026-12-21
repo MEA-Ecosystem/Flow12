@@ -1,6 +1,7 @@
-import { useEffect } from "react";
+import { useContext, useEffect } from "react";
 import { Handle, Position, useUpdateNodeInternals } from "@xyflow/react";
-import { KINDS, outputsOf, summary } from "./kinds";
+import { KINDS, outputsOf, subWorkflowSummary, summary } from "./kinds";
+import { WorkflowsContext } from "./WorkflowsContext";
 import Icon from "./icons";
 
 const STATUS_ICON = { success: "check", failed: "x" };
@@ -8,7 +9,11 @@ const STATUS_TITLE = { running: "Sedang berjalan", success: "Berhasil", failed: 
 
 export default function StepNode({ id, data, selected }) {
   const kind = KINDS[data.form.type];
-  const text = summary(data.form);
+  const { list } = useContext(WorkflowsContext);
+  const isSub = data.form.type === "SubWorkflow";
+  const child = isSub ? list.find((w) => w.id === data.form.workflow_id) : null;
+  const text = isSub ? subWorkflowSummary(data.form, child) : summary(data.form);
+  const missing = isSub && !child;
   const status = data.status;
   const outputs = outputsOf(data.form);
   const branched = outputs.length > 1;
@@ -41,7 +46,7 @@ export default function StepNode({ id, data, selected }) {
         </span>
       )}
       {text && (
-        <div className="step-sub" title={text}>
+        <div className={`step-sub ${missing ? "is-warn" : ""}`} title={isSub && child ? `Workflow asli: ${child.name}` : text}>
           {text}
         </div>
       )}

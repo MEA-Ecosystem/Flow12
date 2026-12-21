@@ -4,13 +4,15 @@
 //! runner), dan berhenti saat tidak ada node berikutnya atau ada node gagal.
 //! Output tiap node diteruskan ke node sesudahnya.
 //!
-//! Dua node dijalankan langsung oleh engine karena mereka menjalankan jalur
-//! anak: `ForEach` (satu jalur untuk tiap item, boleh bersamaan) dan
-//! `Parallel` (beberapa jalur sekaligus). Jalur anak berjalan di thread
-//! terpisah lewat `std::thread::scope`, jadi `NodeRunner` harus `Sync`.
+//! Tiga node dijalankan langsung oleh engine karena mereka menjalankan jalur
+//! anak: `ForEach` (satu jalur untuk tiap item, boleh bersamaan), `Parallel`
+//! (beberapa jalur sekaligus), dan `SubWorkflow` (workflow lain yang dibaca
+//! dari file aslinya). Jalur anak berjalan di thread terpisah lewat
+//! `std::thread::scope`, jadi `NodeRunner` harus `Sync`.
 
 use crate::model::{Node, NodeId, NodeKind, QueryFormat as ModelQueryFormat, ValidationError, Workflow, ScriptLanguage};
 use crate::query::QueryFormat;
+use crate::storage::{StorageError, WorkflowStore};
 use crate::variables::VariableStore;
 use crate::{http, nodes, python, query, script};
 use chrono::{DateTime, Utc};
@@ -30,6 +32,8 @@ const MAX_ITEMS: usize = 10_000;
 const MAX_CONCURRENCY: usize = 16;
 /// Batas jalur dalam satu node Parallel.
 const MAX_BRANCHES: usize = 32;
+/// Batas tingkat workflow di dalam workflow (induk -> anak -> cucu ...).
+const MAX_SUB_DEPTH: usize = 8;
 
 /// Eksekusi yang sedang berjalan di proses ini: (ID eksekusi, ID workflow, tanda berhenti).
 static ACTIVE: Mutex<Vec<(Uuid, Uuid, Arc<AtomicBool>)>> = Mutex::new(Vec::new());
@@ -75,6 +79,12 @@ pub struct Outcome {
 pub trait NodeRunner: Sync {
     fn run(&self, node: &Node, prev_output: &str) -> Result<Outcome, String>;
 
+    /// Membaca workflow anak untuk node `SubWorkflow`. Selalu dibaca dari
+    /// sumber aslinya (bukan salinan), supaya perubahan langsung berlaku.
+    fn load_workflow(&self, _id: Uuid) -> Result<Workflow, String> {
+        Err("runner ini tidak mendukung workflow di dalam workflow".to_string())
+    }
+
     /// Menyensor nilai rahasia dari teks sebelum dicatat atau ditampilkan.
     fn redact(&self, text: &str) -> String {
         text.to_string()
@@ -99,11 +109,15 @@ pub trait NodeRunner: Sync {
 ///   bisa dites tanpa menyentuh filesystem... ").
 pub struct DefaultRunner {
     vars: VariableStore,
+    /// Folder `workflows/` yang sama dengan `vars` (satu folder data),
+    /// untuk membaca workflow anak.
+    workflows: WorkflowStore,
 }
 
 impl DefaultRunner {
     pub fn new(vars: VariableStore) -> Self {
-        Self { vars }
+        let workflows = WorkflowStore::new(vars.root());
+        Self { vars, workflows }
     }
 }
 
@@ -114,6 +128,15 @@ impl NodeRunner for DefaultRunner {
 
     fn render(&self, template: &str, prev_output: &str) -> Result<String, String> {
         render(template, prev_output, &self.vars)
+    }
+
+    fn load_workflow(&self, id: Uuid) -> Result<Workflow, String> {
+        self.workflows.load(id).map_err(|e| match e {
+            StorageError::NotFound(_) => {
+                "workflow yang dipanggil tidak ditemukan (mungkin sudah dihapus); pilih ulang di node ini".to_string()
+            }
+            other => other.to_string(),
+        })
     }
 
     fn run(&self, node: &Node, prev_output: &str) -> Result<Outcome, String> {
@@ -237,7 +260,8 @@ impl NodeRunner for DefaultRunner {
             NodeKind::ForEach { .. }
             | NodeKind::Parallel { .. }
             | NodeKind::TryCatch { .. }
-            | NodeKind::While { .. } => {
+            | NodeKind::While { .. }
+            | NodeKind::SubWorkflow { .. } => {
                 return Err("node ini dijalankan langsung oleh engine".to_string());
             }
         };
@@ -392,7 +416,6 @@ pub fn execute_observed(
     let _active = ActiveGuard(id);
     let engine = Engine {
         stop,
-        workflow,
         runner,
         observe: Mutex::new(observe),
         steps: Mutex::new(Vec::new()),
@@ -403,7 +426,12 @@ pub fn execute_observed(
 
     // Kegagalan sudah tercatat di `steps` dan `failed`; hasil rantai utama
     // tidak dibutuhkan lagi.
-    let _ = engine.run_chain(&workflow.entry_node, input, None);
+    let root = Scope {
+        workflow,
+        path: vec![workflow.id],
+        prefix: String::new(),
+    };
+    let _ = engine.run_chain(&root, &workflow.entry_node, input, None);
 
     let steps = std::mem::take(&mut *engine.steps.lock().unwrap_or_else(|p| p.into_inner()));
     let status = if engine.failures.load(Ordering::SeqCst) > engine.handled.load(Ordering::SeqCst) {
@@ -430,7 +458,6 @@ pub fn execute_observed(
 struct Engine<'a> {
     /// Diset `stop_workflow_runs`; diperiksa sebelum tiap node.
     stop: Arc<AtomicBool>,
-    workflow: &'a Workflow,
     runner: &'a dyn NodeRunner,
     observe: Mutex<Observer<'a>>,
     steps: Mutex<Vec<Step>>,
@@ -438,6 +465,18 @@ struct Engine<'a> {
     /// Eksekusi gagal kalau masih ada yang belum ditangani.
     failures: AtomicUsize,
     handled: AtomicUsize,
+}
+
+/// Workflow yang sedang dijalankan sebuah rantai node: workflow induk, atau
+/// workflow anak kalau rantainya berasal dari node `SubWorkflow`.
+struct Scope<'w> {
+    workflow: &'w Workflow,
+    /// ID workflow dari yang paling luar sampai yang sedang berjalan; untuk
+    /// mendeteksi workflow yang memanggil dirinya sendiri.
+    path: Vec<Uuid>,
+    /// Awalan label langkah, mis. "Bersihkan › " untuk langkah milik workflow
+    /// anak bernama "Bersihkan". Kosong untuk workflow induk.
+    prefix: String,
 }
 
 /// Pengamat peristiwa eksekusi (lihat [`execute_observed`]).
@@ -465,13 +504,19 @@ impl Engine<'_> {
     ///
     /// `tag` menandai langkah milik satu putaran ForEach (misalnya "2"
     /// atau "2.1" kalau bersarang) supaya log membedakan putarannya.
-    fn run_chain(&self, start: &NodeId, input: &str, tag: Option<&str>) -> Result<String, ()> {
+    fn run_chain(
+        &self,
+        ctx: &Scope<'_>,
+        start: &NodeId,
+        input: &str,
+        tag: Option<&str>,
+    ) -> Result<String, ()> {
         let mut current = Some(start.clone());
         let mut prev_output = input.to_string();
 
         // Aman dari loop tanpa henti: `validate` sudah menolak alur berputar.
         while let Some(id) = current {
-            let node = &self.workflow.nodes[&id];
+            let node = &ctx.workflow.nodes[&id];
             if self.stop.load(Ordering::SeqCst) {
                 self.failures.fetch_add(1, Ordering::SeqCst);
                 self.push_step(Step {
@@ -484,8 +529,9 @@ impl Engine<'_> {
                 return Err(());
             }
             let mut shown = node.clone();
+            shown.label = format!("{}{}", ctx.prefix, node.label);
             if let Some(tag) = tag {
-                shown.label = format!("{} [{}]", node.label, tag);
+                shown.label = format!("{} [{}]", shown.label, tag);
             }
             let shown = &shown;
 
@@ -503,26 +549,32 @@ impl Engine<'_> {
                     })
                 }
                 NodeKind::While { condition, body, max_iterations, interval_secs } => self
-                    .run_while(condition, body.as_ref(), *max_iterations, *interval_secs, &prev_output, tag)
+                    .run_while(ctx, condition, body.as_ref(), *max_iterations, *interval_secs, &prev_output, tag)
                     .map(|output| Outcome {
                         output,
                         next: node.next.clone(),
                     }),
                 NodeKind::ForEach { body, concurrency } => {
-                    self.run_foreach(body.as_ref(), *concurrency, &prev_output, tag)
+                    self.run_foreach(ctx, body.as_ref(), *concurrency, &prev_output, tag)
                         .map(|output| Outcome {
                             output,
                             next: node.next.clone(),
                         })
                 }
                 NodeKind::TryCatch { body, on_error } => self
-                    .run_trycatch(body.as_ref(), on_error.as_ref(), &prev_output, tag)
+                    .run_trycatch(ctx, body.as_ref(), on_error.as_ref(), &prev_output, tag)
                     .map(|output| Outcome {
                         output,
                         next: node.next.clone(),
                     }),
                 NodeKind::Parallel { branches } => self
-                    .run_parallel(branches, &prev_output, tag)
+                    .run_parallel(ctx, branches, &prev_output, tag)
+                    .map(|output| Outcome {
+                        output,
+                        next: node.next.clone(),
+                    }),
+                NodeKind::SubWorkflow { workflow_id } => self
+                    .run_sub_workflow(ctx, *workflow_id, &prev_output, tag)
                     .map(|output| Outcome {
                         output,
                         next: node.next.clone(),
@@ -571,10 +623,55 @@ impl Engine<'_> {
         Ok(prev_output)
     }
 
+    /// SubWorkflow: menjalankan workflow lain dari node pertamanya, dibaca
+    /// dari file aslinya saat ini juga. Langkah-langkahnya masuk ke catatan
+    /// eksekusi yang sama, berawalan nama workflow anak. Hasilnya output akhir
+    /// workflow anak.
+    fn run_sub_workflow(
+        &self,
+        ctx: &Scope<'_>,
+        id: Uuid,
+        input: &str,
+        tag: Option<&str>,
+    ) -> Result<String, String> {
+        if ctx.path.contains(&id) {
+            return Err(
+                "workflow ini memanggil dirinya sendiri (langsung atau lewat workflow lain)"
+                    .to_string(),
+            );
+        }
+        if ctx.path.len() >= MAX_SUB_DEPTH {
+            return Err(format!(
+                "workflow di dalam workflow terlalu dalam; batasnya {MAX_SUB_DEPTH} tingkat"
+            ));
+        }
+        let child = self.runner.load_workflow(id)?;
+        if child.pending_review {
+            return Err(format!(
+                "workflow '{}' belum kamu periksa (dibuat/diubah AI atau diimpor); buka dan aktifkan dulu di aplikasi",
+                child.name
+            ));
+        }
+        child
+            .validate()
+            .map_err(|e| format!("workflow '{}' tidak valid: {e}", child.name))?;
+
+        let mut path = ctx.path.clone();
+        path.push(id);
+        let inner = Scope {
+            workflow: &child,
+            path,
+            prefix: format!("{}{} › ", ctx.prefix, child.name),
+        };
+        self.run_chain(&inner, &child.entry_node, input, tag)
+            .map_err(|()| format!("workflow '{}' gagal; lihat langkah di atasnya", child.name))
+    }
+
     /// ForEach: jalur `body` sekali per item. Hasil: array JSON output akhir
     /// tiap item, urutannya sama dengan urutan item.
     fn run_foreach(
         &self,
+        ctx: &Scope<'_>,
         body: Option<&NodeId>,
         concurrency: u8,
         input: &str,
@@ -597,7 +694,7 @@ impl Engine<'_> {
         let mut outputs = Vec::with_capacity(items.len());
         if workers == 1 {
             for (i, item) in items.iter().enumerate() {
-                match self.run_chain(body, item, Some(&item_tag(tag, i))) {
+                match self.run_chain(ctx, body, item, Some(&item_tag(tag, i))) {
                     Ok(output) => outputs.push(output),
                     Err(()) => {
                         return Err(format!(
@@ -622,7 +719,7 @@ impl Engine<'_> {
                         let Some(item) = items.get(i) else {
                             break;
                         };
-                        let outcome = self.run_chain(body, item, Some(&item_tag(tag, i)));
+                        let outcome = self.run_chain(ctx, body, item, Some(&item_tag(tag, i)));
                         if outcome.is_err() {
                             abort.store(true, Ordering::SeqCst);
                         }
@@ -648,6 +745,7 @@ impl Engine<'_> {
     /// polling yang tak pernah selesai tidak diam-diam dianggap sukses.
     fn run_while(
         &self,
+        ctx: &Scope<'_>,
         condition: &str,
         body: Option<&NodeId>,
         max_iterations: u32,
@@ -668,7 +766,7 @@ impl Engine<'_> {
                 return Ok(data);
             }
             data = self
-                .run_chain(body, &data, Some(&item_tag(tag, i)))
+                .run_chain(ctx, body, &data, Some(&item_tag(tag, i)))
                 .map_err(|()| format!("putaran {} gagal", i + 1))?;
             for _ in 0..interval_secs.min(MAX_DELAY_SECS) {
                 if self.stop.load(Ordering::SeqCst) {
@@ -688,6 +786,7 @@ impl Engine<'_> {
     /// membuat eksekusi gagal. Penghentian manual tidak ditangkap.
     fn run_trycatch(
         &self,
+        ctx: &Scope<'_>,
         body: Option<&NodeId>,
         on_error: Option<&NodeId>,
         input: &str,
@@ -698,7 +797,7 @@ impl Engine<'_> {
         };
         let steps_before = self.steps.lock().unwrap_or_else(|p| p.into_inner()).len();
         let failures_before = self.failures.load(Ordering::SeqCst);
-        if let Ok(output) = self.run_chain(body, input, tag) {
+        if let Ok(output) = self.run_chain(ctx, body, input, tag) {
             return Ok(output);
         }
         if self.stop.load(Ordering::SeqCst) {
@@ -718,7 +817,7 @@ impl Engine<'_> {
         match on_error {
             None => Ok(error),
             Some(handler) => self
-                .run_chain(handler, &error, tag)
+                .run_chain(ctx, handler, &error, tag)
                 .map_err(|()| "jalur on_error juga gagal".to_string()),
         }
     }
@@ -727,6 +826,7 @@ impl Engine<'_> {
     /// JSON output akhir tiap jalur, urutannya sama dengan urutan jalur.
     fn run_parallel(
         &self,
+        ctx: &Scope<'_>,
         branches: &[NodeId],
         input: &str,
         tag: Option<&str>,
@@ -746,7 +846,7 @@ impl Engine<'_> {
             for (i, start) in branches.iter().enumerate() {
                 let slots = &slots;
                 scope.spawn(move || {
-                    let outcome = self.run_chain(start, input, tag);
+                    let outcome = self.run_chain(ctx, start, input, tag);
                     slots.lock().unwrap_or_else(|p| p.into_inner())[i] = Some(outcome);
                 });
             }
@@ -1092,6 +1192,144 @@ mod tests {
             .iter()
             .any(|s| s.node_id == "a" && s.status == Status::Success));
         assert!(!run.steps.iter().any(|s| s.node_id == "akhir"));
+    }
+
+    /// FakeRunner yang juga bisa menyerahkan workflow anak.
+    struct AnakRunner {
+        anak: Vec<Workflow>,
+    }
+
+    impl NodeRunner for AnakRunner {
+        fn run(&self, node: &Node, prev: &str) -> Result<Outcome, String> {
+            FakeRunner.run(node, prev)
+        }
+
+        fn load_workflow(&self, id: Uuid) -> Result<Workflow, String> {
+            self.anak
+                .iter()
+                .find(|w| w.id == id)
+                .cloned()
+                .ok_or_else(|| "workflow yang dipanggil tidak ditemukan".to_string())
+        }
+    }
+
+    /// Workflow rantai bernama `nama` dengan node berlabel `labels`.
+    fn rantai_bernama(nama: &str, labels: &[&str]) -> Workflow {
+        let mut wf = rantai(labels);
+        wf.name = nama.to_string();
+        wf
+    }
+
+    /// Induk: a -> (panggil `anak`) -> z.
+    fn induk_memanggil(anak: Uuid) -> Workflow {
+        graf(
+            "a",
+            vec![
+                simpul("a", "a", NodeKind::TriggerManual, Some("sub")),
+                simpul("sub", "sub", NodeKind::SubWorkflow { workflow_id: anak }, Some("z")),
+                simpul("z", "z", NodeKind::TriggerManual, None),
+            ],
+        )
+    }
+
+    #[test]
+    fn sub_workflow_menjalankan_anak_dan_meneruskan_outputnya() {
+        let anak = rantai_bernama("Anak", &["x", "y"]);
+        let induk = induk_memanggil(anak.id);
+        let runner = AnakRunner { anak: vec![anak] };
+
+        let run = execute_with(&induk, &runner, "in").unwrap();
+        assert_eq!(run.status, Status::Success);
+        assert_eq!(run.steps.last().unwrap().output, "in>a>x>y>z");
+        let labels: Vec<&str> = run.steps.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(labels, ["a", "Anak › x", "Anak › y", "sub", "z"]);
+    }
+
+    #[test]
+    fn sub_workflow_membaca_versi_terbaru_anak_tiap_kali_jalan() {
+        let mut anak = rantai_bernama("Anak", &["x"]);
+        let induk = induk_memanggil(anak.id);
+
+        let pertama = execute_with(&induk, &AnakRunner { anak: vec![anak.clone()] }, "").unwrap();
+        assert_eq!(pertama.steps.last().unwrap().output, ">a>x>z");
+
+        // Anak diedit di file aslinya; induk tidak disentuh.
+        anak.nodes.get_mut("0").unwrap().label = "baru".into();
+        let kedua = execute_with(&induk, &AnakRunner { anak: vec![anak] }, "").unwrap();
+        assert_eq!(kedua.steps.last().unwrap().output, ">a>baru>z");
+    }
+
+    #[test]
+    fn sub_workflow_anak_gagal_menghentikan_induk() {
+        let anak = rantai_bernama("Anak", &["x", "gagal"]);
+        let induk = induk_memanggil(anak.id);
+
+        let run = execute_with(&induk, &AnakRunner { anak: vec![anak] }, "").unwrap();
+        assert_eq!(run.status, Status::Failed);
+        let sub = run.steps.iter().find(|s| s.node_id == "sub").unwrap();
+        assert_eq!(sub.status, Status::Failed);
+        assert!(sub.output.contains("Anak"), "pesan harus menyebut nama anak: {}", sub.output);
+        assert!(!run.steps.iter().any(|s| s.node_id == "z"));
+    }
+
+    #[test]
+    fn sub_workflow_yang_berputar_ditolak() {
+        // A memanggil B, B memanggil A.
+        let mut a = rantai_bernama("A", &["a"]);
+        let mut b = rantai_bernama("B", &["b"]);
+        let (a_id, b_id) = (a.id, b.id);
+        a.nodes.get_mut("0").unwrap().kind = NodeKind::SubWorkflow { workflow_id: b_id };
+        b.nodes.get_mut("0").unwrap().kind = NodeKind::SubWorkflow { workflow_id: a_id };
+        let runner = AnakRunner { anak: vec![a.clone(), b] };
+
+        let run = execute_with(&a, &runner, "").unwrap();
+        assert_eq!(run.status, Status::Failed);
+        assert!(run.steps.iter().any(|s| s.output.contains("dirinya sendiri")));
+    }
+
+    #[test]
+    fn sub_workflow_yang_tidak_ada_gagal_dengan_pesan_jelas() {
+        let induk = induk_memanggil(Uuid::new_v4());
+        let run = execute_with(&induk, &AnakRunner { anak: vec![] }, "").unwrap();
+        assert_eq!(run.status, Status::Failed);
+        let sub = run.steps.iter().find(|s| s.node_id == "sub").unwrap();
+        assert!(sub.output.contains("tidak ditemukan"));
+    }
+
+    #[test]
+    fn sub_workflow_yang_belum_diperiksa_tidak_dijalankan() {
+        let mut anak = rantai_bernama("Buatan AI", &["x"]);
+        anak.pending_review = true;
+        let induk = induk_memanggil(anak.id);
+
+        let run = execute_with(&induk, &AnakRunner { anak: vec![anak] }, "").unwrap();
+        assert_eq!(run.status, Status::Failed);
+        let sub = run.steps.iter().find(|s| s.node_id == "sub").unwrap();
+        assert!(sub.output.contains("belum kamu periksa"));
+        assert!(!run.steps.iter().any(|s| s.label.contains("Buatan AI ›")));
+    }
+
+    #[test]
+    fn sub_workflow_di_dalam_foreach_dijalankan_per_item() {
+        let anak = rantai_bernama("Anak", &["x"]);
+        let wf = graf(
+            "f",
+            vec![
+                simpul("f", "f", NodeKind::ForEach { body: Some("sub".into()), concurrency: 1 }, None),
+                simpul("sub", "sub", NodeKind::SubWorkflow { workflow_id: anak.id }, None),
+            ],
+        );
+        let run = execute_with(&wf, &AnakRunner { anak: vec![anak] }, "p\nq").unwrap();
+        assert_eq!(run.status, Status::Success);
+        assert_eq!(run.steps.last().unwrap().output, r#"["p>x","q>x"]"#);
+    }
+
+    #[test]
+    fn runner_tanpa_dukungan_menolak_sub_workflow() {
+        let induk = induk_memanggil(Uuid::new_v4());
+        let run = execute_with(&induk, &FakeRunner, "").unwrap();
+        assert_eq!(run.status, Status::Failed);
+        assert!(run.steps.iter().any(|s| s.output.contains("tidak mendukung")));
     }
 
     /// Mencatat berapa node yang sedang jalan bersamaan (puncaknya).

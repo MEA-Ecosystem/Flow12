@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { api } from "./api";
 import { KINDS, TRIGGERS, clampConcurrency, parallelCount } from "./kinds";
 import Icon from "./icons";
 import TemplateField from "./TemplateField";
+import { WorkflowsContext } from "./WorkflowsContext";
+import { candidateChildren, parentsMap } from "./workflowTree";
 
 const PRESETS = [
   ["Tiap hari jam 9", "0 9 * * *"],
@@ -93,6 +95,55 @@ function VarSelect({ value, onChange, secretOnly = true }) {
 
 const VAR_HINT = 'Belum ada? Buka kolom bertemplate mana pun, pilih "+ Buat variable baru" (centang rahasia), lalu pilih di sini. Nilainya tidak pernah ditampilkan atau dikirim ke AI.';
 
+/** Pilihan workflow yang dijalankan node SubWorkflow. Hanya menyimpan ID-nya; isi dibaca dari workflow aslinya. */
+function SubWorkflowFields({ node, onChange }) {
+  const { list, currentId, open } = useContext(WorkflowsContext);
+  const { form } = node.data;
+  const child = list.find((w) => w.id === form.workflow_id);
+  const options = candidateChildren(list, currentId);
+  const alsoUsedBy = (child ? (parentsMap(list).get(child.id) || []) : []).filter((w) => w.id !== currentId);
+
+  const pick = (id) => {
+    const picked = list.find((w) => w.id === id);
+    // Nama node ikut nama workflow yang dipilih, selama belum diganti manual.
+    const auto = node.data.label === KINDS.SubWorkflow.title || node.data.label === child?.name;
+    onChange({ form: { ...form, workflow_id: id }, ...(picked && auto ? { label: picked.name } : {}) });
+  };
+
+  return (
+    <>
+      <Field label="Workflow yang dijalankan" hint="Data masuk node ini menjadi input workflow itu, dan hasil akhirnya menjadi output node ini.">
+        <select value={form.workflow_id} onChange={(e) => pick(e.target.value)}>
+          <option value="">Pilih workflow…</option>
+          {form.workflow_id && !child && <option value={form.workflow_id}>(tidak ditemukan)</option>}
+          {options.map((w) => (
+            <option key={w.id} value={w.id}>
+              {w.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+      {child ? (
+        <>
+          <button type="button" className="btn btn-small" onClick={() => open(child.id)} title="Buka workflow asli untuk mengeditnya">
+            <Icon name="folder" size={15} />
+            Buka workflow asli
+          </button>
+          <p className="note">
+            Isinya tidak disalin ke sini, jadi hanya bisa diedit di workflow aslinya. Perubahan di sana langsung berlaku di semua workflow yang memakainya.
+          </p>
+          {alsoUsedBy.length > 0 && <p className="note">Dipakai juga oleh: {alsoUsedBy.map((w) => w.name).join(", ")}.</p>}
+          {child.pending_review && (
+            <p className="note is-warn">Workflow ini belum kamu periksa (dibuat AI atau diimpor), jadi belum akan dijalankan. Buka dan aktifkan dulu.</p>
+          )}
+        </>
+      ) : form.workflow_id ? (
+        <p className="note is-warn">Workflow ini sudah tidak ada (mungkin dihapus). Pilih workflow lain supaya node ini bisa jalan.</p>
+      ) : null}
+    </>
+  );
+}
+
 const PREV = "Bisa memakai {{prev.output}} untuk output node sebelumnya.";
 const JS = "Variabel: prev (teks) dan json (hasil parse, atau null).";
 
@@ -144,7 +195,7 @@ export default function Inspector({ node, onChange, onRetype, step }) {
           <Field label="Nama node">
             <input value={node.data.label} onChange={(e) => onChange({ label: e.target.value })} />
           </Field>
-          {!node.data.isEntry && form.type !== "ForEach" && form.type !== "Parallel" && form.type !== "TryCatch" && form.type !== "While" && (
+          {!node.data.isEntry && form.type !== "ForEach" && form.type !== "Parallel" && form.type !== "TryCatch" && form.type !== "While" && form.type !== "SubWorkflow" && (
             <Field label="Coba ulang kalau gagal" hint="0 sampai 10 kali, jedanya makin lama.">
               <input type="number" min="0" max="10" value={node.data.run?.retries ?? 0}
                 onChange={(e) => onChange({ run: { ...node.data.run, retries: Math.min(10, Math.max(0, Number(e.target.value) || 0)) } })} />
@@ -193,6 +244,7 @@ export default function Inspector({ node, onChange, onRetype, step }) {
               <p className="note">Butuh akses jarak jauh menyala (server HTTP + tunnel) agar bisa dijangkau dari luar. Permintaan masuk dengan kunci salah ditolak. Maksimal 20 permintaan mengantre per jalur.</p>
             </>
           )}
+          {form.type === "SubWorkflow" && <SubWorkflowFields node={node} onChange={onChange} />}
           {form.type === "TriggerManual" && (
             <p className="note">Workflow berjalan saat kamu menekan tombol Jalankan.</p>
           )}

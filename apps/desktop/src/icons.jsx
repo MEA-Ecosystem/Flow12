@@ -29,6 +29,7 @@ const P = {
   info: (<><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 7.5v.01" /></>),
 
   workflows: (<><rect x="3" y="4" width="6" height="6" rx="1.5" /><rect x="15" y="14" width="6" height="6" rx="1.5" /><path d="M9 7h3a3 3 0 0 1 3 3v4" /></>),
+  folder: (<><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="m10.5 10.2 3.5 2.3-3.5 2.3z" /></>),
   home: (<><path d="m3 11 9-7.5 9 7.5" /><path d="M5 9.5V20h5v-5h4v5h5V9.5" /></>),
   library: (<><rect x="3.5" y="3.5" width="7" height="7" rx="1.8" /><rect x="13.5" y="3.5" width="7" height="7" rx="1.8" /><rect x="3.5" y="13.5" width="7" height="7" rx="1.8" /><path d="M17 13.5v7M13.5 17h7" /></>),
   sliders: (<><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></>),

@@ -175,6 +175,8 @@ input:hover, select:hover, textarea:hover { border-color: var(--c-border-strong)
 input:focus, select:focus, textarea:focus { border-color: var(--c-accent); outline: none; box-shadow: 0 0 0 3px var(--c-accent-muted); }
 .mono, textarea, pre, .step-sub { font-family: var(--font-mono); font-size: 12.5px; }
 .note { color: var(--c-text-secondary); font-size: 13px; }
+.note.is-warn { color: var(--c-warning-text); }
+.step-sub.is-warn { color: var(--c-warning-text); background: var(--c-warning-bg); }
 
 .chip {
   width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 10px;
@@ -572,6 +574,10 @@ body.resizing { cursor: ns-resize; user-select: none; }
 .wf-list button { width: 100%; display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 14px; text-align: left; background: transparent; border: 1px solid transparent; transition: background 0.12s; }
 .wf-list button:hover { background: var(--c-surface); }
 .wf-list button.is-current { background: var(--c-accent-muted); border-color: var(--c-accent); }
+.wf-list li.wf-row { display: flex; align-items: center; gap: 2px; }
+.wf-list .wf-caret { width: 22px; height: 28px; flex: none; padding: 0; justify-content: center; border-radius: 8px; color: var(--c-text-muted); }
+.wf-caret-gap { width: 22px; flex: none; }
+.wf-list li.wf-row > button:not(.wf-caret) { flex: 1; min-width: 0; }
 .wf-text { min-width: 0; display: flex; flex-direction: column; }
 .wf-name { font-weight: 700; font-size: 14px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .wf-meta { font-size: 12.5px; color: var(--c-text-muted); }

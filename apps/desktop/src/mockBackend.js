@@ -173,9 +173,12 @@ export default async function call(name, args) {
       db.set(wf.id, wf);
       return wf;
     }
-    case "delete_workflow":
+    case "delete_workflow": {
+      const users = [...db.values()].filter((w) => w.id !== args.id && Object.values(w.nodes).some((n) => n.kind.type === "SubWorkflow" && n.kind.workflow_id === args.id));
+      if (users.length) throw `workflow ini masih dipakai oleh: ${users.map((w) => w.name).join(", ")}. Lepas dulu node-nya di sana, baru hapus.`;
       db.delete(args.id);
       return null;
+    }
     case "check_cron": {
       if (args.expr.trim().split(/\s+/).length !== 5) throw "ekspresi cron tidak valid";
       return [1, 2, 3].map((h) => new Date(Date.now() + h * 3600e3).toISOString());

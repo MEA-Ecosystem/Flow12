@@ -120,6 +120,12 @@ impl VariableStore {
         Self { root: root.into() }
     }
 
+    /// Folder data tempat store ini bekerja. Dipakai runner untuk menemukan
+    /// folder `workflows/` yang sama (node SubWorkflow).
+    pub(crate) fn root(&self) -> &std::path::Path {
+        &self.root
+    }
+
     /// Dipakai UI (Tauri command) & daemon untuk membuka store di lokasi
     /// data default, sama seperti `storage::data_dir()` dipakai modul lain.
     pub fn default_store() -> Result<Self, VariableError> {

@@ -6,6 +6,13 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 
 ## [Unreleased]
 
+### Ditambahkan (workflow di dalam workflow)
+- **Node "Jalankan workflow" (`SubWorkflow`)**: sebuah workflow bisa memanggil workflow lain sebagai satu langkah. Yang disimpan hanya ID workflow anak, bukan salinan, jadi anak dibaca dari file aslinya setiap kali jalan: diedit di satu tempat, langsung berlaku di semua induk. Data masuk node menjadi input workflow anak, output akhir anak menjadi output node
+- **Tampilan folder** di daftar workflow: induk di atas, anaknya bersarang dan bisa dibuka/ditutup. Diturunkan dari node SubWorkflow (tidak ada data baru di disk); anak yang dipakai beberapa induk muncul di tiap induknya
+- Di node: tombol **Buka workflow asli** (anak hanya bisa diedit di sana), nama anak terkini, dan peringatan kalau anak hilang atau belum diperiksa
+- Langkah anak tercatat di eksekusi induk yang sama dengan awalan nama anak (`Anak › langkah`)
+- Aturan: workflow tidak boleh memanggil dirinya sendiri (langsung atau lewat workflow lain; ditolak saat disimpan), maksimal 8 tingkat, workflow yang masih dipakai sebagai anak tidak bisa dihapus (aplikasi dan MCP), dan anak yang menunggu pemeriksaan (dibuat/diubah AI atau diimpor) tidak dijalankan induknya. Anak boleh nonaktif
+
 ## [0.3.0] - 2026-12-20
 
 ### Ditambahkan (node baru)

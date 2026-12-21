@@ -14,6 +14,8 @@ import { api, canUseFiles, isTauri, pickOpenPath, pickSavePath } from "./api";
 import { findSharedBranch, newNode, toFlow, toWorkflow, wouldCycle } from "./convert";
 import { KINDS, PALETTE, TRIGGERS, outputsOf } from "./kinds";
 import StepNode from "./StepNode";
+import { WorkflowsContext } from "./WorkflowsContext";
+import { buildTree, flattenTree, parentsMap } from "./workflowTree";
 import Inspector from "./Inspector";
 import LiveLog, { useLiveLog } from "./LiveLog";
 import { latestLiveRun } from "./liveRows";
@@ -304,6 +306,13 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
   });
 
   const save = async () => {
+    // Node "Jalankan workflow" harus sudah memilih workflow; kalau tidak, daemon menolak seluruh simpanan.
+    const unset = nodes.find((n) => n.data.form.type === "SubWorkflow" && !n.data.form.workflow_id);
+    if (unset) {
+      setMessage({ kind: "error", text: `Node "${unset.data.label}" belum memilih workflow yang dijalankan.` });
+      setSaveState("unsaved");
+      return false;
+    }
     setSaveState("saving");
     try {
       const saved = await api.save_workflow({ workflow: build() });
@@ -1422,6 +1431,8 @@ export default function App() {
   const [shortcuts, setShortcuts] = useState(false);
   const [termOpen, setTermOpen] = useState(false);
   const [filter, setFilter] = useState("");
+  // Cabang pohon yang ditutup di daftar workflow (kumpulan key; bawaannya terbuka semua).
+  const [collapsed, setCollapsed] = useState(() => new Set());
   const [barSlot, setBarSlot] = useState(null);
   const [theme, setTheme] = useState(() => {
     try {
@@ -1717,6 +1728,21 @@ export default function App() {
   }, []);
 
   const shown = list.filter((w) => w.name.toLowerCase().includes(filter.trim().toLowerCase()));
+  const searching = filter.trim() !== "";
+  // Tanpa pencarian, daftar tampil seperti folder: induk di atas, workflow anaknya bersarang di bawah.
+  const treeRows = useMemo(() => flattenTree(buildTree(list), collapsed), [list, collapsed]);
+  const parents = useMemo(() => parentsMap(list), [list]);
+  const toggleBranch = (key) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  // Dibaca lewat ref supaya konteks tidak berganti tiap render (go bergantung pada keadaan lain).
+  const goRef = useRef(go);
+  goRef.current = go;
+  const workflowsCtx = useMemo(() => ({ list, currentId, open: (id) => goRef.current(id) }), [list, currentId]);
 
   return (
     <div className="app">
@@ -1792,6 +1818,7 @@ export default function App() {
         </header>
         <div className="stage">
           {current ? (
+            <WorkflowsContext.Provider value={workflowsCtx}>
             <ReactFlowProvider>
               <Editor
                 workflow={current}
@@ -1803,13 +1830,20 @@ export default function App() {
                 onTerminal={() => setTermOpen((v) => !v)}
                 onSaved={(saved) => setList((all) => all.map((w) => (w.id === saved.id ? saved : w)))}
                 onDeleted={async (id) => {
-                  await api.delete_workflow({ id });
+                  try {
+                    await api.delete_workflow({ id });
+                  } catch (e) {
+                    // Mis. workflow ini masih dipakai sebagai anak oleh workflow lain.
+                    fail(e);
+                    return;
+                  }
                   setDirty(false);
                   setCurrentId(null);
                   refresh();
                 }}
               />
             </ReactFlowProvider>
+            </WorkflowsContext.Provider>
           ) : (
             <Home list={list} onOpen={go} onTemplate={fromTemplate} onNew={startNew} onImport={importFile} />
           )}
@@ -1845,18 +1879,29 @@ export default function App() {
               </label>
             )}
             <ul className="wf-list">
-              {shown.map((w) => {
+              {(searching ? shown.map((w) => ({ wf: w, key: w.id, depth: 0, hasChildren: false, open: false })) : treeRows).map(({ wf: w, key, depth, hasChildren, open }) => {
                 const trig = KINDS[w.nodes[w.entry_node]?.kind.type];
+                const usedIn = parents.get(w.id)?.length ?? 0;
+                const inside = hasChildren ? Object.values(w.nodes).filter((n) => n.kind.type === "SubWorkflow").length : 0;
                 return (
-                  <li key={w.id}>
+                  <li key={key} className="wf-row" style={{ paddingLeft: depth * 18 }}>
+                    {hasChildren ? (
+                      <button className="wf-caret" onClick={() => toggleBranch(key)} aria-expanded={open} aria-label={open ? "Tutup isi workflow" : "Buka isi workflow"} title={open ? "Tutup isinya" : "Buka isinya"}>
+                        <Icon name={open ? "chevronDown" : "chevronRight"} size={15} />
+                      </button>
+                    ) : (
+                      <span className="wf-caret-gap" aria-hidden="true" />
+                    )}
                     <button className={w.id === currentId ? "is-current" : ""} onClick={() => go(w.id)}>
                       <span className={`chip ${w.enabled ? "" : "is-off"}`}>
-                        <Icon name={trig?.icon ?? "workflows"} size={16} />
+                        <Icon name={hasChildren ? "folder" : (trig?.icon ?? "workflows")} size={16} />
                       </span>
                       <span className="wf-text">
                         <span className="wf-name">{w.name}</span>
                         <span className="wf-meta">
                           {w.enabled ? trig?.title : w.pending_review ? "Perlu diperiksa" : "Nonaktif"}
+                          {usedIn > 1 && <span> · dipakai di {usedIn} workflow</span>}
+                          {depth === 0 && inside > 0 && <span> · {inside} langkah workflow</span>}
                           {w.id === currentId && dirty && <span className="unsaved"> · belum disimpan</span>}
                         </span>
                       </span>

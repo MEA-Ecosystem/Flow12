@@ -216,7 +216,7 @@ fn tools(root: &Path, access: Access) -> Value {
         },
         {
             "name": "run_node",
-            "description": "Jalankan SATU node dari workflow aktif dengan input contoh, untuk menguji/debug tanpa menjalankan seluruh workflow. Efeknya nyata (perintah, HTTP, tulis file benar-benar jalan), jadi panggil hanya kalau user memintanya. Tidak untuk ForEach/Parallel dan tidak dicatat di riwayat.",
+            "description": "Jalankan SATU node dari workflow aktif dengan input contoh, untuk menguji/debug tanpa menjalankan seluruh workflow. Efeknya nyata (perintah, HTTP, tulis file benar-benar jalan), jadi panggil hanya kalau user memintanya. Tidak untuk ForEach/Parallel/SubWorkflow dan tidak dicatat di riwayat.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -485,7 +485,7 @@ fn is_failed(value: &Value) -> bool {
 const GUIDE_OVERVIEW: &str = "\
 Flow12: workflow = rangkaian node. Satu node trigger di awal, lalu node aksi/logika yang disambung. Data tiap node diteruskan ke node berikutnya sebagai teks (`prev`).
 Alat: list_workflows, get_workflow, run_workflow, workflow_history, get_run, set_workflow_enabled, create_workflow, update_workflow, delete_workflow, validate_workflow, duplicate_workflow, run_node, recent_runs, next_runs, stop_run, list_variables, get_guide, get_node_help.
-Jenis node: TriggerManual/TriggerSchedule/TriggerFileWatch/TriggerWebhook/TriggerSystemEvent (pemicu); RunShellCommand, HttpRequest, Notify, SetVariable, Log, Regex, Template, Archive, Clipboard, Telegram, Discord; ReadFile, WriteFile, AppendFile, ListFiles, MoveFile, CopyFile, DeleteFile, Query (file/data); Condition, Switch, Transform (logika); Delay; ForEach, Parallel, TryCatch, While (banyak jalur).
+Jenis node: TriggerManual/TriggerSchedule/TriggerFileWatch/TriggerWebhook/TriggerSystemEvent (pemicu); RunShellCommand, HttpRequest, Notify, SetVariable, Log, Regex, Template, Archive, Clipboard, Telegram, Discord; ReadFile, WriteFile, AppendFile, ListFiles, MoveFile, CopyFile, DeleteFile, Query (file/data); Condition, Switch, Transform (logika); Delay; ForEach, Parallel, TryCatch, While (banyak jalur); SubWorkflow (menjalankan workflow lain).
 Isian tiap jenis: get_node_help(types:[...]), minta beberapa jenis sekaligus (maks. 8). Topik lain di get_guide(topic): buat (contoh dan aturan menulis), template, perilaku, pemicu.
 Aturan: jalankan hanya atas permintaan user. delete_workflow permanen: hanya atas permintaan user. Workflow yang kamu buat/ubah selalu nonaktif dulu: jelaskan isinya ke user, lalu aktifkan dengan set_workflow_enabled kalau user setuju (atau user mengaktifkannya sendiri di Flow12).";
 
@@ -505,6 +505,7 @@ Aturan:
 - Sambungan ditulis dengan key node tujuan: `next` (alur biasa), `on_true`/`on_false` (Condition), `cases[].next` dan `default` (Switch), `body` (ForEach/TryCatch/While), `on_error` (TryCatch), `branches` (Parallel). Node tanpa `next` mengakhiri alur.
 - Tepat satu trigger (TriggerManual/Schedule/FileWatch/Webhook/SystemEvent) dan harus node awal (`entry`, kosong = node pertama).
 - Tidak boleh ada alur berputar. Jalur `body`/`on_error` dan `branches` tidak boleh berbagi node dengan jalur lain.
+- SubWorkflow: `workflow_id` adalah ID workflow lain (dari list_workflows), bukan key node. Workflow anak dibaca dari file aslinya tiap kali jalan, jadi mengubah anak langsung berlaku di semua induk. Workflow tidak boleh memanggil dirinya sendiri, langsung maupun lewat workflow lain.
 - Opsi per node: `retries` (0 sampai 10; hati-hati untuk aksi yang tidak aman diulang) dan `timeout_secs` (khusus RunShellCommand).
 - Jangan menulis token atau password di workflow; minta user mendaftarkannya sebagai Secret dan pakai `{{var.NAMA}}`. Lihat nama variable yang ada dengan list_variables (hanya nama; nilainya tidak pernah terlihat). Kalau variable yang kamu butuhkan belum ada, minta user membuatnya di Flow12.
 - RunShellCommand menjalankan program langsung tanpa shell; untuk pipe pakai `sh -c` dan jangan sisipkan `{{prev.output}}` ke dalam skripnya.
@@ -535,7 +536,7 @@ Pemicu (hanya berlaku untuk workflow aktif dan daemon menyala; run_workflow teta
 - TriggerFileWatch {path, pattern?}: memantau satu folder (tanpa subfolder); memicu setelah isi stabil, outputnya path yang baru/berubah/dihapus. Pola glob opsional, mis. \"*.jpg\".";
 
 /// (nama jenis node, uraian). Isian mengikuti nama field di file workflow.
-const NODE_GUIDE: [(&str, &str); 33] = [
+const NODE_GUIDE: [(&str, &str); 34] = [
     ("TriggerManual", "TriggerManual: tanpa isian. Dijalankan manual."),
     ("TriggerSchedule", "TriggerSchedule: cron_expr (cron 5 kolom, waktu lokal)."),
     ("TriggerFileWatch", "TriggerFileWatch: path (folder), pattern? (glob). Output: path file yang baru/berubah/dihapus."),
@@ -568,6 +569,7 @@ const NODE_GUIDE: [(&str, &str); 33] = [
     ("TriggerSystemEvent", "TriggerSystemEvent: event (startup | battery_low), threshold? (1-99, hanya battery_low, bawaan 20). Output: persen baterai atau kosong."),
     ("Telegram", "Telegram: token_var (NAMA variable berisi bot token; pakai nama dari list_variables, jangan tulis tokennya), chat_id (boleh {{var.X}}), text (template). Data diteruskan utuh. Pesan yang mengandung isi variable rahasia ditolak."),
     ("Discord", "Discord: webhook_var (NAMA variable berisi URL webhook Discord; jangan tulis URL-nya), content (template, maks. 2000 karakter). Data diteruskan utuh. @everyone/@here dimatikan."),
+    ("SubWorkflow", "SubWorkflow: workflow_id (ID workflow lain dari list_workflows), next (lanjutan). Data masuk menjadi input node pertama workflow anak; output akhir anak menjadi hasil node ini. Anak dibaca dari file aslinya setiap jalan (tanpa salinan), jadi diedit di satu tempat saja. Anak yang gagal = node ini gagal. Anak yang belum diperiksa user (pending_review) tidak dijalankan. Tidak boleh berputar (A memanggil B memanggil A), maks. 8 tingkat."),
     ("Semua node", "Semua node: key, label, type, next?, retries? (0 sampai 10), timeout_secs? (hanya RunShellCommand)."),
 ];
 
@@ -818,8 +820,15 @@ fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<St
                 .values()
                 .find(|n| n.id == wanted || n.label.eq_ignore_ascii_case(wanted))
                 .ok_or_else(|| format!("node '{wanted}' tidak ditemukan; pakai label dari get_workflow"))?;
-            if matches!(node.kind, NodeKind::ForEach { .. } | NodeKind::Parallel { .. } | NodeKind::TryCatch { .. } | NodeKind::While { .. }) {
-                return Err("node ForEach/Parallel/TryCatch/While tidak bisa dijalankan sendiri; pakai run_workflow".to_string());
+            if matches!(
+                node.kind,
+                NodeKind::ForEach { .. }
+                    | NodeKind::Parallel { .. }
+                    | NodeKind::TryCatch { .. }
+                    | NodeKind::While { .. }
+                    | NodeKind::SubWorkflow { .. }
+            ) {
+                return Err("node ForEach/Parallel/TryCatch/While/SubWorkflow tidak bisa dijalankan sendiri; pakai run_workflow".to_string());
             }
             let input = arguments["input"].as_str().unwrap_or_default();
             let runner = DefaultRunner::new(VariableStore::new(root));
@@ -953,7 +962,8 @@ fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<St
         "delete_workflow" => {
             let id = permitted()?;
             let workflow = store.load(id).map_err(|e| e.to_string())?;
-            store.delete(id).map_err(|e| e.to_string())?;
+            // Menolak kalau masih dipakai sebagai anak oleh workflow lain.
+            store.delete_checked(id).map_err(|e| e.to_string())?;
             // Izin akses jarak jauh untuk workflow yang sudah tiada ikut dibersihkan.
             if let Err(e) = remote::update(root, |list| {
                 list.deny(id);

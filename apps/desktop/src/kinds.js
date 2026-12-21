@@ -213,6 +213,13 @@ export const KINDS = {
     desc: "Kalau jalur coba gagal, jalankan jalur penanganan dan lanjut",
     blank: () => ({}),
   },
+  SubWorkflow: {
+    title: "Jalankan workflow",
+    group: "logic",
+    icon: "folder",
+    desc: "Menjalankan workflow lain sebagai satu langkah",
+    blank: () => ({ workflow_id: "" }),
+  },
   Delay: {
     title: "Tunggu",
     group: "logic",
@@ -279,6 +286,12 @@ export function outputsOf(form) {
     default:
       return [{ id: "out", label: "" }];
   }
+}
+
+/** Ringkasan kartu node SubWorkflow: nama workflow aslinya saat ini (bukan salinan). */
+export function subWorkflowSummary(form, child) {
+  if (!form.workflow_id) return "belum memilih workflow";
+  return child ? child.name : "workflow tidak ditemukan";
 }
 
 /** Ringkasan satu baris untuk kartu node. */

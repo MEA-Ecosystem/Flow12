@@ -175,6 +175,22 @@ impl Workflow {
         Ok(())
     }
 
+    /// ID semua workflow anak yang dipanggil lewat node SubWorkflow
+    /// (tanpa duplikat, urutan tidak dijamin).
+    pub fn sub_workflow_ids(&self) -> Vec<Uuid> {
+        let mut ids: Vec<Uuid> = self
+            .nodes
+            .values()
+            .filter_map(|n| match &n.kind {
+                NodeKind::SubWorkflow { workflow_id } => Some(*workflow_id),
+                _ => None,
+            })
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
     /// Semua node yang bisa dicapai dari `start` (termasuk `start`).
     fn reachable(&self, start: &NodeId) -> HashSet<NodeId> {
         let mut seen = HashSet::new();
@@ -613,6 +629,16 @@ pub enum NodeKind {
         #[serde(default)]
         on_error: Option<NodeId>,
     },
+
+    /// Menjalankan workflow lain (anak) sebagai satu langkah. Yang disimpan
+    /// hanya ID-nya, bukan salinan isinya: workflow anak dibaca dari file
+    /// aslinya setiap kali dijalankan, jadi perubahan di workflow asli
+    /// langsung berlaku di semua workflow yang memakainya.
+    ///
+    /// Data masuk node ini menjadi input node pertama workflow anak, dan
+    /// output akhir workflow anak menjadi output node ini. Hanya
+    /// `next` yang dipakai sebagai lanjutan.
+    SubWorkflow { workflow_id: Uuid },
 }
 
 fn default_concurrency() -> u8 {
@@ -663,6 +689,7 @@ impl NodeKind {
             NodeKind::Archive { .. } => "Archive",
             NodeKind::Clipboard { .. } => "Clipboard",
             NodeKind::While { .. } => "While",
+            NodeKind::SubWorkflow { .. } => "SubWorkflow",
         }
     }
 }
@@ -879,6 +906,27 @@ mod tests {
             NodeKind::ForEach { concurrency, .. } => assert_eq!(concurrency, 1),
             _ => panic!("bukan ForEach"),
         }
+    }
+
+    #[test]
+    fn sub_workflow_tersimpan_sebagai_id_saja() {
+        let id = Uuid::new_v4();
+        let kind = NodeKind::SubWorkflow { workflow_id: id };
+        let json = serde_json::to_string(&kind).unwrap();
+        assert_eq!(json, format!(r#"{{"type":"SubWorkflow","workflow_id":"{id}"}}"#));
+        let back: NodeKind = serde_json::from_str(&json).unwrap();
+        assert!(matches!(back, NodeKind::SubWorkflow { workflow_id } if workflow_id == id));
+    }
+
+    #[test]
+    fn sub_workflow_ids_tanpa_duplikat() {
+        let anak = Uuid::new_v4();
+        let wf = wf_dengan(vec![
+            simpul("a", NodeKind::SubWorkflow { workflow_id: anak }, Some("b")),
+            simpul("b", NodeKind::SubWorkflow { workflow_id: anak }, None),
+        ]);
+        assert!(wf.validate().is_ok());
+        assert_eq!(wf.sub_workflow_ids(), vec![anak]);
     }
 
     #[test]

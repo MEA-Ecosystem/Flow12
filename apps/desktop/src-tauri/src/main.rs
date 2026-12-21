@@ -97,7 +97,8 @@ fn save_workflow(mut workflow: Workflow) -> CmdResult<Workflow> {
 
 #[tauri::command]
 fn delete_workflow(id: Uuid) -> CmdResult<()> {
-    store()?.delete(id).map_err(|e| e.to_string())
+    // Menolak kalau workflow ini masih dipakai sebagai anak oleh workflow lain.
+    store()?.delete_checked(id).map_err(|e| e.to_string())
 }
 
 /// Menyalin workflow ke file JSON yang dipilih user.
