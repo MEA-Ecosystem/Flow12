@@ -743,6 +743,7 @@ impl Engine<'_> {
     /// While: ulangi `body` selama kondisi benar. Data tiap putaran = output
     /// akhir putaran sebelumnya. Melewati batas putaran dianggap gagal, supaya
     /// polling yang tak pernah selesai tidak diam-diam dianggap sukses.
+    #[allow(clippy::too_many_arguments)]
     fn run_while(
         &self,
         ctx: &Scope<'_>,
