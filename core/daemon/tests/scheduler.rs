@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Local, TimeZone};
 use flow12d::executor::{execute_with, DefaultRunner};
-use flow12d::model::{NodeKind, Workflow};
+use flow12d::model::{NodeKind, SystemEvent, Workflow};
 use flow12d::scheduler::Scheduler;
 use flow12d::variables::VariableStore;
 use std::path::Path;
@@ -121,4 +121,20 @@ fn pratinjau_jadwal_berikutnya() {
     let waktu = flow12d::scheduler::next_runs("*/15 * * * *", jam(1, 0), 3).unwrap();
     assert_eq!(waktu, vec![jam(15, 0), jam(30, 0), jam(45, 0)]);
     assert!(flow12d::scheduler::next_runs("09 1-5", jam(1, 0), 3).is_err());
+}
+
+#[test]
+fn startup_memicu_sekali_per_daemon() {
+    let wf = workflow(NodeKind::TriggerSystemEvent { event: SystemEvent::Startup, threshold: 20 });
+    let dir = tempfile::tempdir().unwrap();
+    let vars = VariableStore::new(dir.path());
+    let mut scheduler = Scheduler::default();
+    let jobs = scheduler.tick(std::slice::from_ref(&wf), jam(0, 0), &vars);
+    assert_eq!(jobs.len(), 1);
+    scheduler.finished(wf.id);
+    // Tick berikutnya (juga setelah workflow diubah) tidak memicu lagi.
+    assert!(scheduler.tick(std::slice::from_ref(&wf), jam(1, 0), &vars).is_empty());
+    let mut diubah = wf.clone();
+    diubah.name = "Nama lain".into();
+    assert!(scheduler.tick(std::slice::from_ref(&diubah), jam(2, 0), &vars).is_empty());
 }

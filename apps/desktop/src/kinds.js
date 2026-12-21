@@ -30,6 +30,13 @@ export const KINDS = {
     desc: "Jalan saat ada permintaan POST masuk (pakai kunci rahasia)",
     blank: () => ({ path: "", secret_var: "" }),
   },
+  TriggerSystemEvent: {
+    title: "Kejadian sistem",
+    group: "trigger",
+    icon: "power",
+    desc: "Jalan saat daemon mulai atau baterai hampir habis",
+    blank: () => ({ event: "startup", threshold: 20 }),
+  },
   RunShellCommand: {
     title: "Jalankan program",
     group: "action",
@@ -150,6 +157,20 @@ export const KINDS = {
     desc: "Mengulang jalur selama kondisi benar (mis. polling status)",
     blank: () => ({ condition: "", max_iterations: 100, interval_secs: 0 }),
   },
+  Telegram: {
+    title: "Telegram",
+    group: "action",
+    icon: "upload",
+    desc: "Mengirim pesan lewat bot Telegram (token dari variable)",
+    blank: () => ({ token_var: "", chat_id: "", text: "{{prev.output}}" }),
+  },
+  Discord: {
+    title: "Discord",
+    group: "action",
+    icon: "sparkle",
+    desc: "Mengirim pesan ke webhook Discord (URL dari variable)",
+    blank: () => ({ webhook_var: "", content: "{{prev.output}}" }),
+  },
   Condition: {
     title: "Kondisi",
     group: "logic",
@@ -269,6 +290,9 @@ export function summary(form) {
   if (form.type === "Notify") return form.title || "";
   if (form.type === "SetVariable") return form.name || "";
   if (form.type === "TryCatch") return "coba, lalu tangani error";
+  if (form.type === "TriggerSystemEvent") return form.event === "battery_low" ? `baterai ≤ ${form.threshold}%` : "saat daemon mulai";
+  if (form.type === "Telegram") return form.chat_id ? `chat ${form.chat_id}` : "";
+  if (form.type === "Discord") return form.webhook_var || "";
   if (form.type === "While") return form.condition ? `selama ${form.condition}` : "";
   if (form.type === "Regex") return form.pattern || "";
   if (form.type === "Log") return form.message || "";

@@ -4,7 +4,7 @@
 //! bisa dites. Loop daemon memanggil [`Scheduler::tick`] berkala, menjalankan
 //! [`Job`] yang dikembalikan, lalu melapor lewat [`Scheduler::finished`].
 
-use crate::model::{NodeKind, Workflow};
+use crate::model::{NodeKind, SystemEvent, Workflow};
 use crate::nodes;
 use crate::variables::VariableStore;
 use chrono::{DateTime, Local};
@@ -32,12 +32,17 @@ struct State {
     seen: Option<Snapshot>,
     pending: Option<Snapshot>,
     warned: bool,
+    /// TriggerSystemEvent baterai: sudah rendah (tidak memicu lagi sampai pulih).
+    low: bool,
+    battery_checked: Option<DateTime<Local>>,
 }
 
 #[derive(Default)]
 pub struct Scheduler {
     states: HashMap<Uuid, State>,
     running: HashSet<Uuid>,
+    /// Workflow Startup yang sudah jalan sejak daemon ini dimulai.
+    startup_fired: HashSet<Uuid>,
 }
 
 impl Scheduler {
@@ -76,6 +81,10 @@ impl Scheduler {
                     check_files(state, path, pattern.as_deref(), vars)
                 }
                 NodeKind::TriggerWebhook { path, .. } => crate::webhook::take(path),
+                NodeKind::TriggerSystemEvent { event, threshold } => match event {
+                    SystemEvent::Startup => self.startup_fired.insert(workflow.id).then(String::new),
+                    SystemEvent::BatteryLow => check_battery(state, *threshold, now),
+                },
                 _ => None,
             };
             if let Some(input) = input {
@@ -105,6 +114,33 @@ impl Scheduler {
 pub fn next_runs(expr: &str, from: DateTime<Local>, count: usize) -> Result<Vec<DateTime<Local>>, String> {
     let cron = Cron::from_str(expr).map_err(|e| e.to_string())?;
     Ok(cron.iter_after(from).take(count).collect())
+}
+
+/// Baterai dicek paling sering tiap 30 detik. Memicu sekali saat turun ke
+/// `threshold` atau lebih rendah tanpa listrik, lalu menunggu sampai pulih.
+fn check_battery(state: &mut State, threshold: u8, now: DateTime<Local>) -> Option<String> {
+    if state.battery_checked.is_some_and(|t| (now - t).num_seconds() < 30) {
+        return None;
+    }
+    state.battery_checked = Some(now);
+    let reading = crate::system::battery();
+    if reading.is_none() {
+        warn_once(state, "perangkat ini tidak punya baterai yang bisa dibaca".to_string());
+    }
+    battery_transition(state, reading, threshold)
+}
+
+fn battery_transition(state: &mut State, reading: Option<(u8, bool)>, threshold: u8) -> Option<String> {
+    let (percent, plugged) = reading?;
+    if plugged || percent > threshold {
+        state.low = false;
+        return None;
+    }
+    if state.low {
+        return None;
+    }
+    state.low = true;
+    Some(percent.to_string())
 }
 
 /// Jadwal yang terlewat saat daemon mati tidak disusulkan.
@@ -173,5 +209,23 @@ fn warn_once(state: &mut State, message: String) {
     if !state.warned {
         eprintln!("peringatan: {message}");
         state.warned = true;
+    }
+}
+
+#[cfg(test)]
+mod battery_tests {
+    use super::*;
+
+    #[test]
+    fn baterai_memicu_sekali_sampai_pulih() {
+        let mut state = State::default();
+        assert_eq!(battery_transition(&mut state, Some((50, false)), 20), None);
+        assert_eq!(battery_transition(&mut state, Some((19, false)), 20).as_deref(), Some("19"));
+        assert_eq!(battery_transition(&mut state, Some((15, false)), 20), None);
+        // Dicas: reset, lalu turun lagi boleh memicu lagi.
+        assert_eq!(battery_transition(&mut state, Some((16, true)), 20), None);
+        assert_eq!(battery_transition(&mut state, Some((18, false)), 20).as_deref(), Some("18"));
+        // Tanpa baterai: tidak memicu.
+        assert_eq!(battery_transition(&mut state, None, 20), None);
     }
 }

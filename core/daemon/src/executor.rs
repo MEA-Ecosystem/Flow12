@@ -125,7 +125,14 @@ impl NodeRunner for DefaultRunner {
             NodeKind::TriggerManual
             | NodeKind::TriggerSchedule { .. }
             | NodeKind::TriggerFileWatch { .. }
-            | NodeKind::TriggerWebhook { .. } => prev_output.to_string(),
+            | NodeKind::TriggerWebhook { .. }
+            | NodeKind::TriggerSystemEvent { .. } => prev_output.to_string(),
+            NodeKind::Telegram { token_var, chat_id, text } => {
+                nodes::telegram(token_var, chat_id, text, prev_output, vars)?
+            }
+            NodeKind::Discord { webhook_var, content } => {
+                nodes::discord(webhook_var, content, prev_output, vars)?
+            }
             NodeKind::Notify { title, message } => nodes::notify(title, message, prev_output, vars)?,
             NodeKind::SetVariable { name, value } => {
                 nodes::set_variable(name, value, prev_output, vars)?

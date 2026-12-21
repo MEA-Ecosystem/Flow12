@@ -278,6 +278,18 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
       label: KINDS[type].title,
     });
 
+  /** Satu workflow hanya punya satu pemicu, jadi memilih pemicu di Library
+   *  mengganti jenis node pemicu yang ada (sambungan keluarnya tetap). */
+  const entryType = nodes.find((n) => n.data.isEntry)?.data.form.type;
+  const setTrigger = (type) => {
+    const entry = nodes.find((n) => n.data.isEntry);
+    if (!entry) return;
+    if (entry.data.form.type !== type) retype(entry.id, type);
+    setNodes((all) => all.map((n) => ({ ...n, selected: n.id === entry.id })));
+    setInspectorOpen(true);
+    bringToFront("inspector");
+  };
+
   const removeNode = (id) => {
     pushHistory();
     setNodes((all) => all.filter((n) => n.id !== id));
@@ -906,11 +918,14 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
               </label>
               {(!q || TRIGGERS.some((k) => KINDS[k].title.toLowerCase().includes(q))) && (
                 <section>
-                  <h3>
-                    Pemicu <em className="soon">segera hadir</em>
-                  </h3>
+                  <h3>Pemicu</h3>
                   {TRIGGERS.filter((k) => !q || KINDS[k].title.toLowerCase().includes(q)).map((k) => (
-                    <button key={k} className="lib-item" disabled title="Menambah pemicu lewat Library belum tersedia. Ganti jenis pemicu lewat Inspector.">
+                    <button
+                      key={k}
+                      className={`lib-item tone-${KINDS[k].group}`}
+                      onClick={() => setTrigger(k)}
+                      title={entryType === k ? "Pemicu yang sedang dipakai" : "Ganti pemicu workflow ini (satu workflow hanya punya satu pemicu)"}
+                    >
                       <span className="chip">
                         <Icon name={KINDS[k].icon} size={17} />
                       </span>

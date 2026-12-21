@@ -485,7 +485,7 @@ fn is_failed(value: &Value) -> bool {
 const GUIDE_OVERVIEW: &str = "\
 Flow12: workflow = rangkaian node. Satu node trigger di awal, lalu node aksi/logika yang disambung. Data tiap node diteruskan ke node berikutnya sebagai teks (`prev`).
 Alat: list_workflows, get_workflow, run_workflow, workflow_history, get_run, set_workflow_enabled, create_workflow, update_workflow, delete_workflow, validate_workflow, duplicate_workflow, run_node, recent_runs, next_runs, stop_run, list_variables, get_guide, get_node_help.
-Jenis node: TriggerManual/TriggerSchedule/TriggerFileWatch/TriggerWebhook (pemicu); RunShellCommand, HttpRequest, Notify, SetVariable, Log, Regex, Template, Archive, Clipboard; ReadFile, WriteFile, AppendFile, ListFiles, MoveFile, CopyFile, DeleteFile, Query (file/data); Condition, Switch, Transform (logika); Delay; ForEach, Parallel, TryCatch, While (banyak jalur).
+Jenis node: TriggerManual/TriggerSchedule/TriggerFileWatch/TriggerWebhook/TriggerSystemEvent (pemicu); RunShellCommand, HttpRequest, Notify, SetVariable, Log, Regex, Template, Archive, Clipboard, Telegram, Discord; ReadFile, WriteFile, AppendFile, ListFiles, MoveFile, CopyFile, DeleteFile, Query (file/data); Condition, Switch, Transform (logika); Delay; ForEach, Parallel, TryCatch, While (banyak jalur).
 Isian tiap jenis: get_node_help(types:[...]), minta beberapa jenis sekaligus (maks. 8). Topik lain di get_guide(topic): buat (contoh dan aturan menulis), template, perilaku, pemicu.
 Aturan: jalankan hanya atas permintaan user. delete_workflow permanen: hanya atas permintaan user. Workflow yang kamu buat/ubah selalu nonaktif dulu: jelaskan isinya ke user, lalu aktifkan dengan set_workflow_enabled kalau user setuju (atau user mengaktifkannya sendiri di Flow12).";
 
@@ -503,7 +503,7 @@ Menulis workflow untuk create_workflow / update_workflow (bentuk yang sama denga
 Aturan:
 - Tiap node punya `key` unik (teks pendek), `label`, dan `type`; isian lain sesuai jenisnya (get_guide topik node).
 - Sambungan ditulis dengan key node tujuan: `next` (alur biasa), `on_true`/`on_false` (Condition), `cases[].next` dan `default` (Switch), `body` (ForEach/TryCatch/While), `on_error` (TryCatch), `branches` (Parallel). Node tanpa `next` mengakhiri alur.
-- Tepat satu trigger (TriggerManual/Schedule/FileWatch/Webhook) dan harus node awal (`entry`, kosong = node pertama).
+- Tepat satu trigger (TriggerManual/Schedule/FileWatch/Webhook/SystemEvent) dan harus node awal (`entry`, kosong = node pertama).
 - Tidak boleh ada alur berputar. Jalur `body`/`on_error` dan `branches` tidak boleh berbagi node dengan jalur lain.
 - Opsi per node: `retries` (0 sampai 10; hati-hati untuk aksi yang tidak aman diulang) dan `timeout_secs` (khusus RunShellCommand).
 - Jangan menulis token atau password di workflow; minta user mendaftarkannya sebagai Secret dan pakai `{{var.NAMA}}`. Lihat nama variable yang ada dengan list_variables (hanya nama; nilainya tidak pernah terlihat). Kalau variable yang kamu butuhkan belum ada, minta user membuatnya di Flow12.
@@ -530,11 +530,12 @@ const GUIDE_TRIGGERS: &str = "\
 Pemicu (hanya berlaku untuk workflow aktif dan daemon menyala; run_workflow tetap bisa dipakai untuk workflow aktif):
 - TriggerManual: hanya berjalan saat dijalankan (tombol Run atau run_workflow).
 - TriggerSchedule {cron_expr}: cron 5 kolom (menit jam tanggal bulan hari), waktu lokal. Jadwal yang terlewat saat daemon mati tidak disusulkan.
+- TriggerSystemEvent {event, threshold?}: event `startup` (sekali per daemon dijalankan) atau `battery_low` (baterai <= threshold%, 1-99, bawaan 20, tidak sedang dicas; memicu sekali sampai pulih; output persen).
 - TriggerWebhook {path, secret_var}: POST ke /hook/<path>?key=<kunci> (butuh akses jarak jauh menyala). Kunci = isi variable `secret_var` (buat rahasia lewat UI; AI hanya tahu namanya). Output: isi permintaan.
 - TriggerFileWatch {path, pattern?}: memantau satu folder (tanpa subfolder); memicu setelah isi stabil, outputnya path yang baru/berubah/dihapus. Pola glob opsional, mis. \"*.jpg\".";
 
 /// (nama jenis node, uraian). Isian mengikuti nama field di file workflow.
-const NODE_GUIDE: [(&str, &str); 30] = [
+const NODE_GUIDE: [(&str, &str); 33] = [
     ("TriggerManual", "TriggerManual: tanpa isian. Dijalankan manual."),
     ("TriggerSchedule", "TriggerSchedule: cron_expr (cron 5 kolom, waktu lokal)."),
     ("TriggerFileWatch", "TriggerFileWatch: path (folder), pattern? (glob). Output: path file yang baru/berubah/dihapus."),
@@ -564,6 +565,9 @@ const NODE_GUIDE: [(&str, &str); 30] = [
     ("Archive", "Archive: mode (zip | unzip), source, dest (path, template boleh). zip: file/folder ke file zip. unzip: zip ke folder. Output: path hasil. Batas 10.000 entri dan 2 GiB; jalur berbahaya ditolak."),
     ("Clipboard", "Clipboard: mode (read | write), text? (hanya write, template boleh). read: output isi clipboard. write: data diteruskan utuh; ditolak jika teks mengandung isi variable rahasia. Butuh sesi desktop (Linux: wl-clipboard/xclip/xsel)."),
     ("While", "While: condition (ekspresi JS true/false atas prev), body (awal jalur), max_iterations? (1-1000, bawaan 100), interval_secs? (0-3600), next. Mengulang body selama kondisi benar; output tiap putaran jadi data putaran berikut. Gagal jika batas putaran terlewati."),
+    ("TriggerSystemEvent", "TriggerSystemEvent: event (startup | battery_low), threshold? (1-99, hanya battery_low, bawaan 20). Output: persen baterai atau kosong."),
+    ("Telegram", "Telegram: token_var (NAMA variable berisi bot token; pakai nama dari list_variables, jangan tulis tokennya), chat_id (boleh {{var.X}}), text (template). Data diteruskan utuh. Pesan yang mengandung isi variable rahasia ditolak."),
+    ("Discord", "Discord: webhook_var (NAMA variable berisi URL webhook Discord; jangan tulis URL-nya), content (template, maks. 2000 karakter). Data diteruskan utuh. @everyone/@here dimatikan."),
     ("Semua node", "Semua node: key, label, type, next?, retries? (0 sampai 10), timeout_secs? (hanya RunShellCommand)."),
 ];
 

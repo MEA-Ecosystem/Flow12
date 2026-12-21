@@ -68,6 +68,31 @@ function Field({ label, hint, children, as: Tag = "label" }) {
   );
 }
 
+/** Pilihan variable global. Hanya nama yang dimuat; nilainya tidak pernah
+ *  disimpan di node (daemon yang membacanya saat berjalan). */
+function VarSelect({ value, onChange, secretOnly = true }) {
+  const [vars, setVars] = useState(null);
+  const load = () => api.list_variables().then(setVars).catch(() => setVars([]));
+  useEffect(() => {
+    load();
+  }, []);
+  const options = (vars ?? []).filter((v) => !secretOnly || v.is_secret);
+  const missing = value && vars !== null && !options.some((v) => v.name === value);
+  return (
+    <select className="mono" value={value ?? ""} onChange={(e) => onChange(e.target.value)} onFocus={load}>
+      <option value="">{vars === null ? "Memuat…" : options.length ? "— pilih variable —" : "Belum ada variable rahasia"}</option>
+      {missing && <option value={value}>{value} (tidak ditemukan)</option>}
+      {options.map((v) => (
+        <option key={v.name} value={v.name}>
+          {v.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+const VAR_HINT = 'Belum ada? Buka kolom bertemplate mana pun, pilih "+ Buat variable baru" (centang rahasia), lalu pilih di sini. Nilainya tidak pernah ditampilkan atau dikirim ke AI.';
+
 const PREV = "Bisa memakai {{prev.output}} untuk output node sebelumnya.";
 const JS = "Variabel: prev (teks) dan json (hasil parse, atau null).";
 
@@ -162,8 +187,8 @@ export default function Inspector({ node, onChange, onRetype, step }) {
               <Field label="Nama jalur" hint="Huruf kecil, angka, - atau _ (maks. 40). Alamat: /hook/nama-jalur?key=KUNCI, metode POST. Output node ini: isi permintaan.">
                 {text("path", { className: "mono", placeholder: "deploy" })}
               </Field>
-              <Field label="Variable berisi kunci" hint="Nama variable (buat sebagai rahasia di menu Variable). Nilainya tidak pernah ditampilkan atau dikirim ke AI. Wajib.">
-                {text("secret_var", { className: "mono", placeholder: "WEBHOOK_KEY" })}
+              <Field label="Variable berisi kunci" hint={"Pilih variable rahasia yang berisi kunci webhook. Wajib. " + VAR_HINT}>
+                <VarSelect value={form.secret_var} onChange={(secret_var) => set({ secret_var })} />
               </Field>
               <p className="note">Butuh akses jarak jauh menyala (server HTTP + tunnel) agar bisa dijangkau dari luar. Permintaan masuk dengan kunci salah ditolak. Maksimal 20 permintaan mengantre per jalur.</p>
             </>
@@ -307,6 +332,47 @@ export default function Inspector({ node, onChange, onRetype, step }) {
               </Field>
               <Field as="div" label="Nilai" hint="Disimpan sebagai plaintext. Ditolak kalau nama itu variable rahasia, atau nilainya mengandung isi rahasia. Data diteruskan apa adanya.">
                 {templated("value", { multiline: true, rows: 3, label: "Nilai" })}
+              </Field>
+            </>
+          )}
+          {form.type === "TriggerSystemEvent" && (
+            <>
+              <Field label="Kejadian">
+                <select value={form.event ?? "startup"} onChange={(e) => set({ event: e.target.value })}>
+                  <option value="startup">Daemon Flow12 mulai</option>
+                  <option value="battery_low">Baterai hampir habis</option>
+                </select>
+              </Field>
+              {form.event === "battery_low" ? (
+                <Field label="Batas baterai (%)" hint="Jalan sekali saat baterai turun ke batas ini tanpa dicas, lalu menunggu sampai baterai pulih. Dicek tiap 30 detik. Output: persen baterai.">
+                  <input type="number" min="1" max="99" value={form.threshold ?? 20}
+                    onChange={(e) => set({ threshold: e.target.value })} />
+                </Field>
+              ) : (
+                <p className="note">Jalan sekali tiap daemon dinyalakan (mis. saat komputer menyala kalau Flow12 jalan otomatis). Mengubah workflow atau menonaktifkan lalu mengaktifkannya tidak memicu ulang.</p>
+              )}
+            </>
+          )}
+          {form.type === "Telegram" && (
+            <>
+              <Field label="Variable bot token" hint={VAR_HINT}>
+                <VarSelect value={form.token_var} onChange={(token_var) => set({ token_var })} />
+              </Field>
+              <Field as="div" label="Chat ID" hint="Angka (atau @channel). Bukan rahasia, boleh memakai {{var.CHAT_ID}}.">
+                {templated("chat_id", { label: "Chat ID", className: "mono", placeholder: "123456789" })}
+              </Field>
+              <Field as="div" label="Pesan" hint="Maks. 4096 karakter. Ditolak kalau mengandung isi variable rahasia. Data masuk diteruskan apa adanya.">
+                {templated("text", { multiline: true, rows: 3, label: "Pesan" })}
+              </Field>
+            </>
+          )}
+          {form.type === "Discord" && (
+            <>
+              <Field label="Variable URL webhook" hint={"URL webhook Discord itu sendiri rahasia, jadi simpan sebagai variable rahasia. " + VAR_HINT}>
+                <VarSelect value={form.webhook_var} onChange={(webhook_var) => set({ webhook_var })} />
+              </Field>
+              <Field as="div" label="Pesan" hint="Maks. 2000 karakter. @everyone dan @here dimatikan. Data masuk diteruskan apa adanya.">
+                {templated("content", { multiline: true, rows: 3, label: "Pesan" })}
               </Field>
             </>
           )}

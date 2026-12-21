@@ -80,6 +80,12 @@ function fromForm(form, links) {
       return { type, body: links.body ?? null, concurrency: clampConcurrency(form.concurrency) };
     case "TryCatch":
       return { type, body: links.body ?? null, on_error: links.on_error ?? null };
+    case "TriggerSystemEvent":
+      return {
+        type,
+        event: form.event,
+        threshold: Math.min(99, Math.max(1, Math.trunc(Number(form.threshold)) || 20)),
+      };
     case "While":
       return {
         type,

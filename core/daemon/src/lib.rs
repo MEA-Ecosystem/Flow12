@@ -27,6 +27,7 @@ pub mod run_log;
 pub mod scheduler;
 pub mod script;
 pub mod storage;
+pub mod system;
 pub mod term;
 pub mod term_ai;
 pub mod transfer;

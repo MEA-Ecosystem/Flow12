@@ -11,6 +11,7 @@ Node yang memulai eksekusi sebuah workflow. Setiap workflow harus diawali dengan
 | **Manual** | Workflow hanya berjalan ketika user menekan tombol "Run" di UI |
 | **Schedule** | Workflow berjalan otomatis sesuai jadwal cron (misal: setiap hari jam 7 pagi) |
 | **File Watch** | Workflow berjalan ketika ada perubahan (file baru/diubah/dihapus) di folder yang dipantau |
+| **Kejadian sistem** | Jalan saat daemon mulai (sekali per daemon dijalankan), atau saat baterai turun ke batas (1-99%, bawaan 20) tanpa dicas; memicu sekali sampai baterai pulih, dicek tiap 30 detik. Output: persen baterai |
 | **Webhook** | Workflow berjalan saat ada `POST /hook/<path>?key=<kunci>` (atau header `X-Flow12-Key`). Kunci diambil dari variable `secret_var` dan wajib; jalur tak dikenal dan kunci salah sama-sama dijawab 401. Output: isi permintaan. Butuh akses jarak jauh menyala |
 
 ## Action Node
@@ -29,6 +30,8 @@ Node yang memulai eksekusi sebuah workflow. Setiap workflow harus diawali dengan
 | **Query (JSON/CSV)** | Mengambil satu nilai dari data JSON atau CSV tanpa menulis expression | Format (json/csv), jalur nilai | Nilai yang ditemukan (string) |
 | **Notify** | Notifikasi desktop (judul dan pesan boleh berisi template) | Judul, pesan | Data masuk diteruskan apa adanya |
 | **Set Variable** | Menulis variable plaintext dari sebuah nilai (template boleh). Menolak variable rahasia dan nilai yang mengandung isi rahasia | Nama, nilai | Data masuk diteruskan apa adanya |
+| **Telegram** | Kirim pesan lewat bot. Bot token dipilih dari variable (nilainya hanya dibaca daemon); chat ID dan pesan boleh template; pesan berisi isi variable rahasia ditolak | Variable token, chat ID, pesan | Data masuk |
+| **Discord** | Kirim pesan ke webhook. URL webhook dipilih dari variable; hanya alamat resmi Discord diterima; @everyone/@here dimatikan | Variable URL, pesan | Data masuk |
 | **Log** | Mencatat pesan (template boleh) di riwayat run; data diteruskan utuh | Pesan | Data masuk |
 | **Archive** | Zip file/folder, atau ekstrak zip. Batas 10.000 entri dan 2 GiB; entri berjalur berbahaya (zip-slip) membatalkan ekstraksi; symlink dilewati | Mode, sumber, tujuan | Path hasil |
 | **Clipboard** | Baca atau tulis clipboard lewat program OS (Linux: wl-clipboard/xclip/xsel). Menulis ditolak kalau teks mengandung isi variable rahasia | Mode, teks | Read: isi clipboard. Write: data masuk |

@@ -125,6 +125,19 @@ impl Workflow {
                         None
                     }
                 }
+                NodeKind::TriggerSystemEvent { event: SystemEvent::BatteryLow, threshold }
+                    if !(1..=99).contains(threshold) =>
+                {
+                    Some("threshold baterai harus 1-99")
+                }
+                NodeKind::Telegram { token_var, chat_id, .. }
+                    if token_var.trim().is_empty() || chat_id.trim().is_empty() =>
+                {
+                    Some("token_var (nama variable bot token) dan chat_id wajib diisi")
+                }
+                NodeKind::Discord { webhook_var, .. } if webhook_var.trim().is_empty() => {
+                    Some("webhook_var (nama variable berisi URL webhook) wajib diisi")
+                }
                 NodeKind::While { condition, max_iterations, interval_secs, .. }
                     if condition.trim().is_empty()
                         || !(1..=1000).contains(max_iterations)
@@ -382,11 +395,37 @@ pub enum NodeKind {
         secret_var: String,
     },
 
+    /// Workflow berjalan saat kejadian sistem: daemon mulai (sekali per
+    /// daemon dijalankan) atau baterai turun ke `threshold`% saat tidak diisi
+    /// daya (sekali sampai baterai pulih). Output: persen baterai, atau kosong.
+    TriggerSystemEvent {
+        event: SystemEvent,
+        /// Hanya untuk `battery_low`: 1 sampai 99 (bawaan 20).
+        #[serde(default = "default_battery_threshold")]
+        threshold: u8,
+    },
+
     // ---- Action ----
     /// Notifikasi desktop. `title` dan `message` boleh berisi template.
     Notify {
         title: String,
         message: String,
+    },
+
+    /// Kirim pesan lewat bot Telegram. `token_var` = NAMA variable berisi
+    /// bot token (nilainya hanya dibaca daemon). `chat_id` dan `text` boleh
+    /// template. Data masuk diteruskan apa adanya.
+    Telegram {
+        token_var: String,
+        chat_id: String,
+        text: String,
+    },
+
+    /// Kirim pesan ke webhook Discord. `webhook_var` = NAMA variable berisi
+    /// URL webhook (URL itu sendiri rahasia). Data masuk diteruskan.
+    Discord {
+        webhook_var: String,
+        content: String,
     },
 
     /// Menulis variable plaintext dari nilai (template boleh). Data masuk
@@ -596,6 +635,9 @@ impl NodeKind {
             NodeKind::TriggerSchedule { .. } => "TriggerSchedule",
             NodeKind::TriggerFileWatch { .. } => "TriggerFileWatch",
             NodeKind::TriggerWebhook { .. } => "TriggerWebhook",
+            NodeKind::TriggerSystemEvent { .. } => "TriggerSystemEvent",
+            NodeKind::Telegram { .. } => "Telegram",
+            NodeKind::Discord { .. } => "Discord",
             NodeKind::Notify { .. } => "Notify",
             NodeKind::SetVariable { .. } => "SetVariable",
             NodeKind::HttpRequest { .. } => "HttpRequest",
@@ -627,6 +669,18 @@ impl NodeKind {
 
 fn default_max_iterations() -> u32 {
     100
+}
+
+fn default_battery_threshold() -> u8 {
+    20
+}
+
+/// Jenis kejadian untuk TriggerSystemEvent.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SystemEvent {
+    Startup,
+    BatteryLow,
 }
 
 /// Cara kerja node Regex.

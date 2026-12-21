@@ -356,3 +356,67 @@ pub fn clipboard(
         }
     }
 }
+
+/// Telegram bot `sendMessage`. Token dibaca dari variable di sisi daemon;
+/// URL (yang memuat token) tidak pernah dicatat, dan error disensor.
+pub fn telegram(token_var: &str, chat_id: &str, text: &str, prev: &str, vars: &VariableStore) -> Result<String, String> {
+    const MAX_CHARS: usize = 4096;
+    let token = vars.resolve(token_var).map_err(|e| format!("variable '{token_var}': {e}"))?;
+    let token = token.trim();
+    // Bentuk bot token: `123456:ABC-def`. Membatasi karakter mencegah token
+    // palsu menyisipkan `/`, `?`, atau `@` ke URL.
+    if token.is_empty()
+        || !token.contains(':')
+        || !token.chars().all(|c| c.is_ascii_alphanumeric() || c == ':' || c == '_' || c == '-')
+    {
+        return Err(format!("isi variable '{token_var}' bukan bot token Telegram yang valid"));
+    }
+    let chat_id = render(chat_id, prev, vars)?;
+    let chat_id = chat_id.trim();
+    if chat_id.is_empty() {
+        return Err("chat_id kosong".to_string());
+    }
+    let text = render(text, prev, vars)?;
+    if vars.redact(&text) != text {
+        return Err("pesan mengandung isi variable rahasia; tidak dikirim".to_string());
+    }
+    if text.trim().is_empty() {
+        return Err("pesan kosong".to_string());
+    }
+    let text: String = text.chars().take(MAX_CHARS).collect();
+    let body = serde_json::json!({ "chat_id": chat_id, "text": text }).to_string();
+    let url = format!("https://api.telegram.org/bot{token}/sendMessage");
+    crate::http::post_json("Telegram", &url, &body).map_err(|e| vars.redact(&e))?;
+    Ok(prev.to_string())
+}
+
+const DISCORD_PREFIXES: [&str; 4] = [
+    "https://discord.com/api/webhooks/",
+    "https://discordapp.com/api/webhooks/",
+    "https://ptb.discord.com/api/webhooks/",
+    "https://canary.discord.com/api/webhooks/",
+];
+
+/// Webhook Discord. Hanya alamat resmi Discord yang diterima, jadi variable
+/// yang salah isi tidak bisa mengarahkan pesan ke server lain. Mention massal
+/// (@everyone, @here, peran) dimatikan karena isi pesan bisa berasal dari luar.
+pub fn discord(webhook_var: &str, content: &str, prev: &str, vars: &VariableStore) -> Result<String, String> {
+    const MAX_CHARS: usize = 2000;
+    let url = vars.resolve(webhook_var).map_err(|e| format!("variable '{webhook_var}': {e}"))?;
+    let url = url.trim();
+    let valid_chars = url.chars().all(|c| c.is_ascii_alphanumeric() || "/:._-?=&".contains(c));
+    if !valid_chars || !DISCORD_PREFIXES.iter().any(|p| url.starts_with(p)) {
+        return Err(format!("isi variable '{webhook_var}' bukan URL webhook Discord yang valid"));
+    }
+    let content = render(content, prev, vars)?;
+    if vars.redact(&content) != content {
+        return Err("pesan mengandung isi variable rahasia; tidak dikirim".to_string());
+    }
+    if content.trim().is_empty() {
+        return Err("pesan kosong".to_string());
+    }
+    let content: String = content.chars().take(MAX_CHARS).collect();
+    let body = serde_json::json!({ "content": content, "allowed_mentions": { "parse": [] } }).to_string();
+    crate::http::post_json("Discord", url, &body).map_err(|e| vars.redact(&e))?;
+    Ok(prev.to_string())
+}

@@ -113,7 +113,7 @@ pub fn to_spec(workflow: &Workflow) -> Value {
 }
 
 fn is_trigger(kind: &NodeKind) -> bool {
-    matches!(kind, NodeKind::TriggerManual | NodeKind::TriggerSchedule { .. } | NodeKind::TriggerFileWatch { .. } | NodeKind::TriggerWebhook { .. })
+    matches!(kind, NodeKind::TriggerManual | NodeKind::TriggerSchedule { .. } | NodeKind::TriggerFileWatch { .. } | NodeKind::TriggerWebhook { .. } | NodeKind::TriggerSystemEvent { .. })
 }
 
 /// Membangun workflow dari bentuk sederhana. `base`: workflow yang diganti isinya
@@ -194,7 +194,7 @@ pub fn from_spec(spec: &Value, base: Option<&Workflow>) -> Result<(Workflow, Vec
     let entry_key = spec["entry"].as_str().or_else(|| list[0]["key"].as_str()).unwrap_or_default();
     let entry = ids.get(entry_key).cloned().ok_or_else(|| format!("'entry' menunjuk key '{entry_key}' yang tidak ada"))?;
     if !is_trigger(&nodes[&entry].kind) {
-        return Err("node awal (entry) harus trigger: TriggerManual, TriggerSchedule, TriggerFileWatch, atau TriggerWebhook".into());
+        return Err("node awal (entry) harus trigger: TriggerManual, TriggerSchedule, TriggerFileWatch, TriggerWebhook, atau TriggerSystemEvent".into());
     }
     if nodes.values().filter(|n| is_trigger(&n.kind)).count() != 1 {
         return Err("workflow harus punya tepat satu node trigger".into());

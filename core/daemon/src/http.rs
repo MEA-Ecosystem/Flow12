@@ -10,6 +10,37 @@ use ureq::Agent;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
+/// POST JSON tanpa merender template, untuk node Telegram/Discord yang
+/// teksnya sudah final (supaya `{{var.X}}` di dalam data tidak diperluas lagi).
+/// Pesan error memuat `label` dan balasan server, tidak memuat URL (URL
+/// berisi token). Output = body respons (boleh kosong).
+pub fn post_json(label: &str, url: &str, json: &str) -> Result<String, String> {
+    let agent: Agent = Agent::config_builder()
+        .timeout_global(Some(TIMEOUT))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let request = Request::builder()
+        .method("POST")
+        .uri(url)
+        .header("Content-Type", "application/json")
+        .body(json.to_string())
+        .map_err(|_| format!("{label} gagal: URL tidak valid"))?;
+    let mut response = agent
+        .run(request)
+        .map_err(|e| format!("{label} gagal: {e}"))?;
+    let status = response.status();
+    let text = response
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| format!("{label} gagal: {e}"))?;
+    if !status.is_success() {
+        let detail: String = text.chars().take(300).collect();
+        return Err(format!("{label} gagal: status {status}: {detail}"));
+    }
+    Ok(text)
+}
+
 /// Output = body respons. Status di luar 2xx dianggap gagal.
 /// `{{prev.output}}` dan `{{var.NAMA}}` berlaku di URL, nilai header, dan
 /// body — jadi header seperti `Authorization: Bearer {{var.API_KEY}}` bisa
