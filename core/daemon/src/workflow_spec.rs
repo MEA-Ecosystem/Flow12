@@ -25,7 +25,7 @@ const FOREACH_BODY_LINK: &str = "body";
 
 /// Mengganti setiap acuan node di `fields` lewat `f` (ID ke key, atau sebaliknya).
 fn map_links(fields: &mut Map<String, Value>, f: &mut dyn FnMut(&str) -> Result<String, String>) -> Result<(), String> {
-    let is_foreach = matches!(fields.get("type").and_then(Value::as_str), Some("ForEach" | "TryCatch"));
+    let is_foreach = matches!(fields.get("type").and_then(Value::as_str), Some("ForEach" | "TryCatch" | "While"));
     let names = SINGLE_LINKS.into_iter().chain(is_foreach.then_some(FOREACH_BODY_LINK));
     for name in names {
         if let Some(Value::String(target)) = fields.get(name) {

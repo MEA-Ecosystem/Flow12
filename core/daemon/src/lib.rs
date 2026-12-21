@@ -5,7 +5,9 @@
 //! dengan UI (`apps/desktop`) lewat IPC lokal.
 
 pub mod alert;
+pub mod archive;
 pub mod auth;
+pub mod clipboard;
 pub mod cloudflared;
 pub mod daemon;
 pub mod executor;

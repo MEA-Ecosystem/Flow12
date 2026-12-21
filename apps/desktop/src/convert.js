@@ -32,6 +32,10 @@ function toForm(kind) {
       return { type, expression: rest.expression, casesText: (rest.cases || []).map((c) => c.value).join("\n") };
     case "ForEach":
       return { type, concurrency: rest.concurrency ?? 1 };
+    case "While":
+      return { type, condition: rest.condition ?? "", max_iterations: rest.max_iterations ?? 100, interval_secs: rest.interval_secs ?? 0 };
+    case "Regex":
+      return { type, mode: rest.mode ?? "find", pattern: rest.pattern ?? "", replacement: rest.replacement ?? "", group: rest.group ?? 0, input: rest.input ?? "" };
     case "Parallel":
       return { type, count: Math.max(2, (rest.branches || []).length) };
     default:
@@ -76,6 +80,23 @@ function fromForm(form, links) {
       return { type, body: links.body ?? null, concurrency: clampConcurrency(form.concurrency) };
     case "TryCatch":
       return { type, body: links.body ?? null, on_error: links.on_error ?? null };
+    case "While":
+      return {
+        type,
+        condition: form.condition,
+        body: links.body ?? null,
+        max_iterations: Math.min(1000, Math.max(1, Math.trunc(Number(form.max_iterations)) || 100)),
+        interval_secs: Math.min(3600, Math.max(0, Math.trunc(Number(form.interval_secs)) || 0)),
+      };
+    case "Regex":
+      return {
+        type,
+        mode: form.mode,
+        pattern: form.pattern,
+        replacement: form.replacement ?? "",
+        group: Math.min(255, Math.max(0, Math.trunc(Number(form.group)) || 0)),
+        input: form.input ? form.input : null,
+      };
     case "Parallel":
       return {
         type,
@@ -121,6 +142,8 @@ export function toFlow(workflow) {
       (k.cases || []).forEach((c, i) => link(c.next, `c${i}`));
       link(k.default, "default");
     } else if (k.type === "ForEach") {
+      link(k.body, "body");
+    } else if (k.type === "While") {
       link(k.body, "body");
     } else if (k.type === "TryCatch") {
       link(k.body, "body");
@@ -200,7 +223,7 @@ export function findSharedBranch(nodes, edges) {
   };
   for (const node of nodes) {
     const type = node.data.form.type;
-    if (type !== "ForEach" && type !== "Parallel" && type !== "TryCatch") continue;
+    if (type !== "ForEach" && type !== "Parallel" && type !== "TryCatch" && type !== "While") continue;
     const own = out.get(node.id) || [];
     const claimed = new Set();
     for (const edge of own.filter((e) => e.sourceHandle === "out")) {

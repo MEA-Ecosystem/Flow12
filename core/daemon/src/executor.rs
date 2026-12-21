@@ -22,6 +22,8 @@ use uuid::Uuid;
 
 /// Batas lama satu node Delay.
 const MAX_DELAY_SECS: u64 = 3600;
+const MAX_WHILE_ITERATIONS: u32 = 1000;
+const MAX_LOG_CHARS: usize = 2000;
 /// Batas item yang diproses satu node ForEach.
 const MAX_ITEMS: usize = 10_000;
 /// Batas item yang diproses bersamaan oleh satu node ForEach.
@@ -77,6 +79,12 @@ pub trait NodeRunner: Sync {
     fn redact(&self, text: &str) -> String {
         text.to_string()
     }
+
+    /// Mengisi template (`{{prev.output}}`, `{{var.X}}`). Dipakai node Log
+    /// yang dijalankan engine; runner tes cukup mengembalikan teks apa adanya.
+    fn render(&self, template: &str, _prev_output: &str) -> Result<String, String> {
+        Ok(template.to_string())
+    }
 }
 
 /// Runner bawaan.
@@ -102,6 +110,10 @@ impl DefaultRunner {
 impl NodeRunner for DefaultRunner {
     fn redact(&self, text: &str) -> String {
         self.vars.redact(text)
+    }
+
+    fn render(&self, template: &str, prev_output: &str) -> Result<String, String> {
+        render(template, prev_output, &self.vars)
     }
 
     fn run(&self, node: &Node, prev_output: &str) -> Result<Outcome, String> {
@@ -195,8 +207,30 @@ impl NodeRunner for DefaultRunner {
                 };
                 prev_output.to_string()
             }
+            // Untuk run_node: tampilkan pesannya. Di run biasa engine yang mencatat
+            // pesan dan meneruskan datanya.
+            NodeKind::Log { message } => render(message, prev_output, vars)?,
+            NodeKind::Template { template } => render(template, prev_output, vars)?,
+            NodeKind::Regex { mode, pattern, replacement, group, input } => nodes::regex_node(
+                *mode,
+                pattern,
+                replacement,
+                *group,
+                input.as_deref(),
+                prev_output,
+                vars,
+            )?,
+            NodeKind::Archive { mode, source, dest } => {
+                nodes::archive(*mode, source, dest, prev_output, vars)?
+            }
+            NodeKind::Clipboard { mode, text } => {
+                nodes::clipboard(*mode, text, prev_output, vars)?
+            }
             // Dijalankan langsung oleh engine (butuh menjalankan jalur anak).
-            NodeKind::ForEach { .. } | NodeKind::Parallel { .. } | NodeKind::TryCatch { .. } => {
+            NodeKind::ForEach { .. }
+            | NodeKind::Parallel { .. }
+            | NodeKind::TryCatch { .. }
+            | NodeKind::While { .. } => {
                 return Err("node ini dijalankan langsung oleh engine".to_string());
             }
         };
@@ -449,7 +483,24 @@ impl Engine<'_> {
             let shown = &shown;
 
             self.emit(RunEvent::StepStarted { node: shown });
+            // Catatan khusus node Log: tampil di riwayat, data tidak berubah.
+            let mut note: Option<String> = None;
             let result = match &node.kind {
+                NodeKind::Log { message } => {
+                    self.runner.render(message, &prev_output).map(|text| {
+                        note = Some(text.chars().take(MAX_LOG_CHARS).collect());
+                        Outcome {
+                            output: prev_output.clone(),
+                            next: node.next.clone(),
+                        }
+                    })
+                }
+                NodeKind::While { condition, body, max_iterations, interval_secs } => self
+                    .run_while(condition, body.as_ref(), *max_iterations, *interval_secs, &prev_output, tag)
+                    .map(|output| Outcome {
+                        output,
+                        next: node.next.clone(),
+                    }),
                 NodeKind::ForEach { body, concurrency } => {
                     self.run_foreach(body.as_ref(), *concurrency, &prev_output, tag)
                         .map(|output| Outcome {
@@ -482,7 +533,7 @@ impl Engine<'_> {
                 Ok(outcome) => {
                     current = outcome.next;
                     prev_output = outcome.output.clone();
-                    (Status::Success, outcome.output)
+                    (Status::Success, note.take().unwrap_or(outcome.output))
                 }
                 Err(message) => {
                     current = None;
@@ -583,6 +634,46 @@ impl Engine<'_> {
             outputs.extend(slots.into_iter().flatten().filter_map(Result::ok));
         }
         Ok(to_json_array(outputs))
+    }
+
+    /// While: ulangi `body` selama kondisi benar. Data tiap putaran = output
+    /// akhir putaran sebelumnya. Melewati batas putaran dianggap gagal, supaya
+    /// polling yang tak pernah selesai tidak diam-diam dianggap sukses.
+    fn run_while(
+        &self,
+        condition: &str,
+        body: Option<&NodeId>,
+        max_iterations: u32,
+        interval_secs: u64,
+        input: &str,
+        tag: Option<&str>,
+    ) -> Result<String, String> {
+        let Some(body) = body else {
+            return Err("jalur isi belum disambungkan ke node mana pun".to_string());
+        };
+        let max = max_iterations.clamp(1, MAX_WHILE_ITERATIONS) as usize;
+        let mut data = input.to_string();
+        for i in 0..max {
+            if self.stop.load(Ordering::SeqCst) {
+                return Err("eksekusi dihentikan".to_string());
+            }
+            if !script::condition(condition, &data)? {
+                return Ok(data);
+            }
+            data = self
+                .run_chain(body, &data, Some(&item_tag(tag, i)))
+                .map_err(|()| format!("putaran {} gagal", i + 1))?;
+            for _ in 0..interval_secs.min(MAX_DELAY_SECS) {
+                if self.stop.load(Ordering::SeqCst) {
+                    return Err("eksekusi dihentikan".to_string());
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        }
+        if !script::condition(condition, &data)? {
+            return Ok(data);
+        }
+        Err(format!("kondisi masih benar setelah {max} putaran"))
     }
 
     /// TryCatch: jalankan `body`; kalau gagal, jalankan `on_error` dengan
@@ -1105,5 +1196,69 @@ mod tests {
         wf.nodes.get_mut("tc").unwrap().kind = NodeKind::TryCatch { body: None, on_error: None };
         let run = execute_with(&wf, &FakeRunner, "a").unwrap();
         assert_eq!(run.status, Status::Failed);
+    }
+
+    fn while_wf(kondisi: &str, maks: u32, label_isi: &str) -> Workflow {
+        graf(
+            "t",
+            vec![
+                simpul("t", "t", NodeKind::TriggerManual, Some("w")),
+                simpul(
+                    "w",
+                    "w",
+                    NodeKind::While {
+                        condition: kondisi.into(),
+                        body: Some("b".into()),
+                        max_iterations: maks,
+                        interval_secs: 0,
+                    },
+                    Some("akhir"),
+                ),
+                simpul("b", label_isi, NodeKind::TriggerManual, None),
+                simpul("akhir", "akhir", NodeKind::TriggerManual, None),
+            ],
+        )
+    }
+
+    #[test]
+    fn while_mengulang_sampai_kondisi_salah_dan_meneruskan_data() {
+        let run = execute_with(&while_wf("prev.length < 6", 10, "x"), &FakeRunner, "a").unwrap();
+        assert_eq!(run.status, Status::Success);
+        // a -> a>t -> a>t>x -> a>t>x>x (7 karakter, berhenti) -> akhir
+        assert_eq!(run.steps.last().unwrap().output, "a>t>x>x>akhir");
+    }
+
+    #[test]
+    fn while_tanpa_putaran_kalau_kondisi_langsung_salah() {
+        let run = execute_with(&while_wf("false", 10, "x"), &FakeRunner, "a").unwrap();
+        assert_eq!(run.steps.last().unwrap().output, "a>t>akhir");
+    }
+
+    #[test]
+    fn while_melewati_batas_putaran_gagal() {
+        let run = execute_with(&while_wf("true", 3, "x"), &FakeRunner, "a").unwrap();
+        assert_eq!(run.status, Status::Failed);
+        assert_eq!(run.steps.iter().filter(|s| s.label.starts_with('x')).count(), 3);
+    }
+
+    #[test]
+    fn while_putaran_gagal_menggagalkan_dan_bisa_ditangkap_trycatch() {
+        let run = execute_with(&while_wf("true", 5, "gagal"), &FakeRunner, "a").unwrap();
+        assert_eq!(run.status, Status::Failed);
+    }
+
+    #[test]
+    fn log_mencatat_pesan_tanpa_mengubah_data() {
+        let wf = graf(
+            "t",
+            vec![
+                simpul("t", "t", NodeKind::TriggerManual, Some("l")),
+                simpul("l", "l", NodeKind::Log { message: "halo log".into() }, Some("akhir")),
+                simpul("akhir", "akhir", NodeKind::TriggerManual, None),
+            ],
+        );
+        let run = execute_with(&wf, &FakeRunner, "a").unwrap();
+        assert_eq!(run.steps[1].output, "halo log");
+        assert_eq!(run.steps[2].output, "a>t>akhir");
     }
 }

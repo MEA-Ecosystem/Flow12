@@ -29,6 +29,9 @@ Node yang memulai eksekusi sebuah workflow. Setiap workflow harus diawali dengan
 | **Query (JSON/CSV)** | Mengambil satu nilai dari data JSON atau CSV tanpa menulis expression | Format (json/csv), jalur nilai | Nilai yang ditemukan (string) |
 | **Notify** | Notifikasi desktop (judul dan pesan boleh berisi template) | Judul, pesan | Data masuk diteruskan apa adanya |
 | **Set Variable** | Menulis variable plaintext dari sebuah nilai (template boleh). Menolak variable rahasia dan nilai yang mengandung isi rahasia | Nama, nilai | Data masuk diteruskan apa adanya |
+| **Log** | Mencatat pesan (template boleh) di riwayat run; data diteruskan utuh | Pesan | Data masuk |
+| **Archive** | Zip file/folder, atau ekstrak zip. Batas 10.000 entri dan 2 GiB; entri berjalur berbahaya (zip-slip) membatalkan ekstraksi; symlink dilewati | Mode, sumber, tujuan | Path hasil |
+| **Clipboard** | Baca atau tulis clipboard lewat program OS (Linux: wl-clipboard/xclip/xsel). Menulis ditolak kalau teks mengandung isi variable rahasia | Mode, teks | Read: isi clipboard. Write: data masuk |
 
 ## Logic Node
 
@@ -39,6 +42,9 @@ Node yang memulai eksekusi sebuah workflow. Setiap workflow harus diawali dengan
 | **Pilih jalur (Switch)** | Bercabang ke banyak jalur: hasil ekspresi dicocokkan dengan daftar nilai, tiap nilai punya jalur sendiri, ditambah jalur "lainnya" |
 | **Tunggu (Delay)** | Berhenti beberapa detik (0 sampai 3600), lalu meneruskan data apa adanya |
 | **Ulangi tiap item (ForEach)** | Menjalankan satu jalur untuk setiap item data, satu per satu atau beberapa sekaligus (thread terpisah) |
+| **Regex** | Mode `find` (cocokan pertama), `all` (array JSON), `replace` (`$1` untuk grup), `test` ("true"/"false"). Mesin linear, tanpa risiko ReDoS. Isian: pola, mode, grup, teks sumber. Output: hasil teks. |
+| **Template** | Menyusun teks dari `{{prev.output}}` dan `{{var.NAMA}}` tanpa skrip. Output: teks hasil. |
+| **Ulangi selama (While)** | Mengulang jalur `body` selama kondisi JS benar; output tiap putaran jadi data putaran berikut. Gagal kalau melewati `max_iterations` (1-1000, bawaan 100). `interval_secs` 0-3600. Output: data akhir. |
 | **Coba & tangani error (TryCatch)** | Menjalankan jalur `body`; kalau gagal, jalur `on_error` jalan dengan pesan error sebagai data, lalu alur lanjut dan eksekusi tetap berhasil. Tanpa `on_error`, error diabaikan |
 | **Jalankan bersamaan (Parallel)** | Menjalankan beberapa jalur sekaligus (thread terpisah), menunggu semuanya selesai, lalu menggabungkan hasilnya |
 

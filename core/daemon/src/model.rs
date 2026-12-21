@@ -125,6 +125,25 @@ impl Workflow {
                         None
                     }
                 }
+                NodeKind::While { condition, max_iterations, interval_secs, .. }
+                    if condition.trim().is_empty()
+                        || !(1..=1000).contains(max_iterations)
+                        || *interval_secs > 3600 =>
+                {
+                    Some("While: kondisi wajib diisi, max_iterations 1-1000, interval_secs 0-3600")
+                }
+                NodeKind::Regex { pattern, .. }
+                    if pattern.is_empty()
+                        || pattern.len() > 2000
+                        || regex::RegexBuilder::new(pattern).size_limit(1 << 20).build().is_err() =>
+                {
+                    Some("pola regex kosong, terlalu panjang (maks. 2000), atau tidak valid")
+                }
+                NodeKind::Archive { source, dest, .. }
+                    if source.trim().is_empty() || dest.trim().is_empty() =>
+                {
+                    Some("source dan dest wajib diisi")
+                }
                 NodeKind::SetVariable { name, .. }
                     if name.is_empty()
                         || !name.chars().enumerate().all(|(i, c)| {
@@ -296,6 +315,7 @@ impl Node {
                 ids.extend(body.iter().cloned());
                 ids.extend(on_error.iter().cloned());
             }
+            NodeKind::While { body, .. } => ids.extend(body.iter().cloned()),
             _ => {}
         }
         ids
@@ -310,6 +330,7 @@ impl Node {
             NodeKind::TryCatch { body, on_error } => {
                 body.iter().chain(on_error.iter()).cloned().collect()
             }
+            NodeKind::While { body, .. } => body.iter().cloned().collect(),
             _ => Vec::new(),
         }
     }
@@ -489,6 +510,61 @@ pub enum NodeKind {
         branches: Vec<NodeId>,
     },
 
+    /// Mencatat pesan (template boleh) ke riwayat run untuk debug. Data masuk
+    /// diteruskan apa adanya; isi rahasia disensor di catatan.
+    Log {
+        message: String,
+    },
+
+    /// Mengubah teks dengan regex (crate `regex`, waktu linear, tanpa
+    /// backtracking). `input` kosong = pakai data masuk.
+    Regex {
+        #[serde(default)]
+        mode: RegexMode,
+        pattern: String,
+        /// Hanya untuk `replace`; `$1` mengacu ke grup.
+        #[serde(default)]
+        replacement: String,
+        /// Nomor grup yang diambil untuk `find` dan `all` (0 = seluruh cocokan).
+        #[serde(default)]
+        group: u8,
+        #[serde(default)]
+        input: Option<String>,
+    },
+
+    /// Menyusun teks dari template (`{{prev.output}}`, `{{var.NAMA}}`).
+    Template {
+        template: String,
+    },
+
+    /// Zip atau ekstrak zip. Output: path hasil.
+    Archive {
+        mode: ArchiveMode,
+        source: String,
+        dest: String,
+    },
+
+    /// Baca atau tulis clipboard sistem lewat program bawaan OS.
+    Clipboard {
+        mode: ClipboardMode,
+        /// Hanya untuk `write` (template boleh).
+        #[serde(default)]
+        text: String,
+    },
+
+    /// Mengulang jalur `body` selama `condition` benar (diuji dengan data
+    /// saat ini, dimulai dari data masuk). Output tiap putaran jadi data
+    /// putaran berikutnya. Gagal kalau melewati `max_iterations`.
+    While {
+        condition: String,
+        body: Option<NodeId>,
+        #[serde(default = "default_max_iterations")]
+        max_iterations: u32,
+        /// Jeda antarputaran, detik.
+        #[serde(default)]
+        interval_secs: u64,
+    },
+
     /// Menjalankan jalur `body`. Kalau ada node di dalamnya gagal, jalur
     /// `on_error` dijalankan dengan pesan error sebagai data masuk, lalu alur
     /// lanjut lewat `next` (error dianggap sudah ditangani). Tanpa `on_error`,
@@ -539,8 +615,47 @@ impl NodeKind {
             NodeKind::ForEach { .. } => "ForEach",
             NodeKind::Parallel { .. } => "Parallel",
             NodeKind::TryCatch { .. } => "TryCatch",
+            NodeKind::Log { .. } => "Log",
+            NodeKind::Regex { .. } => "Regex",
+            NodeKind::Template { .. } => "Template",
+            NodeKind::Archive { .. } => "Archive",
+            NodeKind::Clipboard { .. } => "Clipboard",
+            NodeKind::While { .. } => "While",
         }
     }
+}
+
+fn default_max_iterations() -> u32 {
+    100
+}
+
+/// Cara kerja node Regex.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RegexMode {
+    /// Cocokan pertama (kosong kalau tidak ada).
+    #[default]
+    Find,
+    /// Semua cocokan sebagai array JSON.
+    All,
+    /// Ganti semua cocokan dengan `replacement`.
+    Replace,
+    /// "true" atau "false".
+    Test,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ArchiveMode {
+    Zip,
+    Unzip,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ClipboardMode {
+    Read,
+    Write,
 }
 
 /// Format data yang dibaca node Query.

@@ -108,6 +108,48 @@ export const KINDS = {
     desc: "Menulis nilai ke variable plaintext untuk dipakai lagi",
     blank: () => ({ name: "", value: "{{prev.output}}" }),
   },
+  Log: {
+    title: "Catat",
+    group: "action",
+    icon: "list",
+    desc: "Menulis pesan ke riwayat run untuk debug, data tidak berubah",
+    blank: () => ({ message: "{{prev.output}}" }),
+  },
+  Regex: {
+    title: "Regex",
+    group: "logic",
+    icon: "search",
+    desc: "Cari, ambil, atau ganti teks dengan pola regex",
+    blank: () => ({ mode: "find", pattern: "", replacement: "", group: 0, input: "" }),
+  },
+  Template: {
+    title: "Susun teks",
+    group: "logic",
+    icon: "pencil",
+    desc: "Menyusun teks dari template dan variable tanpa skrip",
+    blank: () => ({ template: "{{prev.output}}" }),
+  },
+  Archive: {
+    title: "Zip / Ekstrak",
+    group: "action",
+    icon: "download",
+    desc: "Mengompres file atau folder ke zip, atau mengekstrak zip",
+    blank: () => ({ mode: "zip", source: "", dest: "" }),
+  },
+  Clipboard: {
+    title: "Clipboard",
+    group: "action",
+    icon: "copy",
+    desc: "Membaca atau menulis clipboard sistem",
+    blank: () => ({ mode: "read", text: "{{prev.output}}" }),
+  },
+  While: {
+    title: "Ulangi selama",
+    group: "logic",
+    icon: "restore",
+    desc: "Mengulang jalur selama kondisi benar (mis. polling status)",
+    blank: () => ({ condition: "", max_iterations: 100, interval_secs: 0 }),
+  },
   Condition: {
     title: "Kondisi",
     group: "logic",
@@ -197,6 +239,11 @@ export function outputsOf(form) {
         { id: "body", label: "isi" },
         { id: "out", label: "lanjut" },
       ];
+    case "While":
+      return [
+        { id: "body", label: "isi" },
+        { id: "out", label: "lanjut" },
+      ];
     case "TryCatch":
       return [
         { id: "body", label: "coba" },
@@ -222,6 +269,11 @@ export function summary(form) {
   if (form.type === "Notify") return form.title || "";
   if (form.type === "SetVariable") return form.name || "";
   if (form.type === "TryCatch") return "coba, lalu tangani error";
+  if (form.type === "While") return form.condition ? `selama ${form.condition}` : "";
+  if (form.type === "Regex") return form.pattern || "";
+  if (form.type === "Log") return form.message || "";
+  if (form.type === "Archive") return form.mode === "unzip" ? "ekstrak zip" : "buat zip";
+  if (form.type === "Clipboard") return form.mode === "write" ? "tulis" : "baca";
   const text =
     form.cron_expr ||
     form.command ||

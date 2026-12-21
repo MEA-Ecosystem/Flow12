@@ -119,7 +119,7 @@ export default function Inspector({ node, onChange, onRetype, step }) {
           <Field label="Nama node">
             <input value={node.data.label} onChange={(e) => onChange({ label: e.target.value })} />
           </Field>
-          {!node.data.isEntry && form.type !== "ForEach" && form.type !== "Parallel" && form.type !== "TryCatch" && (
+          {!node.data.isEntry && form.type !== "ForEach" && form.type !== "Parallel" && form.type !== "TryCatch" && form.type !== "While" && (
             <Field label="Coba ulang kalau gagal" hint="0 sampai 10 kali, jedanya makin lama.">
               <input type="number" min="0" max="10" value={node.data.run?.retries ?? 0}
                 onChange={(e) => onChange({ run: { ...node.data.run, retries: Math.min(10, Math.max(0, Number(e.target.value) || 0)) } })} />
@@ -308,6 +308,94 @@ export default function Inspector({ node, onChange, onRetype, step }) {
               <Field as="div" label="Nilai" hint="Disimpan sebagai plaintext. Ditolak kalau nama itu variable rahasia, atau nilainya mengandung isi rahasia. Data diteruskan apa adanya.">
                 {templated("value", { multiline: true, rows: 3, label: "Nilai" })}
               </Field>
+            </>
+          )}
+          {form.type === "Log" && (
+            <Field as="div" label="Pesan" hint="Muncul di riwayat run. Data node sebelumnya diteruskan apa adanya; isi variable rahasia disensor.">
+              {templated("message", { multiline: true, rows: 2, label: "Pesan" })}
+            </Field>
+          )}
+          {form.type === "Template" && (
+            <Field as="div" label="Template" hint="Bisa memakai {{prev.output}} dan {{var.NAMA}}. Hasilnya jadi data untuk node berikutnya.">
+              {templated("template", { multiline: true, rows: 4, label: "Template" })}
+            </Field>
+          )}
+          {form.type === "Regex" && (
+            <>
+              <Field label="Mode">
+                <select value={form.mode ?? "find"} onChange={(e) => set({ mode: e.target.value })}>
+                  <option value="find">Ambil cocokan pertama</option>
+                  <option value="all">Ambil semua (array JSON)</option>
+                  <option value="replace">Ganti</option>
+                  <option value="test">Uji (true/false)</option>
+                </select>
+              </Field>
+              <Field label="Pola" hint="Sintaks regex Rust (waktu linear, aman dari pola yang menggantung).">
+                {text("pattern", { className: "mono", placeholder: "id: (\\d+)" })}
+              </Field>
+              {form.mode === "replace" ? (
+                <Field label="Pengganti" hint="$1, $2 untuk isi grup.">
+                  {text("replacement", { className: "mono" })}
+                </Field>
+              ) : form.mode === "test" ? null : (
+                <Field label="Grup yang diambil" hint="0 = seluruh cocokan, 1 = grup pertama dan seterusnya.">
+                  <input type="number" min="0" max="255" value={form.group ?? 0}
+                    onChange={(e) => set({ group: e.target.value })} />
+                </Field>
+              )}
+              <Field as="div" label="Teks sumber" hint="Kosongkan untuk memakai data dari node sebelumnya.">
+                {templated("input", { label: "Teks sumber", className: "mono", placeholder: "{{prev.output}}" })}
+              </Field>
+            </>
+          )}
+          {form.type === "Archive" && (
+            <>
+              <Field label="Mode">
+                <select value={form.mode ?? "zip"} onChange={(e) => set({ mode: e.target.value })}>
+                  <option value="zip">Buat zip</option>
+                  <option value="unzip">Ekstrak zip</option>
+                </select>
+              </Field>
+              <Field as="div" label={form.mode === "unzip" ? "File zip" : "File atau folder sumber"}>
+                {templated("source", { label: "Sumber", className: "mono", placeholder: "~/Documents/data" })}
+              </Field>
+              <Field as="div" label={form.mode === "unzip" ? "Folder tujuan" : "File zip hasil"} hint="Output node ini: path hasil. Batas 10.000 entri dan 2 GiB; entri yang mencoba keluar dari folder tujuan membatalkan ekstraksi.">
+                {templated("dest", { label: "Tujuan", className: "mono", placeholder: form.mode === "unzip" ? "~/Documents/hasil" : "~/Backups/data.zip" })}
+              </Field>
+            </>
+          )}
+          {form.type === "Clipboard" && (
+            <>
+              <Field label="Mode">
+                <select value={form.mode ?? "read"} onChange={(e) => set({ mode: e.target.value })}>
+                  <option value="read">Baca clipboard</option>
+                  <option value="write">Tulis ke clipboard</option>
+                </select>
+              </Field>
+              {form.mode === "write" && (
+                <Field as="div" label="Teks" hint="Ditolak kalau mengandung isi variable rahasia. Data masuk diteruskan apa adanya.">
+                  {templated("text", { multiline: true, rows: 3, label: "Teks" })}
+                </Field>
+              )}
+              <p className="note">Linux memakai wl-clipboard, xclip, atau xsel (salah satu harus terpasang) dan butuh sesi desktop yang aktif.</p>
+            </>
+          )}
+          {form.type === "While" && (
+            <>
+              <Field label="Ulangi selama" hint="Ekspresi JavaScript true/false atas prev (dan json). Contoh: json.status !== &quot;selesai&quot;">
+                {text("condition", { className: "mono", placeholder: "prev !== 'siap'" })}
+              </Field>
+              <Field label="Batas putaran" hint="1 sampai 1000. Kalau kondisi masih benar setelah batas ini, node gagal (bisa dibungkus Coba & tangani error).">
+                <input type="number" min="1" max="1000" value={form.max_iterations ?? 100}
+                  onChange={(e) => set({ max_iterations: e.target.value })} />
+              </Field>
+              <Field label="Jeda antarputaran (detik)" hint="0 sampai 3600.">
+                <input type="number" min="0" max="3600" value={form.interval_secs ?? 0}
+                  onChange={(e) => set({ interval_secs: e.target.value })} />
+              </Field>
+              <p className="note">
+                Sambungkan jalur <strong>isi</strong> ke node yang diulang. Output akhir tiap putaran jadi data putaran berikutnya, dan hasil akhirnya diteruskan lewat <strong>lanjut</strong>. Node di jalur isi tidak boleh dipakai bersama jalur lain.
+              </p>
             </>
           )}
           {form.type === "TryCatch" && (

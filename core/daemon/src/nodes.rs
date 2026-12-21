@@ -275,3 +275,84 @@ pub fn set_variable(name: &str, value: &str, prev: &str, vars: &VariableStore) -
     vars.set(name, false, &value).map_err(|e| e.to_string())?;
     Ok(prev.to_string())
 }
+
+/// Regex di atas data masuk (atau `input`). Mesin `regex` berjalan dalam
+/// waktu linear, jadi pola buatan AI/pengguna tidak bisa membuat daemon macet.
+pub fn regex_node(
+    mode: crate::model::RegexMode,
+    pattern: &str,
+    replacement: &str,
+    group: u8,
+    input: Option<&str>,
+    prev: &str,
+    vars: &VariableStore,
+) -> Result<String, String> {
+    use crate::model::RegexMode;
+    const MAX_MATCHES: usize = 10_000;
+    let text = match input.filter(|t| !t.is_empty()) {
+        Some(template) => render(template, prev, vars)?,
+        None => prev.to_string(),
+    };
+    let re = regex::RegexBuilder::new(pattern)
+        .size_limit(1 << 20)
+        .build()
+        .map_err(|e| format!("pola regex tidak valid: {e}"))?;
+    let group = usize::from(group);
+    if matches!(mode, RegexMode::Find | RegexMode::All) && group >= re.captures_len() {
+        return Err(format!("grup {group} tidak ada di pola (ada {})", re.captures_len() - 1));
+    }
+    match mode {
+        RegexMode::Test => Ok(re.is_match(&text).to_string()),
+        RegexMode::Find => Ok(re
+            .captures(&text)
+            .and_then(|c| c.get(group))
+            .map(|m| m.as_str().to_string())
+            .unwrap_or_default()),
+        RegexMode::All => {
+            let found: Vec<&str> = re
+                .captures_iter(&text)
+                .filter_map(|c| c.get(group).map(|m| m.as_str()))
+                .take(MAX_MATCHES)
+                .collect();
+            serde_json::to_string(&found).map_err(|e| e.to_string())
+        }
+        RegexMode::Replace => Ok(re.replace_all(&text, replacement).into_owned()),
+    }
+}
+
+/// Zip atau ekstrak. Output = path hasil.
+pub fn archive(
+    mode: crate::model::ArchiveMode,
+    source: &str,
+    dest: &str,
+    prev: &str,
+    vars: &VariableStore,
+) -> Result<String, String> {
+    let source = resolve(source, prev, vars)?;
+    let dest = resolve(dest, prev, vars)?;
+    match mode {
+        crate::model::ArchiveMode::Zip => crate::archive::zip_path(&source, &dest),
+        crate::model::ArchiveMode::Unzip => crate::archive::unzip_to(&source, &dest),
+    }
+}
+
+/// Baca atau tulis clipboard. Menulis ditolak kalau teks mengandung isi
+/// variable rahasia. Mode write meneruskan data masuk apa adanya.
+pub fn clipboard(
+    mode: crate::model::ClipboardMode,
+    text: &str,
+    prev: &str,
+    vars: &VariableStore,
+) -> Result<String, String> {
+    match mode {
+        crate::model::ClipboardMode::Read => crate::clipboard::read(),
+        crate::model::ClipboardMode::Write => {
+            let text = render(text, prev, vars)?;
+            if vars.redact(&text) != text {
+                return Err("teks mengandung isi variable rahasia; tidak boleh ditulis ke clipboard".to_string());
+            }
+            crate::clipboard::write(&text)?;
+            Ok(prev.to_string())
+        }
+    }
+}
