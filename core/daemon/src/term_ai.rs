@@ -1,251 +1,172 @@
-//! Terminal untuk AI: pengaturan akses dan antrean persetujuan.
+//! Pengaturan terminal untuk AI (`<data_dir>/terminal-ai.json`).
 //!
-//! AI memakai terminal lewat alat MCP (`mcp_terminal.rs`). Dua pengaman ada di
-//! sini, dan keduanya hanya bisa diubah dari aplikasi Flow12, tidak lewat MCP:
+//! Sama seperti izin workflow untuk AI: pilihannya ada di tangan user, diatur
+//! dari aplikasi, dan bawaannya mati. Tidak ada persetujuan per perintah;
+//! aplikasi AI (mis. dialog konektor) sudah meminta izin user sebelum memanggil
+//! alat, dan persetujuan lewat jendela Flow12 tidak bisa bekerja untuk AI web
+//! yang tidak lewat komputer ini.
 //!
-//! 1. **Mode** (`terminal-ai.json`): `off` (bawaan) menolak semua alat
-//!    terminal; `ask` mengizinkannya tapi tiap perintah menunggu persetujuan.
-//! 2. **Persetujuan**: sebelum AI menjalankan perintah atau mengirim ketikan,
-//!    permintaannya masuk antrean ini. UI menampilkannya ke user, yang memilih
-//!    izinkan atau tolak. Pemanggil MCP menunggu sampai ada jawaban atau waktu
-//!    habis; permintaan yang kedaluwarsa dianggap ditolak.
+//! - `local`: AI di komputer ini (stdio) boleh memakai terminal.
+//! - `remote`: AI jarak jauh (HTTP) boleh memakai terminal. Tetap butuh MCP
+//!   jarak jauh yang dinyalakan lebih dulu di `remote.rs`.
+//! - `restrict_dirs` + `dirs`: AI hanya bekerja di dalam folder-folder ini.
 //!
-//! Antrean ada di proses daemon (bukan proses MCP stdio), karena UI dan MCP
-//! adalah proses berbeda dan sama-sama berbicara ke daemon lewat IPC.
+//! Batas folder menjaga folder kerja AI (tempat terminal dibuka dan ke mana
+//! `cd`-nya boleh pergi), bukan sandbox: perintah yang menyebut path lain
+//! secara langsung (mis. `rm /etc/x`) tidak dicegah.
 
-use chrono::{DateTime, Utc};
+use crate::mcp::Access;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::{Duration, Instant};
-use uuid::Uuid;
 
 const FILE: &str = "terminal-ai.json";
-/// Permintaan menunggu jawaban user paling lama ini (batas atas dari pemanggil).
-pub const MAX_WAIT: Duration = Duration::from_secs(120);
-/// Antrean penuh = ada yang tidak beres (AI membanjiri); tolak yang baru.
-const MAX_PENDING: usize = 20;
-/// Teks perintah yang disimpan untuk ditampilkan (karakter).
-const MAX_TEXT_CHARS: usize = 20_000;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Mode {
-    /// AI tidak boleh memakai terminal sama sekali.
-    #[default]
-    Off,
-    /// AI boleh, tapi tiap perintah butuh persetujuan user di aplikasi.
-    Ask,
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalAi {
+    /// AI di komputer ini (stdio).
+    #[serde(default)]
+    pub local: bool,
+    /// AI jarak jauh (HTTP lewat tunnel).
+    #[serde(default)]
+    pub remote: bool,
+    /// Batasi AI ke `dirs`. Mati = semua folder.
+    #[serde(default)]
+    pub restrict_dirs: bool,
+    #[serde(default)]
+    pub dirs: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize, Default)]
-struct Config {
-    #[serde(default)]
-    mode: Mode,
+impl TerminalAi {
+    pub fn allows(&self, access: Access) -> bool {
+        match access {
+            Access::Local => self.local,
+            Access::Remote => self.remote,
+        }
+    }
+
+    /// Folder yang membatasi AI, dalam bentuk kanonik. `None` = tidak dibatasi
+    /// (batas mati, atau `/` termasuk di daftar). `Some(kosong)` = dibatasi tapi
+    /// belum ada folder yang valid, jadi tidak ada yang boleh.
+    pub fn limits(&self) -> Option<Vec<PathBuf>> {
+        if !self.restrict_dirs {
+            return None;
+        }
+        let dirs: Vec<PathBuf> = self.dirs.iter().filter_map(|d| std::fs::canonicalize(d).ok()).filter(|p| p.is_dir()).collect();
+        if dirs.iter().any(|d| d.parent().is_none()) {
+            return None;
+        }
+        Some(dirs)
+    }
+
+    /// Apakah `dir` ada di dalam folder yang diizinkan (selalu benar kalau tidak dibatasi).
+    pub fn dir_allowed(&self, dir: &Path) -> bool {
+        match self.limits() {
+            None => true,
+            Some(dirs) => std::fs::canonicalize(dir).is_ok_and(|d| dirs.iter().any(|allowed| d.starts_with(allowed))),
+        }
+    }
 }
 
 fn path(root: &Path) -> PathBuf {
     root.join(FILE)
 }
 
-/// Mode saat ini. File tidak ada, rusak, atau tidak terbaca = `Off`.
-pub fn load(root: &Path) -> Mode {
+/// Pengaturan saat ini. File tidak ada, rusak, atau tidak terbaca = semua mati.
+pub fn load(root: &Path) -> TerminalAi {
     std::fs::read_to_string(path(root))
         .ok()
-        .and_then(|text| serde_json::from_str::<Config>(&text).ok())
-        .map(|c| c.mode)
+        .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default()
 }
 
-pub fn save(root: &Path, mode: Mode) -> Result<(), String> {
-    let text = serde_json::to_string_pretty(&Config { mode }).map_err(|e| e.to_string())?;
+/// Menyimpan pengaturan. Folder dirapikan dulu (bentuk kanonik, tanpa duplikat)
+/// dan harus berupa folder yang ada. Mengembalikan yang tersimpan.
+pub fn save(root: &Path, settings: &TerminalAi) -> Result<TerminalAi, String> {
+    let mut dirs: Vec<String> = Vec::new();
+    for raw in &settings.dirs {
+        let canonical = std::fs::canonicalize(raw).map_err(|_| format!("folder '{raw}' tidak ditemukan"))?;
+        if !canonical.is_dir() {
+            return Err(format!("'{raw}' bukan folder"));
+        }
+        let text = canonical.display().to_string();
+        if !dirs.contains(&text) {
+            dirs.push(text);
+        }
+    }
+    let clean = TerminalAi { dirs, ..settings.clone() };
+    let text = serde_json::to_string_pretty(&clean).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
     let target = path(root);
     let tmp = target.with_extension("json.tmp");
     std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &target).map_err(|e| e.to_string())
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Kind {
-    /// Menjalankan satu perintah (`terminal_run`).
-    Run,
-    /// Mengirim ketikan mentah (`terminal_send`).
-    Send,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Decision {
-    Allowed,
-    Denied,
-    /// User tidak menjawab sebelum waktu habis; diperlakukan sebagai ditolak.
-    Expired,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Approval {
-    pub id: String,
-    pub kind: Kind,
-    pub session: String,
-    /// Judul tab terminal, untuk ditampilkan.
-    pub title: String,
-    pub text: String,
-    pub created: DateTime<Utc>,
-}
-
-struct Entry {
-    approval: Approval,
-    decision: Option<Decision>,
-}
-
-#[derive(Default)]
-struct Queue {
-    items: Mutex<Vec<Entry>>,
-    cv: Condvar,
-}
-
-fn queue() -> &'static Queue {
-    static QUEUE: OnceLock<Queue> = OnceLock::new();
-    QUEUE.get_or_init(Default::default)
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Meminta persetujuan user dan menunggu jawabannya (paling lama `wait`).
-pub fn request(kind: Kind, session: &str, title: &str, text: &str, wait: Duration) -> Result<Decision, String> {
-    let wait = wait.min(MAX_WAIT);
-    let q = queue();
-    let id = Uuid::new_v4().simple().to_string()[..8].to_string();
-    {
-        let mut items = lock(&q.items);
-        if items.len() >= MAX_PENDING {
-            return Err("terlalu banyak permintaan menunggu persetujuan".into());
-        }
-        items.push(Entry {
-            approval: Approval {
-                id: id.clone(),
-                kind,
-                session: session.to_string(),
-                title: title.to_string(),
-                text: text.chars().take(MAX_TEXT_CHARS).collect(),
-                created: Utc::now(),
-            },
-            decision: None,
-        });
-    }
-    q.cv.notify_all();
-
-    let deadline = Instant::now() + wait;
-    let mut items = lock(&q.items);
-    let decision = loop {
-        let decided = items.iter().find(|e| e.approval.id == id).and_then(|e| e.decision);
-        if let Some(d) = decided {
-            break d;
-        }
-        let now = Instant::now();
-        if now >= deadline {
-            break Decision::Expired;
-        }
-        items = q.cv.wait_timeout(items, deadline - now).unwrap_or_else(PoisonError::into_inner).0;
-    };
-    items.retain(|e| e.approval.id != id);
-    Ok(decision)
-}
-
-/// Permintaan yang masih menunggu jawaban, yang paling lama lebih dulu.
-pub fn pending() -> Vec<Approval> {
-    let mut all: Vec<Approval> = lock(&queue().items)
-        .iter()
-        .filter(|e| e.decision.is_none())
-        .map(|e| e.approval.clone())
-        .collect();
-    all.sort_by_key(|a| a.created);
-    all
-}
-
-/// Jawaban user untuk satu permintaan.
-pub fn decide(id: &str, allow: bool) -> Result<(), String> {
-    let q = queue();
-    let mut items = lock(&q.items);
-    let entry = items
-        .iter_mut()
-        .find(|e| e.approval.id == id && e.decision.is_none())
-        .ok_or_else(|| "permintaan sudah selesai atau kedaluwarsa".to_string())?;
-    entry.decision = Some(if allow { Decision::Allowed } else { Decision::Denied });
-    drop(items);
-    q.cv.notify_all();
-    Ok(())
+    std::fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
+    Ok(clean)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn wait_for_pending(text: &str) -> Approval {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            if let Some(a) = pending().into_iter().find(|a| a.text == text) {
-                return a;
-            }
-            assert!(Instant::now() < deadline, "permintaan tidak muncul");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    fn ask(text: &'static str, wait: Duration) -> std::thread::JoinHandle<Result<Decision, String>> {
-        std::thread::spawn(move || request(Kind::Run, "s1", "bash", text, wait))
-    }
-
     #[test]
-    fn mode_bawaan_mati_dan_file_rusak_tetap_mati() {
+    fn bawaan_semua_mati_dan_file_rusak_tetap_mati() {
         let tmp = tempfile::tempdir().unwrap();
-        assert_eq!(load(tmp.path()), Mode::Off);
-        save(tmp.path(), Mode::Ask).unwrap();
-        assert_eq!(load(tmp.path()), Mode::Ask);
-        save(tmp.path(), Mode::Off).unwrap();
-        assert_eq!(load(tmp.path()), Mode::Off);
+        assert_eq!(load(tmp.path()), TerminalAi::default());
+        assert!(!load(tmp.path()).allows(Access::Local) && !load(tmp.path()).allows(Access::Remote));
         std::fs::write(tmp.path().join(FILE), "{ rusak").unwrap();
-        assert_eq!(load(tmp.path()), Mode::Off);
-        std::fs::write(tmp.path().join(FILE), r#"{"mode":"entah"}"#).unwrap();
-        assert_eq!(load(tmp.path()), Mode::Off);
+        assert_eq!(load(tmp.path()), TerminalAi::default());
     }
 
     #[test]
-    fn izinkan_dan_tolak_sampai_ke_penanya() {
-        let t = ask("uji-izinkan", Duration::from_secs(10));
-        let a = wait_for_pending("uji-izinkan");
-        assert_eq!((a.kind, a.session.as_str(), a.title.as_str()), (Kind::Run, "s1", "bash"));
-        decide(&a.id, true).unwrap();
-        assert_eq!(t.join().unwrap().unwrap(), Decision::Allowed);
-
-        let t = ask("uji-tolak", Duration::from_secs(10));
-        let a = wait_for_pending("uji-tolak");
-        decide(&a.id, false).unwrap();
-        assert_eq!(t.join().unwrap().unwrap(), Decision::Denied);
-        assert!(pending().iter().all(|a| a.text != "uji-izinkan" && a.text != "uji-tolak"));
+    fn lokal_dan_jarak_jauh_dipilih_terpisah() {
+        let tmp = tempfile::tempdir().unwrap();
+        save(tmp.path(), &TerminalAi { local: true, ..Default::default() }).unwrap();
+        let s = load(tmp.path());
+        assert!(s.allows(Access::Local) && !s.allows(Access::Remote));
+        save(tmp.path(), &TerminalAi { remote: true, ..Default::default() }).unwrap();
+        let s = load(tmp.path());
+        assert!(!s.allows(Access::Local) && s.allows(Access::Remote));
     }
 
     #[test]
-    fn tanpa_jawaban_kedaluwarsa_dan_tidak_bisa_dijawab_lagi() {
-        let t = ask("uji-kedaluwarsa", Duration::from_millis(150));
-        let a = wait_for_pending("uji-kedaluwarsa");
-        assert_eq!(t.join().unwrap().unwrap(), Decision::Expired);
-        assert!(decide(&a.id, true).is_err(), "jawaban untuk permintaan yang sudah lewat harus ditolak");
-        assert!(decide("tidak-ada", true).is_err());
+    fn folder_dirapikan_dan_yang_tidak_ada_ditolak() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = tmp.path().join("a");
+        std::fs::create_dir(&a).unwrap();
+        let file = tmp.path().join("berkas.txt");
+        std::fs::write(&file, "x").unwrap();
+        let dotted = format!("{}/./", a.display());
+        let saved = save(tmp.path(), &TerminalAi { restrict_dirs: true, dirs: vec![dotted, a.display().to_string()], ..Default::default() }).unwrap();
+        assert_eq!(saved.dirs.len(), 1, "duplikat digabung: {:?}", saved.dirs);
+        assert!(save(tmp.path(), &TerminalAi { dirs: vec!["/folder/ngawur".into()], ..Default::default() }).is_err());
+        assert!(save(tmp.path(), &TerminalAi { dirs: vec![file.display().to_string()], ..Default::default() }).is_err());
+        // Yang gagal tidak mengubah file yang sudah tersimpan.
+        assert_eq!(load(tmp.path()).dirs, saved.dirs);
     }
 
     #[test]
-    fn jawaban_pertama_menang() {
-        let t = ask("uji-dua-kali", Duration::from_secs(10));
-        let a = wait_for_pending("uji-dua-kali");
-        decide(&a.id, false).unwrap();
-        // Setelah ditolak, "izinkan" susulan tidak boleh mengubah hasil.
-        let second = decide(&a.id, true);
-        assert_eq!(t.join().unwrap().unwrap(), Decision::Denied);
-        assert!(second.is_err());
+    fn batas_folder_mencakup_subfolder_tapi_bukan_folder_sebelah_atau_induknya() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ok = tmp.path().join("proyek");
+        let sub = ok.join("src");
+        let sibling = tmp.path().join("proyek-lain");
+        for d in [&sub, &sibling] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let s = save(tmp.path(), &TerminalAi { restrict_dirs: true, dirs: vec![ok.display().to_string()], ..Default::default() }).unwrap();
+        assert!(s.dir_allowed(&ok) && s.dir_allowed(&sub));
+        assert!(!s.dir_allowed(&sibling), "nama berawalan sama bukan subfolder");
+        assert!(!s.dir_allowed(tmp.path()), "induknya tidak termasuk");
+        assert!(!s.dir_allowed(Path::new("/folder/ngawur")));
+        // Batas mati = semua boleh; dibatasi tanpa folder = tidak ada yang boleh.
+        assert!(TerminalAi::default().dir_allowed(Path::new("/")));
+        let empty = TerminalAi { restrict_dirs: true, ..Default::default() };
+        assert_eq!(empty.limits(), Some(Vec::new()));
+        assert!(!empty.dir_allowed(&ok));
+    }
+
+    #[test]
+    fn root_di_daftar_berarti_tidak_dibatasi() {
+        let s = TerminalAi { restrict_dirs: true, dirs: vec!["/".into()], ..Default::default() };
+        assert_eq!(s.limits(), None);
     }
 }

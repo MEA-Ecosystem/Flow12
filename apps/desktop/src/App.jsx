@@ -26,7 +26,6 @@ import FloatingPanel, { usePanel } from "./FloatingPanel";
 import CommandSearch from "./CommandSearch";
 import Shortcuts from "./Shortcuts";
 import TerminalPanel from "./TerminalPanel";
-import TermApprovals from "./TermApprovals";
 import WindowControls from "./WindowControls";
 import Icon from "./icons";
 
@@ -1801,7 +1800,6 @@ export default function App() {
           )}
         </div>
         <TerminalPanel open={termOpen} onClose={() => setTermOpen(false)} theme={theme} />
-        <TermApprovals />
       </div>
 
       {drawer && (

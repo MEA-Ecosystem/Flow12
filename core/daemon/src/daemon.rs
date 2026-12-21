@@ -10,7 +10,6 @@ use crate::run_log;
 use crate::scheduler::Scheduler;
 use crate::storage::WorkflowStore;
 use crate::term;
-use crate::term_ai::{self, Mode};
 use crate::tunnel::Runner as TunnelRunner;
 use crate::variables::VariableStore;
 use anyhow::Context;
@@ -145,36 +144,6 @@ fn answer(root: &Path, stop: &AtomicBool, request: Request) -> Response {
         Request::TermList => Response::TermList {
             sessions: term::list(),
         },
-        Request::TermAiMode => Response::TermAiMode {
-            mode: term_ai::load(root),
-        },
-        Request::TermAiSetMode { mode } => unit(term_ai::save(root, mode)),
-        Request::TermAsk {
-            kind,
-            session,
-            text,
-            wait_ms,
-        } => {
-            // Pertahanan berlapis: walau lapisan MCP sudah memeriksa mode.
-            if term_ai::load(root) == Mode::Off {
-                return Response::Error {
-                    message: "akses terminal untuk AI sedang mati".into(),
-                };
-            }
-            let title = term::list()
-                .into_iter()
-                .find(|t| t.id == session)
-                .map_or_else(|| "terminal".to_string(), |t| t.title);
-            let wait = std::time::Duration::from_millis(wait_ms);
-            match term_ai::request(kind, &session, &title, &text, wait) {
-                Ok(decision) => Response::TermDecision { decision },
-                Err(message) => Response::Error { message },
-            }
-        }
-        Request::TermApprovals => Response::TermApprovals {
-            items: term_ai::pending(),
-        },
-        Request::TermDecide { id, allow } => unit(term_ai::decide(&id, allow)),
         Request::TermRead { id, since, wait_ms } => match term::read(&id, since, wait_ms) {
             Ok(c) => Response::TermOutput {
                 next: c.next,

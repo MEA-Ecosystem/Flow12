@@ -36,14 +36,15 @@
 .term-banner { position: absolute; left: 12px; right: 12px; top: 6px; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 6px 6px 12px; border-radius: 10px; font-size: 12.5px; background: var(--c-danger-bg); color: var(--c-danger-text); border: 1px solid var(--c-danger-border); }
 
 /* ======================================================================
-   Persetujuan AI untuk terminal
+   Pengaturan terminal untuk AI
    ====================================================================== */
-.approval-overlay { z-index: 120; align-items: center; padding-top: 0; }
-.modal.approval { width: min(580px, 92vw); }
-.approval-body { padding: 0 22px 6px; display: grid; gap: 10px; }
-.approval-meta { margin: 0; font-size: 12.5px; color: var(--c-text-secondary); }
-.approval-cmd { margin: 0; max-height: 38vh; overflow: auto; padding: 12px 14px; border-radius: 12px; font: 12.5px/1.5 "JetBrains Mono Variable", ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; user-select: text; background: var(--c-bg); border: 1px solid var(--c-border-strong); color: var(--c-text-primary); }
-.approval-note { margin: 0; font-size: 12px; line-height: 1.5; color: var(--c-text-muted); }
-.approval-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 22px 18px; }
 .term-ai-title { margin: 0 0 6px; font-size: 14px; font-weight: 700; }
-.term-ai .remote-choices { margin: 10px 0 8px; }
+.term-ai-checks { display: grid; gap: 8px; margin: 12px 0; }
+.term-ai-check { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 12px; cursor: pointer; background: var(--c-surface); border: 1px solid var(--c-border); }
+.term-ai-check:hover { border-color: var(--c-border-strong); }
+.term-ai-check input { margin-top: 3px; accent-color: var(--c-accent); }
+.term-ai-check strong { display: block; font-size: 13px; }
+.term-ai-check span { display: block; margin-top: 2px; font-size: 12px; line-height: 1.45; color: var(--c-text-secondary); }
+.term-ai-dirs { display: grid; gap: 6px; margin: 4px 0 10px 32px; }
+.term-ai-dir { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 6px 6px 12px; border-radius: 10px; font: 12.5px "JetBrains Mono Variable", ui-monospace, Menlo, Consolas, monospace; background: var(--c-bg); border: 1px solid var(--c-border); word-break: break-all; }
+.term-ai-note { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--c-text-muted); }

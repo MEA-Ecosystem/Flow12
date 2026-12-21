@@ -69,19 +69,19 @@ Terminal.jsx (xterm.js) --invoke--> src-tauri (jembatan tipis) --IPC--> daemon: 
 
 ## Terminal untuk AI (`core/daemon/src/mcp_terminal.rs`, `term_ai.rs`)
 
-AI lokal bisa memakai terminal lewat alat MCP `terminal_open`, `terminal_run`, `terminal_send`, `terminal_read`, `terminal_list`, `terminal_close`. Sesinya adalah sesi terminal biasa dengan `origin = mcp`, jadi user melihatnya sebagai tab bertanda "AI" di panel terminal.
+AI bisa memakai terminal lewat alat MCP `terminal_open`, `terminal_run`, `terminal_send`, `terminal_read`, `terminal_list`, `terminal_close`, baik AI lokal (stdio) maupun AI jarak jauh (HTTP). Sesinya adalah sesi terminal biasa dengan `origin = mcp`, jadi user melihatnya sebagai tab bertanda "AI" di panel terminal.
 
 ```
-AI --stdio--> flow12d mcp --IPC--> daemon: term.rs (sesi PTY)
-                  |                       ^
-                  +-- TermAsk (menunggu) -+--> term_ai.rs (antrean) <--IPC-- UI: dialog Izinkan / Tolak
+AI lokal  --stdio--> flow12d mcp ---\
+                                     +--IPC--> daemon: term.rs (sesi PTY)
+AI web --HTTPS--> mcp_http (daemon) -/
+        izin dibaca dari terminal-ai.json di tiap panggilan
 ```
 
-Pengaman (alasannya di [decisions.md](decisions.md) #21):
-- **Mode** `off` (bawaan) atau `ask`, di `terminal-ai.json`. Hanya aplikasi yang bisa mengubahnya (Pengaturan, MCP, Terminal untuk AI).
-- **Persetujuan per perintah:** `terminal_run` dan `terminal_send` memasukkan permintaan ke antrean di daemon dan menunggu user menekan Izinkan di aplikasi (maks. 45 detik, lalu batal). Ctrl+C murni tidak butuh persetujuan.
-- **Hanya AI lokal:** alat ini tidak muncul dan ditolak untuk akses jarak jauh.
+Izin dipilih user di aplikasi (lihat [decisions.md](decisions.md) #21): centang AI lokal, centang AI jarak jauh, dan batas folder opsional. Semua mati secara bawaan. Alat `terminal_*` hanya muncul di `tools/list` untuk jenis AI yang dicentang, dan dicek lagi tiap panggilan. Tidak ada dialog persetujuan per perintah.
+
 - **Hanya sesi milik AI:** terminal user tidak bisa dilihat atau diketik AI. Maksimal 4 terminal AI sekaligus.
+- **Batas folder (opsional):** terminal dibuka di folder yang diizinkan; `terminal_run` memeriksa folder aktif sebelum dan sesudah perintah dan mengembalikannya kalau di luar. Ini menjaga folder kerja, bukan sandbox.
 - **Output ke AI** dibersihkan dari escape ANSI, disensor (nilai secret dan pola token yang sama dengan alat workflow), dan dipotong (16.000 karakter, bagian tengah dibuang).
 
 `terminal_run` mengetik perintah yang dibungkus penanda awal dan akhir acak, lalu membaca output sampai penanda akhir (berisi kode keluar). Shell yang didukung: bash, zsh, sh/dash. PowerShell belum didukung.

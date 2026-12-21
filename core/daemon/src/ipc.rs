@@ -5,7 +5,6 @@ use crate::auth::Profile;
 use crate::executor::Execution;
 use crate::live_log::LiveEvent;
 use crate::term::{Origin, TermInfo};
-use crate::term_ai::{Approval, Decision, Kind, Mode};
 use interprocess::local_socket::{prelude::*, ListenerOptions, Name, Stream};
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, BufReader, Write};
@@ -56,21 +55,6 @@ pub enum Request {
     /// Terminal: hentikan proses sesi dan buang sesinya.
     TermKill { id: String },
     TermList,
-    /// Terminal untuk AI: mode akses saat ini.
-    TermAiMode,
-    /// Terminal untuk AI: ubah mode (hanya dari aplikasi, tidak lewat MCP).
-    TermAiSetMode { mode: Mode },
-    /// Terminal untuk AI: minta persetujuan user dan tunggu jawabannya.
-    TermAsk {
-        kind: Kind,
-        session: String,
-        text: String,
-        wait_ms: u64,
-    },
-    /// Terminal untuk AI: permintaan yang menunggu jawaban user.
-    TermApprovals,
-    /// Terminal untuk AI: jawaban user untuk satu permintaan.
-    TermDecide { id: String, allow: bool },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -101,12 +85,6 @@ pub enum Response {
     },
     /// Balasan untuk `TermList`.
     TermList { sessions: Vec<TermInfo> },
-    /// Balasan untuk `TermAiMode`.
-    TermAiMode { mode: Mode },
-    /// Balasan untuk `TermAsk`.
-    TermDecision { decision: Decision },
-    /// Balasan untuk `TermApprovals`.
-    TermApprovals { items: Vec<Approval> },
     /// Balasan untuk `AuthStatus`. `profile` berisi data tampilan
     /// (nama/avatar) kalau sudah pernah berhasil diambil sebelumnya --
     /// `None` berarti UI pakai fallback inisial, baik karena belum

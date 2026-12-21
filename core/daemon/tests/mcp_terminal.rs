@@ -1,21 +1,19 @@
-//! Terminal untuk AI lewat MCP: pengaman (mode, persetujuan, isolasi sesi) dan
-//! perilaku nyata di beberapa shell. Unix saja: butuh shell sungguhan.
+//! Terminal untuk AI lewat MCP: izin yang dipilih user (lokal, jarak jauh,
+//! batas folder), isolasi sesi, dan perilaku nyata di beberapa shell.
+//! Unix saja: butuh shell sungguhan.
 #![cfg(unix)]
 
 use flow12d::daemon;
 use flow12d::ipc::{send, Request, Response};
 use flow12d::mcp::{handle_as, Access};
 use flow12d::term::Origin;
-use flow12d::term_ai::{self, Approval, Mode};
+use flow12d::term_ai::{self, TerminalAi};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::JoinHandle;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-/// Antrean persetujuan dan sesi terminal hidup di proses ini, dipakai bersama
-/// semua tes. Tes dijalankan satu per satu supaya persetujuan tidak tertukar.
+/// Sesi terminal hidup di proses ini, dipakai bersama semua tes; jalankan satu per satu.
 static SERIAL: Mutex<()> = Mutex::new(());
 
 struct Daemon {
@@ -23,7 +21,7 @@ struct Daemon {
     _tmp: tempfile::TempDir,
 }
 
-fn start(mode: Mode) -> Daemon {
+fn start() -> Daemon {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().to_path_buf();
     let dir = root.clone();
@@ -33,60 +31,36 @@ fn start(mode: Mode) -> Daemon {
         assert!(begin.elapsed() < Duration::from_secs(10), "daemon tidak naik");
         std::thread::sleep(Duration::from_millis(50));
     }
-    term_ai::save(&root, mode).unwrap();
     Daemon { root, _tmp: tmp }
+}
+
+impl Daemon {
+    fn allow(&self, settings: TerminalAi) {
+        term_ai::save(&self.root, &settings).unwrap();
+    }
+
+    fn local(&self) {
+        self.allow(TerminalAi { local: true, ..Default::default() });
+    }
+
+    fn restricted_to(&self, dirs: &[&Path]) {
+        self.allow(TerminalAi {
+            local: true,
+            restrict_dirs: true,
+            dirs: dirs.iter().map(|d| d.display().to_string()).collect(),
+            ..Default::default()
+        });
+    }
 }
 
 impl Drop for Daemon {
     fn drop(&mut self) {
-        // Rapikan sesi yang tersisa, lalu hentikan daemon.
         if let Ok(Response::TermList { sessions }) = send(&self.root, &Request::TermList) {
             for s in sessions {
                 let _ = send(&self.root, &Request::TermKill { id: s.id });
             }
         }
         let _ = send(&self.root, &Request::Stop);
-    }
-}
-
-/// Meniru user yang menekan Izinkan atau Tolak di aplikasi.
-struct Approver {
-    stop: Arc<AtomicBool>,
-    seen: Arc<Mutex<Vec<Approval>>>,
-    handle: Option<JoinHandle<()>>,
-}
-
-impl Approver {
-    fn start(root: &Path, allow: bool) -> Self {
-        let stop = Arc::new(AtomicBool::new(false));
-        let seen = Arc::new(Mutex::new(Vec::<Approval>::new()));
-        let (root, flag, log) = (root.to_path_buf(), stop.clone(), seen.clone());
-        let handle = std::thread::spawn(move || {
-            while !flag.load(Ordering::Relaxed) {
-                if let Ok(Response::TermApprovals { items }) = send(&root, &Request::TermApprovals) {
-                    for item in items {
-                        let id = item.id.clone();
-                        log.lock().unwrap_or_else(PoisonError::into_inner).push(item);
-                        let _ = send(&root, &Request::TermDecide { id, allow });
-                    }
-                }
-                std::thread::sleep(Duration::from_millis(15));
-            }
-        });
-        Self { stop, seen, handle: Some(handle) }
-    }
-
-    fn texts(&self) -> Vec<String> {
-        self.seen.lock().unwrap_or_else(PoisonError::into_inner).iter().map(|a| a.text.clone()).collect()
-    }
-}
-
-impl Drop for Approver {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(h) = self.handle.take() {
-            let _ = h.join();
-        }
     }
 }
 
@@ -107,13 +81,23 @@ fn ok_json(root: &Path, name: &str, arguments: Value) -> Value {
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("bukan JSON ({e}): {text}"))
 }
 
-/// Terminal milik AI dengan shell tertentu (alat terminal_open tidak memilih shell).
-fn ai_session(root: &Path, shell: &str) -> String {
-    let request = Request::TermCreate { cwd: Some("/tmp".into()), shell: Some(shell.into()), cols: 120, rows: 30, origin: Origin::Mcp };
+fn tool_names(root: &Path, access: Access) -> Vec<String> {
+    let m = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} });
+    let reply = handle_as(root, &m.to_string(), access).unwrap();
+    reply["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
+}
+
+/// Terminal milik AI dengan shell dan folder awal tertentu (terminal_open tidak memilih shell).
+fn ai_session_in(root: &Path, shell: &str, cwd: &str) -> String {
+    let request = Request::TermCreate { cwd: Some(cwd.into()), shell: Some(shell.into()), cols: 120, rows: 30, origin: Origin::Mcp };
     match send(root, &request).unwrap() {
         Response::TermCreated { session } => session.id,
         other => panic!("{other:?}"),
     }
+}
+
+fn ai_session(root: &Path, shell: &str) -> String {
+    ai_session_in(root, shell, "/tmp")
 }
 
 fn run(root: &Path, session: &str, command: &str) -> Value {
@@ -133,52 +117,52 @@ fn powershell() -> Option<&'static str> {
 }
 
 #[test]
-fn bawaan_mati_dan_hanya_user_yang_bisa_menyalakan() {
+fn bawaan_mati_dan_alatnya_tidak_ditawarkan() {
     let _g = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    let d = start(Mode::Off);
-    let args = json!({ "command": "echo hai" });
-    for name in ["terminal_run", "terminal_open", "terminal_list"] {
-        let (error, text) = tool(&d.root, name, args.clone());
-        assert!(error && text.contains("mati"), "{name}: {text}");
+    let d = start();
+    for access in [Access::Local, Access::Remote] {
+        assert!(tool_names(&d.root, access).iter().all(|n| !n.starts_with("terminal_")), "tidak boleh ditawarkan");
     }
-    // Tidak ada sesi yang terbentuk diam-diam.
+    for name in ["terminal_run", "terminal_open", "terminal_list"] {
+        let (error, text) = tool(&d.root, name, json!({ "command": "echo hai" }));
+        assert!(error && text.contains("belum mengizinkan"), "{name}: {text}");
+    }
     assert!(matches!(send(&d.root, &Request::TermList).unwrap(), Response::TermList { sessions } if sessions.is_empty()));
-    // Lapisan daemon ikut menolak permintaan persetujuan saat mati.
-    let ask = Request::TermAsk { kind: term_ai::Kind::Run, session: "x".into(), text: "ls".into(), wait_ms: 50 };
-    assert!(matches!(send(&d.root, &ask).unwrap(), Response::Error { .. }));
 
-    term_ai::save(&d.root, Mode::Ask).unwrap();
-    let _a = Approver::start(&d.root, true);
-    assert_eq!(out(&ok_json(&d.root, "terminal_run", args.clone())), "hai");
-    // Dimatikan lagi = langsung berlaku, tanpa memulai ulang apa pun.
-    term_ai::save(&d.root, Mode::Off).unwrap();
-    assert!(tool(&d.root, "terminal_run", args).0);
+    // Menyalakan = langsung berlaku; mematikan lagi juga.
+    d.local();
+    assert_eq!(out(&ok_json(&d.root, "terminal_run", json!({ "command": "echo hai" }))), "hai");
+    d.allow(TerminalAi::default());
+    assert!(tool(&d.root, "terminal_run", json!({ "command": "echo hai" })).0);
 }
 
 #[test]
-fn akses_jarak_jauh_tidak_melihat_dan_tidak_bisa_memakai_terminal() {
+fn lokal_dan_jarak_jauh_dicentang_terpisah() {
     let _g = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    let d = start(Mode::Ask);
-    let list = |access| {
-        let m = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} });
-        let reply = handle_as(&d.root, &m.to_string(), access).unwrap();
-        reply["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect::<Vec<_>>()
-    };
-    let local = list(Access::Local);
-    for name in ["terminal_open", "terminal_run", "terminal_send", "terminal_read", "terminal_list", "terminal_close"] {
-        assert!(local.contains(&name.to_string()), "{name} hilang dari akses lokal");
-    }
-    assert!(list(Access::Remote).iter().all(|n| !n.starts_with("terminal_")));
-    // Walau mode Ask, panggilan dari jauh ditolak.
-    let (error, text) = tool_as(&d.root, Access::Remote, "terminal_run", json!({ "command": "echo bocor" }));
-    assert!(error && text.contains("jarak jauh"), "{text}");
+    let d = start();
+    let args = json!({ "command": "echo dari-sini" });
+
+    d.local();
+    assert!(tool_names(&d.root, Access::Local).contains(&"terminal_run".to_string()));
+    assert!(tool_names(&d.root, Access::Remote).iter().all(|n| !n.starts_with("terminal_")));
+    let (error, text) = tool_as(&d.root, Access::Remote, "terminal_run", args.clone());
+    assert!(error && text.contains("AI jarak jauh"), "{text}");
+
+    d.allow(TerminalAi { remote: true, ..Default::default() });
+    assert!(tool_names(&d.root, Access::Remote).contains(&"terminal_run".to_string()));
+    assert!(tool_names(&d.root, Access::Local).iter().all(|n| !n.starts_with("terminal_")));
+    let (error, text) = tool_as(&d.root, Access::Remote, "terminal_run", args.clone());
+    assert!(!error, "{text}");
+    assert!(text.contains("dari-sini"), "{text}");
+    let (error, text) = tool(&d.root, "terminal_run", args);
+    assert!(error && text.contains("AI di komputer ini"), "{text}");
 }
 
 #[test]
 fn perintah_berjalan_benar_di_tiap_shell_yang_ada() {
     let _g = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    let d = start(Mode::Ask);
-    let approver = Approver::start(&d.root, true);
+    let d = start();
+    d.local();
     let found = shells();
     assert!(!found.is_empty());
     for shell in found {
@@ -195,11 +179,9 @@ fn perintah_berjalan_benar_di_tiap_shell_yang_ada() {
 
         // Folder dan variabel bertahan antar perintah.
         run(&d.root, &id, "cd /tmp");
-        let r = run(&d.root, &id, "pwd");
-        assert_eq!(out(&r), "/tmp", "{}", ctx("folder bertahan"));
+        assert_eq!(out(&run(&d.root, &id, "pwd")), "/tmp", "{}", ctx("folder bertahan"));
         run(&d.root, &id, "X=5");
-        let r = run(&d.root, &id, "echo $X");
-        assert_eq!(out(&r), "5", "{}", ctx("variabel bertahan"));
+        assert_eq!(out(&run(&d.root, &id, "echo $X")), "5", "{}", ctx("variabel bertahan"));
 
         // Komentar di ujung tidak menelan penanda; beberapa baris jalan semua.
         let r = run(&d.root, &id, "echo ok # komentar");
@@ -210,37 +192,88 @@ fn perintah_berjalan_benar_di_tiap_shell_yang_ada() {
 
         ok_json(&d.root, "terminal_close", json!({ "session": id }));
     }
-    // Yang dilihat user di dialog persis perintah yang dijalankan.
-    assert!(approver.texts().iter().any(|t| t == "echo halo"));
 }
 
 #[test]
-fn ditolak_berarti_tidak_berjalan_dan_diizinkan_berarti_berjalan() {
+fn batas_folder_menjaga_tempat_buka_dan_tempat_berhenti() {
     let _g = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    let d = start(Mode::Ask);
-    let flag = d.root.join("bendera");
-    let id = ai_session(&d.root, "/bin/sh");
-    let args = json!({ "command": format!("touch {}", flag.display()), "session": id });
+    let d = start();
+    let area = tempfile::tempdir().unwrap();
+    // Nama folder sengaja berisi spasi dan tanda kutip, supaya pengutipan shell ikut teruji.
+    let proj = area.path().join("proyek saya's");
+    let sub = proj.join("src");
+    let luar = area.path().join("luar");
+    for dir in [&sub, &luar] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let proj_c = std::fs::canonicalize(&proj).unwrap().display().to_string();
+    let sub_c = std::fs::canonicalize(&sub).unwrap().display().to_string();
+    let luar_c = std::fs::canonicalize(&luar).unwrap().display().to_string();
+    d.restricted_to(&[&proj]);
 
-    let denier = Approver::start(&d.root, false);
-    let (error, text) = tool(&d.root, "terminal_run", args.clone());
-    assert!(error && text.contains("menolak"), "{text}");
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(!flag.exists(), "perintah yang ditolak tidak boleh berjalan");
-    assert_eq!(denier.texts().len(), 1);
-    drop(denier);
+    // Membuka terminal: hanya di dalam folder yang diizinkan.
+    let (error, text) = tool(&d.root, "terminal_open", json!({ "cwd": luar_c }));
+    assert!(error && text.contains("di luar folder"), "{text}");
+    let (error, text) = tool(&d.root, "terminal_open", json!({ "cwd": "/" }));
+    assert!(error && text.contains(&proj_c), "pesan harus menyebut folder yang boleh: {text}");
+    let opened = ok_json(&d.root, "terminal_open", json!({}));
+    assert_eq!(opened["cwd"], proj_c.as_str(), "bawaan = folder yang diizinkan");
+    let in_sub = ok_json(&d.root, "terminal_open", json!({ "cwd": sub_c }));
+    assert_eq!(in_sub["cwd"], sub_c.as_str());
 
-    let _allower = Approver::start(&d.root, true);
-    let r = ok_json(&d.root, "terminal_run", args);
-    assert_eq!(r["exit_code"].as_i64(), Some(0));
-    assert!(flag.exists());
+    for shell in shells() {
+        let id = ai_session_in(&d.root, shell, &proj_c);
+        let ctx = |what: &str| format!("[{shell}] {what}");
+
+        // Pindah di dalam area itu bebas, tanpa catatan.
+        let r = run(&d.root, &id, "cd src && pwd");
+        assert_eq!(out(&r), sub_c, "{}: {r}", ctx("subfolder"));
+
+        // Keluar dari area: perintahnya jalan, lalu folder dikembalikan dan dilaporkan.
+        let r = run(&d.root, &id, &format!("cd '{luar_c}' && pwd"));
+        assert!(out(&r).starts_with(&luar_c), "{}: {r}", ctx("perintah tetap jalan"));
+        assert!(out(&r).contains("dikembalikan ke"), "{}: {r}", ctx("dilaporkan"));
+        let r = run(&d.root, &id, "pwd");
+        assert_eq!(out(&r), proj_c, "{}: {r}", ctx("sudah kembali"));
+
+        // Seseorang (mis. user di tab itu) memindahkan shell keluar di antara dua perintah:
+        // perintah berikutnya mulai dari folder yang diizinkan.
+        send(&d.root, &Request::TermWrite { id: id.clone(), data: format!("cd '{luar_c}'\r") }).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let r = run(&d.root, &id, "pwd");
+        assert!(out(&r).contains("dipindah ke") && out(&r).ends_with(&proj_c), "{}: {r}", ctx("dijaga sebelum jalan"));
+        assert_eq!(r["exit_code"].as_i64(), Some(0));
+
+        ok_json(&d.root, "terminal_close", json!({ "session": id }));
+    }
+
+    // Ketikan mentah tidak bisa dijaga, jadi tidak tersedia selama folder dibatasi.
+    let id = ai_session_in(&d.root, "/bin/sh", &proj_c);
+    let (error, text) = tool(&d.root, "terminal_send", json!({ "session": id, "input": "ls\n" }));
+    assert!(error && text.contains("terminal_run"), "{text}");
+}
+
+#[test]
+fn dibatasi_tanpa_folder_berarti_tidak_ada_yang_boleh_dan_root_berarti_bebas() {
+    let _g = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    let d = start();
+    d.allow(TerminalAi { local: true, restrict_dirs: true, ..Default::default() });
+    for (name, args) in [("terminal_open", json!({})), ("terminal_run", json!({ "command": "pwd" }))] {
+        let (error, text) = tool(&d.root, name, args);
+        assert!(error && text.contains("belum memilih"), "{name}: {text}");
+    }
+    assert!(matches!(send(&d.root, &Request::TermList).unwrap(), Response::TermList { sessions } if sessions.is_empty()));
+
+    d.allow(TerminalAi { local: true, restrict_dirs: true, dirs: vec!["/".into()], ..Default::default() });
+    let r = ok_json(&d.root, "terminal_run", json!({ "command": "cd / && pwd" }));
+    assert_eq!(out(&r), "/", "{r}");
 }
 
 #[test]
 fn terminal_user_tidak_bisa_disentuh_ai() {
     let _g = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    let d = start(Mode::Ask);
-    let approver = Approver::start(&d.root, true);
+    let d = start();
+    d.local();
     let request = Request::TermCreate { cwd: None, shell: Some("/bin/sh".into()), cols: 80, rows: 24, origin: Origin::User };
     let user_id = match send(&d.root, &request).unwrap() {
         Response::TermCreated { session } => session.id,
@@ -259,16 +292,14 @@ fn terminal_user_tidak_bisa_disentuh_ai() {
     }
     let listed = ok_json(&d.root, "terminal_list", json!({}));
     assert!(listed.as_array().unwrap().is_empty(), "{listed}");
-    // Tidak ada permintaan persetujuan yang sempat dibuat, dan sesi user utuh.
-    assert!(approver.texts().is_empty());
     assert!(matches!(send(&d.root, &Request::TermList).unwrap(), Response::TermList { sessions } if sessions.iter().any(|s| s.id == user_id && s.running)));
 }
 
 #[test]
 fn timeout_menghentikan_perintah_dan_sesi_tetap_bisa_dipakai() {
     let _g = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    let d = start(Mode::Ask);
-    let _a = Approver::start(&d.root, true);
+    let d = start();
+    d.local();
     let id = ai_session(&d.root, "/bin/sh");
     let began = Instant::now();
     let r = ok_json(&d.root, "terminal_run", json!({ "command": "echo mulai; sleep 30", "session": id, "timeout_secs": 1 }));
@@ -281,10 +312,10 @@ fn timeout_menghentikan_perintah_dan_sesi_tetap_bisa_dipakai() {
 }
 
 #[test]
-fn terminal_send_untuk_program_interaktif_dan_ctrl_c_tanpa_persetujuan() {
+fn terminal_send_untuk_program_interaktif_dan_ctrl_c() {
     let _g = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    let d = start(Mode::Ask);
-    let approver = Approver::start(&d.root, true);
+    let d = start();
+    d.local();
     let id = ai_session(&d.root, "/bin/sh");
 
     let r = ok_json(&d.root, "terminal_send", json!({ "session": id, "input": "read -p 'nama? ' n; echo halo-$n\n", "wait_ms": 800 }));
@@ -295,19 +326,14 @@ fn terminal_send_untuk_program_interaktif_dan_ctrl_c_tanpa_persetujuan() {
     ok_json(&d.root, "terminal_send", json!({ "session": id, "input": "sleep 30\n", "wait_ms": 300 }));
     let r = ok_json(&d.root, "terminal_send", json!({ "session": id, "input": "\u{3}", "wait_ms": 800 }));
     assert!(out(&r).contains("^C"), "{r}");
-    // Ctrl+C tidak minta persetujuan; yang lain minta, dan tampil terbaca (bukan karakter kontrol mentah).
-    let texts = approver.texts();
-    assert_eq!(texts.len(), 3, "{texts:?}");
-    assert!(texts.iter().all(|t| !t.contains('\u{3}')));
-    // Sesi masih sehat sesudah diinterupsi.
-    assert_eq!(out(&run(&d.root, &id, "echo pulih")), "pulih");
+    assert_eq!(out(&run(&d.root, &id, "echo pulih")), "pulih", "sesi sehat sesudah diinterupsi");
 }
 
 #[test]
 fn terminal_read_memberi_ekor_lalu_hanya_yang_baru() {
     let _g = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    let d = start(Mode::Ask);
-    let _a = Approver::start(&d.root, true);
+    let d = start();
+    d.local();
     let id = ai_session(&d.root, "/bin/sh");
     run(&d.root, &id, "echo jejak-pertama");
     let first = ok_json(&d.root, "terminal_read", json!({ "session": id }));
@@ -323,8 +349,8 @@ fn terminal_read_memberi_ekor_lalu_hanya_yang_baru() {
 #[test]
 fn output_besar_dipotong_dan_token_disensor() {
     let _g = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    let d = start(Mode::Ask);
-    let _a = Approver::start(&d.root, true);
+    let d = start();
+    d.local();
     let id = ai_session(&d.root, "/bin/sh");
     let r = run(&d.root, &id, "i=1; while [ $i -le 6000 ]; do echo baris-$i; i=$((i+1)); done");
     assert_eq!(r["output_truncated"], true);
@@ -339,7 +365,8 @@ fn output_besar_dipotong_dan_token_disensor() {
 #[test]
 fn batas_jumlah_terminal_dan_peringatan_folder_salah() {
     let _g = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    let d = start(Mode::Ask);
+    let d = start();
+    d.local();
     let mut ids = Vec::new();
     for _ in 0..4 {
         ids.push(ok_json(&d.root, "terminal_open", json!({}))["session"].as_str().unwrap().to_string());
@@ -359,8 +386,8 @@ fn powershell_ditolak_karena_ketikannya_bisa_rusak() {
         eprintln!("pwsh tidak terpasang; tes dilewati");
         return;
     };
-    let d = start(Mode::Ask);
-    let approver = Approver::start(&d.root, true);
+    let d = start();
+    d.local();
     let id = ai_session(&d.root, pwsh);
     for (name, args) in [
         ("terminal_run", json!({ "session": id, "command": "Get-Date" })),
@@ -369,6 +396,4 @@ fn powershell_ditolak_karena_ketikannya_bisa_rusak() {
         let (error, text) = tool(&d.root, name, args);
         assert!(error && text.contains("PowerShell"), "{name}: {text}");
     }
-    // Ditolak sebelum menanyakan persetujuan, jadi user tidak ditanya soal sesuatu yang tidak akan jalan.
-    assert!(approver.texts().is_empty());
 }

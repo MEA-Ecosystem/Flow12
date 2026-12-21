@@ -102,7 +102,7 @@ function emit(wf, runId, kind, extra = {}) {
 
 // Terminal tiruan: shell mini yang hanya menggaungkan ketikan, supaya panel
 // terminal bisa dicoba di browser tanpa daemon. `exit` mengakhiri sesi.
-let termAiMode = "off";
+let termAi = { local: false, remote: false, restrict_dirs: false, dirs: [] };
 const terms = new Map(); // id -> { info, chunks: [{ seq, text }], seq, exit }
 const toB64 = (text) => btoa(unescape(encodeURIComponent(text)));
 function termPrint(t, text) {
@@ -362,16 +362,11 @@ export default async function call(name, args) {
     case "stop_daemon":
       up = false;
       return null;
-    case "term_ai_mode":
-      return termAiMode;
-    case "term_ai_set_mode":
-      termAiMode = args.mode;
-      return null;
-    case "term_approvals":
-      return [];
-    case "term_decide":
-    case "focus_window":
-      return null;
+    case "term_ai_get":
+      return termAi;
+    case "term_ai_set":
+      termAi = { ...args.settings };
+      return termAi;
     case "term_create": {
       const id = crypto.randomUUID().slice(0, 8);
       const info = { id, title: "mock-sh", shell: "/bin/mock-sh", cwd: "/home/kudo", origin: "user", created: now(), running: true, exit_code: null };

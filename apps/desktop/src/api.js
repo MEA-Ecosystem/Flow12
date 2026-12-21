@@ -39,3 +39,8 @@ export async function pickOpenPath() {
   const { open } = await import("@tauri-apps/plugin-dialog");
   return open({ multiple: false, filters: [{ name: "Workflow Flow12", extensions: ["json"] }] });
 }
+
+export async function pickFolder() {
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  return open({ directory: true, multiple: false });
+}
