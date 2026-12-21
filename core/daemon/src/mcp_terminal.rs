@@ -373,7 +373,13 @@ fn run(root: &Path, settings: &TerminalAi, access: Access, arguments: &Value) ->
     let nonce = Uuid::new_v4().simple().to_string()[..12].to_string();
     let marker = format!("__F12_{nonce}:");
     let mut since = end_cursor(root, &info.id)?;
-    write_input(root, &info.id, build_input(command, &marker, guard.as_ref()))?;
+    let input = build_input(command, &marker, guard.as_ref());
+    let script = Script::for_input(root, &nonce, &marker, &input)?;
+    if let Some(error) = script.as_ref().and_then(|s| s.syntax_error(&info.shell)) {
+        let (output, truncated) = clip(&Cleaner::new(root).text(&error));
+        return Ok(json!({ "session": info.id, "exit_code": 2, "timed_out": false, "output": output, "output_truncated": truncated }));
+    }
+    write_input(root, &info.id, script.as_ref().map_or(input, |s| s.line.clone()))?;
 
     let deadline = Instant::now() + timeout;
     let mut raw: Vec<u8> = Vec::new();
@@ -434,6 +440,57 @@ enum Outcome {
     Done { at: usize, code: i32 },
     SessionEnded(i32),
     TimedOut,
+}
+
+// ------------------------------------------------------------------ input panjang
+
+/// Ketikan yang lebih panjang dari ini dijalankan lewat file. Selagi shell belum
+/// membaca, terminal menampung ketikan dalam mode kanonik, dan di macOS batasnya
+/// 1024 byte: selebihnya hilang dan shell menjalankan perintah yang terpotong.
+const TYPED_MAX_BYTES: usize = 512;
+
+/// Pembungkus perintah yang ditulis ke file sementara; yang diketik hanya satu
+/// baris pendek. Di-source (`.`), jadi `cd` dan variabel tetap berlaku di sesi.
+/// File dihapus saat nilai ini dibuang.
+struct Script {
+    path: PathBuf,
+    line: String,
+}
+
+impl Script {
+    /// `None` kalau input cukup pendek untuk diketik langsung.
+    fn for_input(root: &Path, nonce: &str, marker: &str, input: &str) -> Result<Option<Self>, String> {
+        if cfg!(not(unix)) || input.len() <= TYPED_MAX_BYTES {
+            return Ok(None);
+        }
+        let path = root.join(format!(".term-{nonce}.sh"));
+        // Penanda di baris ketikan hanya terpakai kalau file berhenti di tengah
+        // (mis. salah sintaks); kalau tidak, penanda dari file muncul lebih dulu.
+        let line = format!(". {}; printf '\\n{marker}%s__\\n' \"$?\"\r", sh_quote(&path.display().to_string()));
+        let script = Self { path, line };
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options
+            .open(&script.path)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, input.replace('\r', "\n").as_bytes()))
+            .map_err(|e| format!("gagal menyiapkan perintah: {e}"))?;
+        Ok(Some(script))
+    }
+
+    /// Salah sintaks dicek dulu tanpa menjalankan apa pun (`-n`): di dash, galat
+    /// saat di-source membuang sisa baris ketikan sehingga penanda tak tercetak.
+    fn syntax_error(&self, shell: &str) -> Option<String> {
+        let out = std::process::Command::new(shell).arg("-n").arg(&self.path).output().ok()?;
+        (!out.status.success()).then(|| String::from_utf8_lossy(&out.stderr).trim_end().to_string())
+    }
+}
+
+impl Drop for Script {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
 }
 
 // ------------------------------------------------------------------ shell dan penanda selesai

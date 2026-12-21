@@ -397,3 +397,22 @@ fn powershell_ditolak_karena_ketikannya_bisa_rusak() {
         assert!(error && text.contains("PowerShell"), "{name}: {text}");
     }
 }
+
+#[test]
+fn perintah_panjang_dijalankan_utuh_dan_salah_sintaks_tidak_menggantung() {
+    let _g = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    let d = start();
+    d.local();
+    let long = "x".repeat(3000);
+    for shell in shells() {
+        let id = ai_session(&d.root, shell);
+        let r = run(&d.root, &id, &format!("A={long}; echo ${{#A}}"));
+        assert_eq!(out(&r), "3000", "[{shell}] {r}");
+        let r = run(&d.root, &id, &format!("echo {long} )"));
+        assert_eq!(r["timed_out"], false, "[{shell}] {r}");
+        assert_ne!(r["exit_code"].as_i64(), Some(0), "[{shell}] {r}");
+        assert_eq!(out(&run(&d.root, &id, "echo ${#A}")), "3000", "[{shell}]");
+        ok_json(&d.root, "terminal_close", json!({ "session": id }));
+    }
+    assert!(std::fs::read_dir(&d.root).unwrap().all(|f| !f.unwrap().file_name().to_string_lossy().starts_with(".term-")));
+}
