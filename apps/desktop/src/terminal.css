@@ -42,7 +42,8 @@
 .term-ai-checks { display: grid; gap: 8px; margin: 12px 0; }
 .term-ai-check { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 12px; cursor: pointer; background: var(--c-surface); border: 1px solid var(--c-border); }
 .term-ai-check:hover { border-color: var(--c-border-strong); }
-.term-ai-check input { margin-top: 3px; accent-color: var(--c-accent); }
+/* Menimpa gaya input teks global (lebar penuh, tinggi 40px). */
+.term-ai-check input { flex: none; width: 16px; height: 16px; margin: 3px 0 0; padding: 0; accent-color: var(--c-accent); box-shadow: none; }
 .term-ai-check strong { display: block; font-size: 13px; }
 .term-ai-check span { display: block; margin-top: 2px; font-size: 12px; line-height: 1.45; color: var(--c-text-secondary); }
 .term-ai-dirs { display: grid; gap: 6px; margin: 4px 0 10px 32px; }
