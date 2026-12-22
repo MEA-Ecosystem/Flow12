@@ -4,12 +4,13 @@
 //! bisa dites. Loop daemon memanggil [`Scheduler::tick`] berkala, menjalankan
 //! [`Job`] yang dikembalikan, lalu melapor lewat [`Scheduler::finished`].
 
-use crate::model::{NodeKind, SystemEvent, Workflow};
+use crate::model::{CatchUp, NodeKind, SystemEvent, Workflow};
 use crate::nodes;
 use crate::variables::VariableStore;
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Duration, Local};
 use croner::Cron;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::str::FromStr;
 use std::time::SystemTime;
 use uuid::Uuid;
@@ -22,13 +23,40 @@ pub struct Job {
     pub input: String,
 }
 
+/// Batas jumlah jadwal terlewat yang disusulkan pada mode "jalankan semua".
+pub const MAX_CATCH_UP: usize = 10;
+/// Jadwal yang lebih lama dari ini tidak disusulkan.
+const LOOKBACK_DAYS: i64 = 32;
+/// Jeda antar `tick` lebih dari ini berarti komputer sempat tidur.
+const SLEEP_GAP_SECS: i64 = 90;
+/// Jadwal yang baru saja lewat saat daemon menyala masih dianggap tepat waktu.
+const GRACE_SECS: i64 = 60;
+
+/// Titik terakhir sebuah jadwal sudah ditangani. Disimpan ke disk oleh daemon.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Mark {
+    pub cron: String,
+    pub at: DateTime<Local>,
+}
+
+pub type Marks = BTreeMap<Uuid, Mark>;
+
+/// Ringkasan jadwal terlewat yang akan disusulkan, untuk notifikasi.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Missed {
+    pub name: String,
+    pub missed: usize,
+    pub runs: usize,
+}
+
 type Snapshot = BTreeMap<String, (Option<SystemTime>, u64)>;
 
 #[derive(Default)]
 struct State {
     /// Konfigurasi trigger; kalau diubah user, state dimulai dari nol.
     config: String,
-    next_run: Option<DateTime<Local>>,
+    /// `awake_since` saat jadwal terlewat terakhir dilaporkan.
+    reported: Option<DateTime<Local>>,
     seen: Option<Snapshot>,
     pending: Option<Snapshot>,
     warned: bool,
@@ -43,9 +71,32 @@ pub struct Scheduler {
     running: HashSet<Uuid>,
     /// Workflow Startup yang sudah jalan sejak daemon ini dimulai.
     startup_fired: HashSet<Uuid>,
+    marks: Marks,
+    marks_changed: bool,
+    last_tick: Option<DateTime<Local>>,
+    /// Sejak kapan daemon mengamati jam tanpa terputus (mati atau tidur).
+    awake_since: Option<DateTime<Local>>,
+    missed: Vec<Missed>,
 }
 
 impl Scheduler {
+    /// Scheduler dengan catatan jadwal dari sesi sebelumnya.
+    pub fn with_marks(marks: Marks) -> Self {
+        Self {
+            marks,
+            ..Self::default()
+        }
+    }
+
+    /// Catatan jadwal kalau berubah sejak pemanggilan terakhir.
+    pub fn take_changed_marks(&mut self) -> Option<&Marks> {
+        std::mem::take(&mut self.marks_changed).then_some(&self.marks)
+    }
+
+    pub fn take_missed(&mut self) -> Vec<Missed> {
+        std::mem::take(&mut self.missed)
+    }
+
     /// Workflow yang masih berjalan tidak dimulai lagi.
     ///
     /// `vars` dipakai untuk mengisi `{{var.NAMA}}` di path/pola trigger
@@ -58,6 +109,18 @@ impl Scheduler {
         let mut jobs = Vec::new();
         let aktif: HashSet<Uuid> = workflows.iter().filter(|w| w.enabled).map(|w| w.id).collect();
         self.states.retain(|id, _| aktif.contains(id));
+        let before = self.marks.len();
+        self.marks.retain(|id, _| aktif.contains(id));
+        self.marks_changed |= before != self.marks.len();
+
+        let slept = self
+            .last_tick
+            .is_none_or(|last| (now - last).num_seconds() > SLEEP_GAP_SECS);
+        if slept {
+            self.awake_since = Some(now);
+        }
+        self.last_tick = Some(now);
+        let awake_since = self.awake_since.unwrap_or(now);
 
         for workflow in workflows.iter().filter(|w| w.enabled) {
             let Some(entry) = workflow.nodes.get(&workflow.entry_node) else {
@@ -76,7 +139,34 @@ impl Scheduler {
             }
 
             let input = match &entry.kind {
-                NodeKind::TriggerSchedule { cron_expr } => check_schedule(state, cron_expr, now),
+                NodeKind::TriggerSchedule { cron_expr, catch_up } => {
+                    let cron = match Cron::from_str(cron_expr) {
+                        Ok(cron) => cron,
+                        Err(e) => {
+                            warn_once(state, format!("ekspresi cron '{cron_expr}' tidak valid: {e}"));
+                            continue;
+                        }
+                    };
+                    let mark = self.marks.entry(workflow.id).or_insert_with(|| {
+                        self.marks_changed = true;
+                        Mark { cron: cron_expr.clone(), at: now }
+                    });
+                    if mark.cron != *cron_expr {
+                        *mark = Mark { cron: cron_expr.clone(), at: now };
+                        self.marks_changed = true;
+                    }
+                    let due = check_schedule(&cron, *catch_up, mark, now, awake_since);
+                    self.marks_changed |= due.changed;
+                    if due.missed > 0 && state.reported != Some(awake_since) {
+                        state.reported = Some(awake_since);
+                        self.missed.push(Missed {
+                            name: workflow.name.clone(),
+                            missed: due.missed,
+                            runs: if *catch_up == CatchUp::All { due.missed.min(MAX_CATCH_UP) } else { 1 },
+                        });
+                    }
+                    due.run.then(String::new)
+                }
                 NodeKind::TriggerFileWatch { path, pattern } => {
                     check_files(state, path, pattern.as_deref(), vars)
                 }
@@ -143,20 +233,67 @@ fn battery_transition(state: &mut State, reading: Option<(u8, bool)>, threshold:
     Some(percent.to_string())
 }
 
-/// Jadwal yang terlewat saat daemon mati tidak disusulkan.
-fn check_schedule(state: &mut State, expr: &str, now: DateTime<Local>) -> Option<String> {
-    let cron = match Cron::from_str(expr) {
-        Ok(cron) => cron,
-        Err(e) => {
-            warn_once(state, format!("ekspresi cron '{expr}' tidak valid: {e}"));
-            return None;
+struct Due {
+    run: bool,
+    changed: bool,
+    /// Jadwal terlewat yang akan disusulkan (0 kalau dilewati).
+    missed: usize,
+}
+
+/// Memutuskan apakah jadwal perlu jalan, dan memajukan `mark`.
+///
+/// "Terlewat" = waktunya jatuh saat daemon tidak mengamati (mati atau tidur).
+/// Jadwal yang jatuh selagi daemon hidup, termasuk saat workflow masih
+/// berjalan, digabung menjadi satu eksekusi.
+fn check_schedule(
+    cron: &Cron,
+    catch_up: CatchUp,
+    mark: &mut Mark,
+    now: DateTime<Local>,
+    awake_since: DateTime<Local>,
+) -> Due {
+    let mut due = Due { run: false, changed: false, missed: 0 };
+    let cutoff = awake_since - Duration::seconds(GRACE_SECS);
+
+    if mark.at < cutoff {
+        let start = mark.at.max(cutoff - Duration::days(LOOKBACK_DAYS));
+        let mut total = 0;
+        // Satu lebih banyak dari batas: elemen tertua jadi titik mulai.
+        let mut latest = VecDeque::with_capacity(MAX_CATCH_UP + 2);
+        if catch_up != CatchUp::Skip {
+            for time in cron.iter_after(start).take_while(|t| *t <= cutoff) {
+                total += 1;
+                latest.push_back(time);
+                if latest.len() > MAX_CATCH_UP + 1 {
+                    latest.pop_front();
+                }
+            }
         }
-    };
-    let due = state.next_run.is_some_and(|next| now >= next);
-    if due || state.next_run.is_none() {
-        state.next_run = cron.find_next_occurrence(&now, false).ok();
+        due.changed = true;
+        if total == 0 {
+            mark.at = cutoff;
+        } else {
+            due.run = true;
+            due.missed = total;
+            if catch_up == CatchUp::All {
+                if latest.len() > MAX_CATCH_UP {
+                    latest.pop_front();
+                }
+                // Maju satu jadwal per eksekusi, jadi sisanya tetap tersimpan.
+                mark.at = latest[0];
+            } else {
+                mark.at = cutoff;
+            }
+            return due;
+        }
     }
-    due.then(String::new)
+
+    if cron.iter_after(mark.at).next().is_some_and(|t| t <= now) {
+        mark.at = now;
+        due.run = true;
+        due.changed = true;
+    }
+    due
 }
 
 /// Baru memicu setelah isi folder sama pada dua `tick` berturut-turut,

@@ -7,7 +7,7 @@ use crate::ipc::{self, Request, Response};
 use crate::live_log::{self, execute_live};
 use crate::mcp_http::Supervisor;
 use crate::run_log;
-use crate::scheduler::Scheduler;
+use crate::scheduler::{Marks, Missed, Scheduler};
 use crate::storage::WorkflowStore;
 use crate::term;
 use crate::tunnel::Runner as TunnelRunner;
@@ -32,7 +32,7 @@ pub fn serve(root: &Path) -> anyhow::Result<()> {
     ipc::serve(root, move |request| answer(&dir, &flag, request))
         .context("gagal membuka IPC, mungkin daemon lain sudah berjalan")?;
 
-    let mut scheduler = Scheduler::default();
+    let mut scheduler = Scheduler::with_marks(load_marks(root));
     let mut running = Vec::new();
     let mut remote_http = Supervisor::new(root);
     let mut tunnel = TunnelRunner::new(root);
@@ -63,7 +63,13 @@ pub fn serve(root: &Path) -> anyhow::Result<()> {
 
         // Dimuat ulang tiap putaran supaya perubahan workflow langsung berlaku.
         let vars = VariableStore::new(root);
-        for job in scheduler.tick(&store.load_all()?, Local::now(), &vars) {
+        let jobs = scheduler.tick(&store.load_all()?, Local::now(), &vars);
+        // Disimpan sebelum dijalankan, supaya tidak terulang kalau daemon mati.
+        if let Some(marks) = scheduler.take_changed_marks() {
+            save_marks(root, marks);
+        }
+        notify_missed(&scheduler.take_missed());
+        for job in jobs {
             let id = job.workflow.id;
             let name = job.workflow.name.clone();
             let runner = DefaultRunner::new(VariableStore::new(root));
@@ -77,6 +83,42 @@ pub fn serve(root: &Path) -> anyhow::Result<()> {
         thread::sleep(TICK);
     }
     Ok(())
+}
+
+fn marks_path(root: &Path) -> PathBuf {
+    root.join("schedule-state.json")
+}
+
+/// File hilang atau rusak berarti mulai dari nol, tanpa susulan.
+fn load_marks(root: &Path) -> Marks {
+    std::fs::read(marks_path(root))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn save_marks(root: &Path, marks: &Marks) {
+    let result = serde_json::to_vec(marks)
+        .map_err(std::io::Error::from)
+        .and_then(|bytes| crate::storage::write_atomic(&marks_path(root), &bytes));
+    if let Err(e) = result {
+        eprintln!("gagal menyimpan catatan jadwal: {e}");
+    }
+}
+
+fn notify_missed(missed: &[Missed]) {
+    if missed.is_empty() {
+        return;
+    }
+    let total: usize = missed.iter().map(|m| m.missed).sum();
+    let detail = missed
+        .iter()
+        .map(|m| format!("{}: {} terlewat, dijalankan {}x", m.name, m.missed, m.runs))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if let Err(e) = crate::notify::send(&format!("Flow12: {total} jadwal terlewat"), &detail) {
+        eprintln!("gagal mengirim notifikasi susulan: {e}");
+    }
 }
 
 /// Mencatat hasil eksekusi ke log.

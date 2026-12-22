@@ -2,8 +2,8 @@
 
 use chrono::{DateTime, Local, TimeZone};
 use flow12d::executor::{execute_with, DefaultRunner};
-use flow12d::model::{NodeKind, SystemEvent, Workflow};
-use flow12d::scheduler::Scheduler;
+use flow12d::model::{CatchUp, NodeKind, SystemEvent, Workflow};
+use flow12d::scheduler::{Scheduler, MAX_CATCH_UP};
 use flow12d::variables::VariableStore;
 use std::path::Path;
 
@@ -16,6 +16,7 @@ fn workflow(trigger: NodeKind) -> Workflow {
 fn jadwal(cron_expr: &str) -> Workflow {
     workflow(NodeKind::TriggerSchedule {
         cron_expr: cron_expr.into(),
+        catch_up: CatchUp::Skip,
     })
 }
 
@@ -137,4 +138,63 @@ fn startup_memicu_sekali_per_daemon() {
     let mut diubah = wf.clone();
     diubah.name = "Nama lain".into();
     assert!(scheduler.tick(std::slice::from_ref(&diubah), jam(2, 0), &vars).is_empty());
+}
+
+fn susulan(catch_up: CatchUp) -> Workflow {
+    workflow(NodeKind::TriggerSchedule {
+        cron_expr: "0 * * * *".into(),
+        catch_up,
+    })
+}
+
+fn pukul(jam: u32, menit: u32) -> DateTime<Local> {
+    Local.with_ymd_and_hms(2026, 1, 15, jam, menit, 0).unwrap()
+}
+
+/// Daemon mati setelah pukul 03.00, menyala lagi pukul `nyala`; kembalikan
+/// jumlah eksekusi susulan.
+fn hidup_lagi(catch_up: CatchUp, nyala: DateTime<Local>) -> usize {
+    let tmp = tempfile::tempdir().unwrap();
+    let vars = VariableStore::new(tmp.path());
+    let wfs = [susulan(catch_up)];
+    let mut lama = Scheduler::default();
+    assert!(lama.tick(&wfs, pukul(3, 0), &vars).is_empty());
+    let marks = lama.take_changed_marks().unwrap().clone();
+
+    let mut baru = Scheduler::with_marks(marks);
+    let mut jumlah = 0;
+    for detik in 0..30 {
+        let now = nyala + chrono::Duration::seconds(detik * 2);
+        for _ in baru.tick(&wfs, now, &vars) {
+            jumlah += 1;
+            baru.finished(wfs[0].id);
+        }
+    }
+    jumlah
+}
+
+#[test]
+fn susulan_mengikuti_pilihan_workflow() {
+    // Terlewat: 04.00, 05.00, 06.00.
+    assert_eq!(hidup_lagi(CatchUp::Skip, pukul(6, 30)), 0);
+    assert_eq!(hidup_lagi(CatchUp::Once, pukul(6, 30)), 1);
+    assert_eq!(hidup_lagi(CatchUp::All, pukul(6, 30)), 3);
+}
+
+#[test]
+fn susulan_semua_dibatasi() {
+    assert_eq!(hidup_lagi(CatchUp::All, pukul(23, 30)), MAX_CATCH_UP);
+}
+
+#[test]
+fn bangun_dari_tidur_juga_mengikuti_pilihan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let vars = VariableStore::new(tmp.path());
+    for (catch_up, harapan) in [(CatchUp::Skip, 0), (CatchUp::Once, 1)] {
+        let wfs = [susulan(catch_up)];
+        let mut s = Scheduler::default();
+        s.tick(&wfs, pukul(3, 0), &vars);
+        assert_eq!(s.tick(&wfs, pukul(7, 30), &vars).len(), harapan);
+        assert_eq!(s.take_missed().len(), harapan);
+    }
 }

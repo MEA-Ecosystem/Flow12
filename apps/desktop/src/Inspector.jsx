@@ -221,7 +221,16 @@ export default function Inspector({ node, onChange, onRetype, step }) {
           )}
 
           {form.type === "TriggerSchedule" && (
-            <CronField value={form.cron_expr} onChange={(cron_expr) => set({ cron_expr })} />
+            <>
+              <CronField value={form.cron_expr} onChange={(cron_expr) => set({ cron_expr })} />
+              <Field label="Jadwal terlewat" hint="Saat komputer mati atau tidur. Susulan jalan setelah Flow12 aktif lagi.">
+                <select value={form.catch_up ?? "skip"} onChange={(e) => set({ catch_up: e.target.value })}>
+                  <option value="skip">Lewati</option>
+                  <option value="once">Jalankan sekali</option>
+                  <option value="all">Jalankan semua (maks. 10)</option>
+                </select>
+              </Field>
+            </>
           )}
           {form.type === "TriggerFileWatch" && (
             <>

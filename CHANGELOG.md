@@ -6,6 +6,10 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 
 ## [Unreleased]
 
+### Ditambahkan
+- Susul jadwal terlewat: tiap node Jadwal punya pilihan Lewati (bawaan), Jalankan sekali, atau Jalankan semua (maks. 10, paling jauh 32 hari), dengan notifikasi ringkasan
+- Perubahan perilaku: setelah komputer tidur, jadwal terlewat sekarang mengikuti pilihan itu (sebelumnya selalu jalan sekali)
+
 ## [0.3.1] - 2026-12-22
 
 ### Pembaruan otomatis

@@ -557,7 +557,7 @@ Perilaku eksekusi:
 const GUIDE_TRIGGERS: &str = "\
 Pemicu (hanya berlaku untuk workflow aktif dan daemon menyala; run_workflow tetap bisa dipakai untuk workflow aktif):
 - TriggerManual: hanya berjalan saat dijalankan (tombol Run atau run_workflow).
-- TriggerSchedule {cron_expr}: cron 5 kolom (menit jam tanggal bulan hari), waktu lokal. Jadwal yang terlewat saat daemon mati tidak disusulkan.
+- TriggerSchedule {cron_expr}: cron 5 kolom (menit jam tanggal bulan hari), waktu lokal. catch_up? mengatur jadwal yang terlewat saat komputer mati/tidur: skip (bawaan), once, atau all (maks 10).
 - TriggerSystemEvent {event, threshold?}: event `startup` (sekali per daemon dijalankan) atau `battery_low` (baterai <= threshold%, 1-99, bawaan 20, tidak sedang dicas; memicu sekali sampai pulih; output persen).
 - TriggerWebhook {path, secret_var}: POST ke /hook/<path>?key=<kunci> (butuh akses jarak jauh menyala). Kunci = isi variable `secret_var` (buat rahasia lewat UI; AI hanya tahu namanya). Output: isi permintaan.
 - TriggerFileWatch {path, pattern?}: memantau satu folder (tanpa subfolder); memicu setelah isi stabil, outputnya path yang baru/berubah/dihapus. Pola glob opsional, mis. \"*.jpg\".";
@@ -565,7 +565,7 @@ Pemicu (hanya berlaku untuk workflow aktif dan daemon menyala; run_workflow teta
 /// (nama jenis node, uraian). Isian mengikuti nama field di file workflow.
 const NODE_GUIDE: [(&str, &str); 34] = [
     ("TriggerManual", "TriggerManual: tanpa isian. Dijalankan manual."),
-    ("TriggerSchedule", "TriggerSchedule: cron_expr (cron 5 kolom, waktu lokal)."),
+    ("TriggerSchedule", "TriggerSchedule: cron_expr (cron 5 kolom, waktu lokal), catch_up? (skip|once|all)."),
     ("TriggerFileWatch", "TriggerFileWatch: path (folder), pattern? (glob). Output: path file yang baru/berubah/dihapus."),
     ("HttpRequest", "HttpRequest: url, method (GET|POST|PUT|PATCH|DELETE), headers? ({nama: nilai}), body?. Template berlaku di url, header, body. Output: body respons; status di luar 2xx = gagal. Batas 30 detik."),
     ("RunShellCommand", "RunShellCommand: command (program), args? (daftar teks), working_dir?; opsi node timeout_secs. Dijalankan langsung tanpa shell. Output: stdout; exit code bukan 0 = gagal (dengan stderr)."),
@@ -915,7 +915,7 @@ fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<St
             let workflow = store.load(permitted()?).map_err(|e| e.to_string())?;
             let count = arguments["count"].as_u64().unwrap_or(3).clamp(1, 10) as usize;
             let cron = workflow.nodes.values().find_map(|n| match &n.kind {
-                NodeKind::TriggerSchedule { cron_expr } => Some(cron_expr.clone()),
+                NodeKind::TriggerSchedule { cron_expr, .. } => Some(cron_expr.clone()),
                 _ => None,
             });
             let Some(cron) = cron else {

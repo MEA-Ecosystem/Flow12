@@ -376,6 +376,25 @@ pub struct RunOptions {
     pub retries: u8,
 }
 
+/// Perlakuan untuk jadwal yang terlewat.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CatchUp {
+    /// Dilewati; tunggu jadwal berikutnya.
+    #[default]
+    Skip,
+    /// Dijalankan satu kali, berapa pun yang terlewat.
+    Once,
+    /// Dijalankan untuk tiap jadwal yang terlewat (dibatasi).
+    All,
+}
+
+impl CatchUp {
+    fn is_skip(&self) -> bool {
+        *self == CatchUp::Skip
+    }
+}
+
 /// Seluruh jenis node yang didukung Flow12 v1.
 ///
 /// Dikelompokkan menjadi tiga kategori sesuai `docs/node-reference.md`:
@@ -391,6 +410,9 @@ pub enum NodeKind {
     TriggerSchedule {
         /// Ekspresi cron standar 5 kolom (menit jam tanggal bulan hari).
         cron_expr: String,
+        /// Apa yang dilakukan pada jadwal yang terlewat saat komputer mati/tidur.
+        #[serde(default, skip_serializing_if = "CatchUp::is_skip")]
+        catch_up: CatchUp,
     },
 
     /// Workflow berjalan ketika ada perubahan file di folder yang dipantau.

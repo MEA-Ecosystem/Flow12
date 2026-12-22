@@ -68,7 +68,7 @@ const MAX_BACKUPS: usize = 20;
 
 /// Tulis ke file sementara lalu `rename`, supaya crash di tengah jalan tidak
 /// menyisakan file setengah jadi.
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let tmp = path.with_extension(format!("{}.tmp", Uuid::new_v4()));
     let result = std::fs::File::create(&tmp)
