@@ -76,6 +76,20 @@ fn server_memberi_petunjuk_dan_daftar_alat_lengkap() {
 }
 
 #[test]
+fn anotasi_izin_alat() {
+    let tmp = tempfile::tempdir().unwrap();
+    let list = ask_as(tmp.path(), Access::Local, "tools/list", json!({}));
+    let tools = list["result"]["tools"].as_array().unwrap();
+    let hint = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap()["annotations"]["readOnlyHint"].clone();
+    for name in ["list_workflows", "get_guide", "duplicate_workflow"] {
+        assert_eq!(hint(name), json!(true), "{name}");
+    }
+    for name in ["run_workflow", "create_workflow", "set_workflow_enabled", "delete_workflow"] {
+        assert_eq!(hint(name), json!(false), "{name}");
+    }
+}
+
+#[test]
 fn panduan_per_topik_dan_topik_asing_dijelaskan() {
     let tmp = tempfile::tempdir().unwrap();
     let (error, overview) = tool(tmp.path(), "get_guide", json!({}));

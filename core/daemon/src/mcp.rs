@@ -291,7 +291,34 @@ fn tools(root: &Path, access: Access) -> Value {
             list.extend(mcp_terminal::tool_defs());
         }
     }
+    annotate(&mut all);
     all
+}
+
+/// Alat yang ditandai aman untuk selalu diizinkan. `terminal_open`, `terminal_close`, dan
+/// `duplicate_workflow` memang mengubah keadaan, tapi sengaja ikut: tidak menjalankan
+/// perintah, dan salinan workflow selalu nonaktif.
+const ALWAYS_ALLOW: &[&str] = &[
+    "list_workflows", "get_workflow", "list_variables", "get_guide", "get_node_help",
+    "validate_workflow", "workflow_history", "get_run", "recent_runs", "next_runs",
+    "terminal_list", "terminal_read", "terminal_open", "terminal_close", "duplicate_workflow",
+];
+
+/// Alat standar yang bisa merusak, menimpa, atau menjalankan sesuatu.
+const DESTRUCTIVE: &[&str] = &[
+    "run_workflow", "run_node", "set_workflow_enabled", "update_workflow", "delete_workflow",
+    "stop_run", "terminal_run", "terminal_send",
+];
+
+/// Anotasi MCP hanya petunjuk; keputusan izin tetap di aplikasi AI.
+/// Alat baru yang belum didaftarkan otomatis dianggap standar.
+fn annotate(tools: &mut Value) {
+    for tool in tools.as_array_mut().into_iter().flatten() {
+        let name = tool["name"].as_str().unwrap_or_default();
+        let read_only = ALWAYS_ALLOW.contains(&name);
+        let destructive = DESTRUCTIVE.contains(&name);
+        tool["annotations"] = json!({ "readOnlyHint": read_only, "destructiveHint": destructive });
+    }
 }
 
 // ---------------------------------------------------------------- memendekkan dan menyensor
