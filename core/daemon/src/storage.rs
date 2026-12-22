@@ -64,6 +64,25 @@ fn workflow_file_path(data_dir: &Path, id: Uuid) -> PathBuf {
     workflows_dir(data_dir).join(format!("{id}.json"))
 }
 
+const MAX_BACKUPS: usize = 20;
+
+/// Tulis ke file sementara lalu `rename`, supaya crash di tengah jalan tidak
+/// menyisakan file setengah jadi.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension(format!("{}.tmp", Uuid::new_v4()));
+    let result = std::fs::File::create(&tmp)
+        .and_then(|mut file| {
+            file.write_all(bytes)?;
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 /// Repository sederhana untuk operasi CRUD workflow di disk.
 ///
 /// Diparameterisasi dengan `root` (bukan selalu [`data_dir`] asli)
@@ -104,10 +123,46 @@ impl WorkflowStore {
             source,
         })?;
 
-        std::fs::write(&path, json).map_err(|source| StorageError::Write {
+        // Gagal mencadangkan tidak boleh menghalangi simpan.
+        if let Err(e) = self.backup(workflow.id, Some(workflow)) {
+            tracing::warn!(error = %e, "gagal mencadangkan workflow");
+        }
+
+        write_atomic(&path, json.as_bytes()).map_err(|source| StorageError::Write {
             path: path.clone(),
             source,
         })
+    }
+
+    /// Menyalin isi lama ke `<data_dir>/backups/<id>/<waktu>.json` sebelum
+    /// ditimpa atau dihapus; hanya [`MAX_BACKUPS`] terbaru yang disimpan.
+    /// Dilewati kalau `new` sama dengan isi lama selain `updated_at`.
+    fn backup(&self, id: Uuid, new: Option<&Workflow>) -> std::io::Result<()> {
+        let old = match std::fs::read(workflow_file_path(&self.root, id)) {
+            Ok(old) => old,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        if let (Some(new), Ok(mut before)) = (new, serde_json::from_slice::<Workflow>(&old)) {
+            before.updated_at = new.updated_at;
+            if serde_json::to_value(&before).ok() == serde_json::to_value(new).ok() {
+                return Ok(());
+            }
+        }
+        let dir = self.root.join("backups").join(id.to_string());
+        std::fs::create_dir_all(&dir)?;
+        let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%.9fZ");
+        write_atomic(&dir.join(format!("{stamp}.json")), &old)?;
+
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "json"))
+            .collect();
+        files.sort();
+        for extra in &files[..files.len().saturating_sub(MAX_BACKUPS)] {
+            std::fs::remove_file(extra)?;
+        }
+        Ok(())
     }
 
     /// Simpanan dari user di aplikasi. Menandai workflow aktif berarti user sudah
@@ -251,6 +306,9 @@ impl WorkflowStore {
     /// Menghapus workflow dari disk berdasarkan ID.
     pub fn delete(&self, id: Uuid) -> Result<(), StorageError> {
         let path = workflow_file_path(&self.root, id);
+        if let Err(e) = self.backup(id, None) {
+            tracing::warn!(error = %e, "gagal mencadangkan workflow");
+        }
         std::fs::remove_file(&path).map_err(|source| {
             if source.kind() == std::io::ErrorKind::NotFound {
                 StorageError::NotFound(id)
@@ -294,6 +352,25 @@ fn find_way_back(
 mod tests {
     use super::*;
     use crate::model::{NodeKind, Workflow};
+
+    #[test]
+    fn isi_lama_dicadangkan_saat_berubah_dan_dihapus() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = WorkflowStore::new(tmp.path());
+        let mut wf = Workflow::new_empty("satu");
+        let dir = tmp.path().join("backups").join(wf.id.to_string());
+        let jumlah = || std::fs::read_dir(&dir).map_or(0, |d| d.count());
+
+        store.save(&mut wf).unwrap();
+        store.save(&mut wf).unwrap();
+        assert_eq!(jumlah(), 0, "isi sama tidak dicadangkan");
+        wf.name = "dua".into();
+        store.save(&mut wf).unwrap();
+        assert_eq!(jumlah(), 1);
+        store.delete(wf.id).unwrap();
+        assert_eq!(jumlah(), 2);
+        assert_eq!(std::fs::read_dir(tmp.path().join("workflows")).unwrap().count(), 0);
+    }
 
     /// Menambah satu node SubWorkflow di ujung rantai `wf`.
     fn tambah_panggilan(wf: &mut Workflow, anak: Uuid) {

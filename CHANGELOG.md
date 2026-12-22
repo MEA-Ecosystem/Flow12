@@ -6,6 +6,11 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 
 ## [Unreleased]
 
+### Keamanan dan ketahanan data
+- Workflow disimpan secara atomik (file sementara lalu rename)
+- Isi lama dicadangkan ke `<data_dir>/backups/<id>/` sebelum ditimpa atau dihapus (20 terbaru)
+- CSP diaktifkan di aplikasi desktop
+
 ### Ditambahkan (tombol khusus di terminal AI)
 - `terminal_send` menerima `keys`: tombol bernama (`ctrl_c`, `ctrl_d`, `ctrl_z`, `esc`, `tab`, `enter`, panah, dan lainnya), karena sebagian aplikasi AI membuang karakter kontrol dari `input`
 
