@@ -6,6 +6,8 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-22
+
 ### Pembaruan otomatis
 - Aplikasi memeriksa rilis baru, menampilkan catatan rilis, mengunduh, lalu memasang setelah disetujui. Pengguna 0.3.0 ke bawah perlu memasang manual sekali
 
