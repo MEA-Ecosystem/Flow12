@@ -391,7 +391,7 @@ fn batas_jumlah_terminal_dan_peringatan_folder_salah() {
 }
 
 #[test]
-fn powershell_ditolak_karena_ketikannya_bisa_rusak() {
+fn powershell_menjalankan_perintah_dengan_benar() {
     let _g = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(pwsh) = powershell() else {
         eprintln!("pwsh tidak terpasang; tes dilewati");
@@ -400,13 +400,28 @@ fn powershell_ditolak_karena_ketikannya_bisa_rusak() {
     let d = start();
     d.local();
     let id = ai_session(&d.root, pwsh);
-    for (name, args) in [
-        ("terminal_run", json!({ "session": id, "command": "Get-Date" })),
-        ("terminal_send", json!({ "session": id, "input": "Get-Date\n" })),
-    ] {
-        let (error, text) = tool(&d.root, name, args);
-        assert!(error && text.contains("PowerShell"), "{name}: {text}");
-    }
+    let code = |r: &Value| r["exit_code"].as_i64();
+
+    let r = run(&d.root, &id, "$a = 'satu \'\' \"dua\"'\nWrite-Output $a # komentar");
+    assert_eq!((&out(&r)[..], code(&r)), ("satu ' \"dua\"", Some(0)), "{r}");
+    assert_eq!(out(&run(&d.root, &id, "$a.Length")), "12", "variabel bertahan");
+    let r = run(&d.root, &id, &format!("('{}').Length", "x".repeat(5000)));
+    assert_eq!(out(&r), "5000", "{r}");
+    let r = run(&d.root, &id, "[pscustomobject]@{ Nama = 'tabel' } | Format-Table");
+    assert!(out(&r).contains("tabel"), "{r}");
+    assert_eq!(code(&run(&d.root, &id, "/bin/sh -c 'exit 7'")), Some(7));
+    assert_eq!(code(&run(&d.root, &id, "throw 'gagal'")), Some(1));
+    assert_eq!(code(&run(&d.root, &id, "echo )")), Some(1));
+    let r = ok_json(&d.root, "terminal_run", json!({ "session": id, "command": "Start-Sleep 30", "timeout_secs": 2 }));
+    assert_eq!(r["timed_out"], true, "{r}");
+    assert_eq!(out(&run(&d.root, &id, "'hidup'")), "hidup");
+
+    let tmp = tempfile::tempdir().unwrap();
+    d.restricted_to(&[tmp.path()]);
+    let r = run(&d.root, &id, "Set-Location /");
+    assert!(out(&r).contains("[Flow12]"), "{r}");
+    let dir = std::fs::canonicalize(tmp.path()).unwrap();
+    assert_eq!(out(&run(&d.root, &id, "(Get-Location).Path")), dir.display().to_string());
 }
 
 #[test]

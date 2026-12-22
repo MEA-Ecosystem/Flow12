@@ -228,7 +228,7 @@ export default function TerminalPanel({ open, onClose, theme }) {
         {tabs.map((t) => (
           <div key={t.id} className={`term-pane ${t.id === active ? "is-active" : ""}`}>
             <Suspense fallback={null}>
-              <TermView id={t.id} visible={open && t.id === active} theme={theme} onExit={onExit} onLost={onLost} />
+              <TermView id={t.id} daemonAnswers={t.origin === "mcp" && /^(pwsh|powershell)$/i.test(t.title)} visible={open && t.id === active} theme={theme} onExit={onExit} onLost={onLost} />
             </Suspense>
           </div>
         ))}

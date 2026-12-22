@@ -88,7 +88,7 @@ export default function TerminalAi({ onError }) {
       )}
 
       <p className="term-ai-note">
-        Batas folder menjaga tempat AI bekerja: terminal dibuka di sana, dan kalau perintahnya berpindah keluar, folder dikembalikan. Perintah yang langsung menyebut path lain (mis. <code>rm /etc/x</code>) tidak dicegah. Saat ini mendukung shell bash, zsh, dan sh; PowerShell belum.
+        Batas folder menjaga tempat AI bekerja: terminal dibuka di sana, dan kalau perintahnya berpindah keluar, folder dikembalikan. Perintah yang langsung menyebut path lain (mis. <code>rm /etc/x</code>) tidak dicegah. Mendukung PowerShell, bash, zsh, dan sh.
       </p>
     </div>
   );

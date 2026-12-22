@@ -84,7 +84,7 @@ Izin dipilih user di aplikasi (lihat [decisions.md](decisions.md) #21): centang 
 - **Batas folder (opsional):** terminal dibuka di folder yang diizinkan; `terminal_run` memeriksa folder aktif sebelum dan sesudah perintah dan mengembalikannya kalau di luar. Ini menjaga folder kerja, bukan sandbox.
 - **Output ke AI** dibersihkan dari escape ANSI, disensor (nilai secret dan pola token yang sama dengan alat workflow), dan dipotong (16.000 karakter, bagian tengah dibuang).
 
-`terminal_run` mengetik perintah yang dibungkus penanda awal dan akhir acak, lalu membaca output sampai penanda akhir (berisi kode keluar). Shell yang didukung: bash, zsh, sh/dash. PowerShell belum didukung.
+`terminal_run` mengetik perintah yang dibungkus penanda awal dan akhir acak, lalu membaca output sampai penanda akhir (berisi kode keluar). Shell yang didukung: PowerShell, bash, zsh, sh/dash.
 
 ## Alur Data Workflow
 

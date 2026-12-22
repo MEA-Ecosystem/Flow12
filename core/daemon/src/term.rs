@@ -126,7 +126,7 @@ struct Shared {
 struct Session {
     info: TermInfo,
     shared: Arc<Shared>,
-    writer: Mutex<Box<dyn Write + Send>>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
     master: Mutex<Box<dyn MasterPty + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
 }
@@ -169,6 +169,18 @@ fn default_shell() -> String {
             .filter(|s| !s.trim().is_empty() && Path::new(s).is_file())
             .unwrap_or_else(|| "/bin/sh".to_string())
     }
+}
+
+/// Persiapan PowerShell milik AI. PSReadLine dilepas karena merusak ketikan yang
+/// masuk beruntun; terminal milik user tidak disentuh.
+const AI_POWERSHELL_INIT: &str = "Remove-Module PSReadLine -ErrorAction SilentlyContinue; \
+$ProgressPreference = 'SilentlyContinue'; \
+if ($PSStyle) { $PSStyle.OutputRendering = 'PlainText' }; \
+[Console]::OutputEncoding = $OutputEncoding = New-Object Text.UTF8Encoding $false";
+
+pub(crate) fn is_powershell(shell: &str) -> bool {
+    let stem = shell_title(shell).to_ascii_lowercase();
+    matches!(stem.as_str(), "pwsh" | "powershell")
 }
 
 fn shell_title(shell: &str) -> String {
@@ -221,8 +233,13 @@ pub fn create(opts: CreateOptions) -> Result<TermInfo, String> {
     let mut cmd = CommandBuilder::new(&shell);
     #[cfg(target_os = "macos")]
     cmd.arg("-l");
-    #[cfg(windows)]
-    cmd.arg("-NoLogo");
+    let powershell = is_powershell(&shell);
+    if powershell || cfg!(windows) {
+        cmd.arg("-NoLogo");
+    }
+    if powershell && opts.origin == Origin::Mcp {
+        cmd.args(["-NoProfile", "-NoExit", "-Command", AI_POWERSHELL_INIT]);
+    }
     cmd.cwd(&cwd);
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
@@ -243,6 +260,11 @@ pub fn create(opts: CreateOptions) -> Result<TermInfo, String> {
         .master
         .take_writer()
         .map_err(|e| format!("gagal menulis ke terminal: {e}"))?;
+    let writer = Arc::new(Mutex::new(writer));
+    // PowerShell menanyakan posisi kursor (ESC[6n) dan salah membaca ketikan kalau
+    // tidak dijawab, padahal jendela Flow12 bisa sedang tertutup. Untuk PowerShell
+    // milik AI, daemon yang menjawab (UI sengaja tidak, lihat Terminal.jsx).
+    let responder = (powershell && opts.origin == Origin::Mcp).then(|| writer.clone());
     let killer = child.clone_killer();
 
     let info = TermInfo {
@@ -262,12 +284,24 @@ pub fn create(opts: CreateOptions) -> Result<TermInfo, String> {
         .name("term-reader".into())
         .spawn(move || {
             let mut chunk = [0u8; 8192];
+            // Sisa potongan sebelumnya, untuk permintaan yang terbelah dua.
+            let mut tail: Vec<u8> = Vec::new();
             loop {
                 match reader.read(&mut chunk) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
                         lock(&sh.state).push(&chunk[..n], BUFFER_BYTES);
                         sh.cv.notify_all();
+                        if let Some(writer) = &responder {
+                            tail.extend_from_slice(&chunk[..n]);
+                            let asked = tail.windows(4).filter(|w| w == b"\x1b[6n").count();
+                            if asked > 0 {
+                                let mut w = lock(writer);
+                                let _ = w.write_all(&b"\x1b[1;1R".repeat(asked));
+                                let _ = w.flush();
+                            }
+                            tail.drain(..tail.len().saturating_sub(3));
+                        }
                     }
                 }
             }
@@ -306,7 +340,7 @@ pub fn create(opts: CreateOptions) -> Result<TermInfo, String> {
     let session = Arc::new(Session {
         info: info.clone(),
         shared,
-        writer: Mutex::new(writer),
+        writer,
         master: Mutex::new(pair.master),
         killer: Mutex::new(killer),
     });

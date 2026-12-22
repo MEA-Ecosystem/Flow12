@@ -66,7 +66,7 @@ function safeCut(s, max) {
 const errText = (e) => (typeof e === "string" ? e : e?.message ?? String(e));
 const note = (term, text) => term.write(`\r\n\x1b[2m[${text}]\x1b[0m\r\n`);
 
-export default function TermView({ id, visible, theme, onExit, onLost }) {
+export default function TermView({ id, daemonAnswers, visible, theme, onExit, onLost }) {
   const host = useRef(null);
   const inst = useRef({});
   const visibleRef = useRef(visible);
@@ -136,6 +136,9 @@ export default function TermView({ id, visible, theme, onExit, onLost }) {
       const subs = [
         term.onData((d) => {
           if (ended) return;
+          // Posisi kursor untuk PowerShell milik AI sudah dijawab daemon; jawaban
+          // kedua dari sini akan terketik sebagai sampah di shell.
+          if (daemonAnswers && /^\x1b\[\d+;\d+R$/.test(d)) return;
           pending += d;
           flush();
         }),

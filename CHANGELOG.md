@@ -22,6 +22,9 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 - Isi lama dicadangkan ke `<data_dir>/backups/<id>/` sebelum ditimpa atau dihapus (20 terbaru)
 - CSP diaktifkan di aplikasi desktop
 
+### Ditambahkan (PowerShell di terminal AI)
+- Terminal untuk AI kini mendukung **PowerShell** (`powershell.exe` dan `pwsh`), termasuk batas folder kerja. Khusus sesi AI, PowerShell dibuka tanpa profil dan tanpa PSReadLine; terminal milikmu tidak berubah. Setelah memperbarui, mulai ulang daemon
+
 ### Ditambahkan (tombol khusus di terminal AI)
 - `terminal_send` menerima `keys`: tombol bernama (`ctrl_c`, `ctrl_d`, `ctrl_z`, `esc`, `tab`, `enter`, panah, dan lainnya), karena sebagian aplikasi AI membuang karakter kontrol dari `input`
 
