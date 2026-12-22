@@ -23,6 +23,7 @@ import { TEMPLATES } from "./templates";
 import { AlarmBanner } from "./Alerts";
 import Settings from "./Settings";
 import About from "./About";
+import UpdatePrompt from "./UpdatePrompt";
 import Secrets from "./Secrets";
 import FloatingPanel, { usePanel } from "./FloatingPanel";
 import CommandSearch from "./CommandSearch";
@@ -1996,6 +1997,7 @@ export default function App() {
       )}
 
       <AlarmBanner />
+      <UpdatePrompt />
       <Shortcuts open={shortcuts} onClose={() => setShortcuts(false)} />
     </div>
   );

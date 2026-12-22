@@ -876,3 +876,12 @@ body.resizing { cursor: ns-resize; user-select: none; }
 .settings-wrap .remote-section h2 { margin: 0; }
 @keyframes nav-in { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .nav-page { animation: none; } }
+
+.update-card { position: fixed; right: 16px; bottom: 16px; z-index: 1000; width: min(360px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 10px; padding: 16px; background: var(--c-surface-raised); border: 1px solid var(--c-border-strong); border-radius: 12px; color: var(--c-text-primary); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4); }
+.update-card p { margin: 0; }
+.update-card progress { width: 100%; accent-color: var(--c-accent); }
+.update-notes { max-height: 220px; overflow: auto; white-space: pre-wrap; font-size: 13px; color: var(--c-text-secondary); }
+.update-note { font-size: 13px; color: var(--c-warning-text); }
+.update-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.update-actions button { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--c-border-strong); background: transparent; color: inherit; cursor: pointer; }
+.update-actions .update-go { background: var(--c-accent); border-color: var(--c-accent); color: #fff; }

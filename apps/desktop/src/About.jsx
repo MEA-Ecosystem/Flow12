@@ -14,6 +14,7 @@ export default function About({ onClose }) {
         <section>
           <h2>Flow12</h2>
           <p>Otomatisasi yang jalan di komputermu sendiri. Bagian dari MEA Ecosystem.</p>
+          <button onClick={() => window.dispatchEvent(new Event("flow12:check-update"))}>Cek pembaruan</button>
         </section>
         <section>
           <h2>Ikon tray (opsional)</h2>

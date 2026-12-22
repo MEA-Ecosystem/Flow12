@@ -30,6 +30,10 @@
     }
   },
   "plugins": {
+    "updater": {
+      "pubkey": "GANTI_DENGAN_PUBLIC_KEY",
+      "endpoints": ["https://github.com/MEA-Ecosystem/Flow12/releases/latest/download/latest.json"]
+    },
     "deep-link": {
       "desktop": {
         "schemes": ["flow12"]
@@ -41,6 +45,7 @@
     "targets": [
       "deb",
       "nsis",
+      "app",
       "dmg"
     ],
     "icon": [

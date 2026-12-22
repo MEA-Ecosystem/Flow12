@@ -16,6 +16,7 @@ tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-deep-link = "2"
 tauri-plugin-opener = "2"
+tauri-plugin-updater = "2"
 chrono = "0.4"
 flow12d = { path = "../../../core/daemon" }
 serde = { version = "1", features = ["derive"] }

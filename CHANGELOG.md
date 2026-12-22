@@ -6,6 +6,9 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 
 ## [Unreleased]
 
+### Pembaruan otomatis
+- Aplikasi memeriksa rilis baru, menampilkan catatan rilis, mengunduh, lalu memasang setelah disetujui. Pengguna 0.3.0 ke bawah perlu memasang manual sekali
+
 ### Keamanan dan ketahanan data
 - Workflow disimpan secara atomik (file sementara lalu rename)
 - Isi lama dicadangkan ke `<data_dir>/backups/<id>/` sebelum ditimpa atau dihapus (20 terbaru)

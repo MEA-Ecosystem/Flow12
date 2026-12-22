@@ -8,6 +8,7 @@
 //! dijalankan dengan argumen `--daemon`.
 
 mod tray;
+mod update;
 
 use flow12d::alert;
 use flow12d::executor::Execution;
@@ -35,6 +36,10 @@ fn root() -> CmdResult<PathBuf> {
 
 fn store() -> CmdResult<WorkflowStore> {
     Ok(WorkflowStore::new(root()?))
+}
+
+fn send_stop() -> CmdResult<()> {
+    send(&root()?, &Request::Stop).map(|_| ()).map_err(|e| e.to_string())
 }
 
 fn daemon_up() -> bool {
@@ -785,6 +790,8 @@ fn main() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(update::Pending::default())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec!["--tray"]),
@@ -844,6 +851,9 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            update::update_check,
+            update::update_download,
+            update::update_install,
             list_workflows,
             new_workflow,
             save_workflow,
