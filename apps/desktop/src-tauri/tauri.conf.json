@@ -31,7 +31,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "GANTI_DENGAN_PUBLIC_KEY",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY5MTFBQjI3QUE3NENBNEIKUldSTHluU3FKNnNSK1dYOGh1WjI2TmRRWG1jaFJKQ3Bkdjd1cTlyZDdiMnNTUDRuNDRmZ0huYlMK",
       "endpoints": ["https://github.com/MEA-Ecosystem/Flow12/releases/latest/download/latest.json"]
     },
     "deep-link": {
