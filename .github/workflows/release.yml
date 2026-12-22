@@ -22,12 +22,19 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       release_id: ${{ steps.create_release.outputs.id }}
+      catatan: ${{ steps.catatan.outputs.isi }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
       - name: Ambil catatan rilis dari CHANGELOG
-        run: python3 scripts/catatan-rilis.py "$GITHUB_REF_NAME" > catatan.md
+        id: catatan
+        run: |
+          python3 scripts/catatan-rilis.py "$GITHUB_REF_NAME" > catatan.md
+          { echo "isi<<AKHIR_CATATAN"; cat catatan.md; echo; echo "AKHIR_CATATAN"; } >> "$GITHUB_OUTPUT"
+
+      - name: Pastikan public key updater sudah diisi
+        run: "! grep -q GANTI_DENGAN_PUBLIC_KEY apps/desktop/src-tauri/tauri.conf.json"
 
       - name: Buat draft release
         id: create_release
@@ -84,9 +91,14 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           releaseId: ${{ needs.create-draft-release.outputs.release_id }}
           projectPath: apps/desktop
+          releaseBody: ${{ needs.create-draft-release.outputs.catatan }}
+          includeUpdaterJson: true
+          args: --config '{"bundle":{"createUpdaterArtifacts":true}}'
 
   publish-release:
     # Job ini HANYA jalan kalau semua build di atas sukses.
