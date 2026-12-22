@@ -44,6 +44,26 @@ const QUIET_MS: u64 = 300;
 const FRESH_SESSION: Duration = Duration::from_secs(20);
 const READY_QUIET_MS: u64 = 400;
 const READY_MAX_MS: u64 = 8_000;
+/// Tombol bernama untuk `keys`. Sebagian aplikasi AI membuang karakter kontrol
+/// dari teks, jadi tombol seperti Ctrl+C tidak bisa diandalkan lewat `input`.
+const KEYS: &[(&str, &str)] = &[
+    ("enter", "\r"),
+    ("tab", "\t"),
+    ("esc", "\x1b"),
+    ("backspace", "\x7f"),
+    ("up", "\x1b[A"),
+    ("down", "\x1b[B"),
+    ("right", "\x1b[C"),
+    ("left", "\x1b[D"),
+    ("ctrl_c", "\x03"),
+    ("ctrl_d", "\x04"),
+    ("ctrl_z", "\x1a"),
+    ("ctrl_l", "\x0c"),
+    ("ctrl_u", "\x15"),
+    ("ctrl_o", "\x0f"),
+    ("ctrl_x", "\x18"),
+];
+const KEYS_MAX: usize = 50;
 const COLS: u16 = 120;
 const ROWS: u16 = 30;
 
@@ -85,12 +105,13 @@ pub fn tool_defs() -> Vec<Value> {
         }),
         json!({
             "name": "terminal_send",
-            "description": "Kirim ketikan mentah ke terminal AI, untuk program interaktif (prompt yang minta input, editor, server yang jalan terus). \\n berarti Enter; \\u0003 adalah Ctrl+C (menghentikan proses). Mengembalikan output yang muncul sesudahnya. Untuk perintah biasa pakai terminal_run. Tidak tersedia kalau user membatasi folder kerja AI.",
+            "description": "Kirim ketikan mentah ke terminal AI, untuk program interaktif (prompt yang minta input, editor, server yang jalan terus). Teks biasa lewat `input`; tombol khusus lewat `keys` (mis. [\"ctrl_c\"] untuk menghentikan proses). Isi salah satu atau keduanya; `input` diketik lebih dulu. Mengembalikan output yang muncul sesudahnya. Untuk perintah biasa pakai terminal_run. Tidak tersedia kalau user membatasi folder kerja AI.",
             "inputSchema": { "type": "object", "properties": {
                 "session": session,
                 "input": { "type": "string", "description": "Teks yang diketik. \\n = Enter." },
+                "keys": { "type": "array", "items": { "type": "string", "enum": KEYS.iter().map(|(name, _)| *name).collect::<Vec<_>>() }, "description": "Tombol khusus, ditekan berurutan sesudah `input`." },
                 "wait_ms": { "type": "integer", "description": "Berapa lama menunggu output (bawaan 1500, maksimal 10000); selesai lebih cepat kalau output diam 300 ms." },
-            }, "required": ["session", "input"] },
+            }, "required": ["session"] },
         }),
         json!({
             "name": "terminal_read",
@@ -287,6 +308,31 @@ fn read_output(root: &Path, arguments: &Value) -> Result<Value, String> {
     }))
 }
 
+/// Gabungan `input` (teks) dan `keys` (tombol bernama) yang akan diketik.
+fn typed_data(arguments: &Value) -> Result<String, String> {
+    let input = arguments["input"].as_str().unwrap_or_default();
+    if input.chars().count() > COMMAND_MAX_CHARS {
+        return Err(format!("input terlalu panjang (maksimal {COMMAND_MAX_CHARS} karakter)"));
+    }
+    let mut data = input.replace("\r\n", "\r").replace('\n', "\r");
+    let keys = match &arguments["keys"] {
+        Value::Null => &[][..],
+        Value::Array(keys) if keys.len() <= KEYS_MAX => keys.as_slice(),
+        _ => return Err(format!("'keys' harus daftar nama tombol (maksimal {KEYS_MAX})")),
+    };
+    for key in keys {
+        let (_, code) = KEYS.iter().find(|(name, _)| key.as_str() == Some(*name)).ok_or_else(|| {
+            let names: Vec<&str> = KEYS.iter().map(|(name, _)| *name).collect();
+            format!("tombol {key} tidak dikenal. Yang ada: {}", names.join(", "))
+        })?;
+        data.push_str(code);
+    }
+    if data.is_empty() {
+        return Err("isi 'input' atau 'keys'".to_string());
+    }
+    Ok(data)
+}
+
 fn send_input(root: &Path, settings: &TerminalAi, arguments: &Value) -> Result<Value, String> {
     if settings.limits().is_some() {
         return Err(SEND_LIMITED.to_string());
@@ -295,14 +341,11 @@ fn send_input(root: &Path, settings: &TerminalAi, arguments: &Value) -> Result<V
     if is_powershell(&info.shell) {
         return Err(POWERSHELL.to_string());
     }
-    let input = arguments["input"].as_str().filter(|s| !s.is_empty()).ok_or("argumen 'input' wajib diisi")?;
-    if input.chars().count() > COMMAND_MAX_CHARS {
-        return Err(format!("input terlalu panjang (maksimal {COMMAND_MAX_CHARS} karakter)"));
-    }
+    let typed = typed_data(arguments)?;
     let wait = arguments["wait_ms"].as_u64().unwrap_or(SEND_WAIT_DEFAULT_MS).min(SEND_WAIT_MAX_MS);
     wait_ready(root, &info)?;
     let start = end_cursor(root, &info.id)?;
-    write_input(root, &info.id, input.replace("\r\n", "\r").replace('\n', "\r"))?;
+    write_input(root, &info.id, typed)?;
 
     let deadline = Instant::now() + Duration::from_millis(wait);
     let mut since = start;

@@ -6,6 +6,9 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 
 ## [Unreleased]
 
+### Ditambahkan (tombol khusus di terminal AI)
+- `terminal_send` menerima `keys`: tombol bernama (`ctrl_c`, `ctrl_d`, `ctrl_z`, `esc`, `tab`, `enter`, panah, dan lainnya), karena sebagian aplikasi AI membuang karakter kontrol dari `input`
+
 ### Ditambahkan (workflow di dalam workflow)
 - **Node "Jalankan workflow" (`SubWorkflow`)**: sebuah workflow bisa memanggil workflow lain sebagai satu langkah. Yang disimpan hanya ID workflow anak, bukan salinan, jadi anak dibaca dari file aslinya setiap kali jalan: diedit di satu tempat, langsung berlaku di semua induk. Data masuk node menjadi input workflow anak, output akhir anak menjadi output node
 - **Tampilan folder** di daftar workflow: induk di atas, anaknya bersarang dan bisa dibuka/ditutup. Diturunkan dari node SubWorkflow (tidak ada data baru di disk); anak yang dipakai beberapa induk muncul di tiap induknya

@@ -327,6 +327,17 @@ fn terminal_send_untuk_program_interaktif_dan_ctrl_c() {
     let r = ok_json(&d.root, "terminal_send", json!({ "session": id, "input": "\u{3}", "wait_ms": 800 }));
     assert!(out(&r).contains("^C"), "{r}");
     assert_eq!(out(&run(&d.root, &id, "echo pulih")), "pulih", "sesi sehat sesudah diinterupsi");
+
+    // Lewat `keys`, tanpa karakter kontrol di argumen.
+    ok_json(&d.root, "terminal_send", json!({ "session": id, "input": "sleep 30\n", "wait_ms": 300 }));
+    let r = ok_json(&d.root, "terminal_send", json!({ "session": id, "keys": ["ctrl_c"], "wait_ms": 800 }));
+    assert!(out(&r).contains("^C"), "{r}");
+    let r = ok_json(&d.root, "terminal_send", json!({ "session": id, "input": "echo lewat-keys", "keys": ["enter"], "wait_ms": 800 }));
+    assert!(out(&r).contains("lewat-keys"), "{r}");
+    for bad in [json!({ "session": id }), json!({ "session": id, "keys": ["ctrl_q"] })] {
+        let (error, text) = tool(&d.root, "terminal_send", bad);
+        assert!(error, "{text}");
+    }
 }
 
 #[test]
