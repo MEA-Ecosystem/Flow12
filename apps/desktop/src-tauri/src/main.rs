@@ -574,6 +574,28 @@ async fn shadow_run(workflow: Workflow, nodes: Vec<String>) -> CmdResult<flow12d
         .map_err(|e| e.to_string())?
 }
 
+/// Selama aplikasi dalam mode bayangan, alat MCP yang berefek ikut terkunci.
+/// Penanda diperbarui dari Rust (bukan webview) supaya tetap jalan saat jendela
+/// diminimalkan, dan kedaluwarsa sendiri kalau aplikasi mati.
+#[tauri::command]
+fn shadow_mode(active: bool) -> CmdResult<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static GENERATION: AtomicU64 = AtomicU64::new(0);
+    let mine = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    let root = root()?;
+    flow12d::shadow::set_gui(&root, active).map_err(|e| e.to_string())?;
+    if active {
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            if GENERATION.load(Ordering::SeqCst) != mine {
+                break;
+            }
+            let _ = flow12d::shadow::set_gui(&root, true);
+        });
+    }
+    Ok(())
+}
+
 /// Daftar seluruh variable global ("Secret"). Nilai variable secret
 /// TIDAK PERNAH ikut di sini (lihat `Variable::value`) — hanya namanya,
 /// jadi panel UI tidak bisa menampilkan isi secret sama sekali.
@@ -912,6 +934,7 @@ fn main() {
             stop_daemon,
             run_workflow,
             shadow_run,
+            shadow_mode,
             get_alerts,
             set_alerts,
             alarm_ringing,

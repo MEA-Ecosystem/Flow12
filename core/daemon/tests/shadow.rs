@@ -56,3 +56,30 @@ fn pilihan_node_dan_baca_file_disimulasikan() {
 
     assert!(shadow::run(dir.path(), &wf, &["hantu".to_string()], "", false).is_err());
 }
+
+fn tool(root: &std::path::Path, name: &str) -> String {
+    let line = format!(
+        r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{name}","arguments":{{}}}}}}"#
+    );
+    flow12d::mcp::handle(root, &line).unwrap().to_string()
+}
+
+#[test]
+fn mcp_terkunci_selama_mode_bayangan() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let locked = |name: &str| tool(root, name).contains("mode bayangan");
+
+    tool(root, "shadow_open");
+    assert!(locked("run_workflow"));
+    assert!(!tool(root, "list_workflows").contains("terkunci"));
+    tool(root, "shadow_close");
+    assert!(!locked("run_workflow"));
+
+    shadow::set_gui(root, true).unwrap();
+    assert!(locked("run_workflow"));
+    tool(root, "shadow_close");
+    assert!(locked("run_workflow"), "AI tidak boleh membuka kunci milik user");
+    shadow::set_gui(root, false).unwrap();
+    assert!(!locked("run_workflow"));
+}

@@ -1564,6 +1564,10 @@ export default function App() {
   useEffect(() => {
     if (shadow && !list.some((w) => w.id === currentId)) setShadow(false);
   }, [shadow, list, currentId]);
+  // Beri tahu daemon/MCP, supaya AI ikut terkunci.
+  useEffect(() => {
+    api.shadow_mode({ active: shadow }).catch((e) => setNotice({ kind: "error", text: `AI belum terkunci: ${errText(e)}` }));
+  }, [shadow]);
   /** Menu yang dikunci selama mode bayangan. */
   const blockLocked = (e) => {
     if (shadow && e.target.closest("[data-lock]")) {

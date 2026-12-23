@@ -11,9 +11,51 @@ use crate::query::QueryFormat;
 use crate::variables::VariableStore;
 use crate::{nodes, query, run_log};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Duration;
 use uuid::Uuid;
+
+// ------------------------------------------------------------- status mode
+// Dua sumber: user di aplikasi (penanda file, lintas proses) dan AI sendiri
+// lewat shadow_open (di memori proses server MCP).
+
+const GUI_FILE: &str = "shadow-gui";
+/// Penanda yang tidak diperbarui selama ini dianggap sisa aplikasi yang mati.
+const GUI_STALE: Duration = Duration::from_secs(15);
+
+static AI_OPEN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Dipanggil aplikasi: nyalakan (dan ulangi berkala) atau matikan penanda.
+pub fn set_gui(root: &Path, on: bool) -> std::io::Result<()> {
+    let file = root.join(GUI_FILE);
+    if on {
+        std::fs::write(file, b"1")
+    } else {
+        match std::fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+}
+
+pub fn gui_active(root: &Path) -> bool {
+    std::fs::metadata(root.join(GUI_FILE))
+        .and_then(|m| m.modified())
+        .is_ok_and(|at| at.elapsed().map_or(true, |age| age < GUI_STALE))
+}
+
+pub fn set_ai(root: &Path, on: bool) {
+    let mut open = AI_OPEN.lock().unwrap_or_else(|p| p.into_inner());
+    open.retain(|p| p != root);
+    if on {
+        open.push(root.to_path_buf());
+    }
+}
+
+pub fn ai_active(root: &Path) -> bool {
+    AI_OPEN.lock().unwrap_or_else(|p| p.into_inner()).iter().any(|p| p == root)
+}
 
 /// Hasil satu node dalam mode bayangan.
 #[derive(Debug, Clone, serde::Serialize)]

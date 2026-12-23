@@ -228,8 +228,18 @@ fn tools(root: &Path, access: Access) -> Value {
             },
         },
         {
+            "name": "shadow_open",
+            "description": "Masuk mode bayangan (seperti di aplikasi): hanya alat baca dan shadow_run yang bisa dipakai, sampai shadow_close.",
+            "inputSchema": { "type": "object", "properties": {} },
+        },
+        {
+            "name": "shadow_close",
+            "description": "Keluar dari mode bayangan yang dibuka dengan shadow_open. Tidak bisa mengeluarkan user dari mode bayangan di aplikasi.",
+            "inputSchema": { "type": "object", "properties": {} },
+        },
+        {
             "name": "shadow_run",
-            "description": "Mode Bayangan (dry run): uji seluruh workflow atau node tertentu TANPA efek nyata. Shell, HTTP, Python, tulis/hapus file, pesan, clipboard, dan variabel hanya disimulasikan; secret tidak dibuka; tidak masuk riwayat dan tidak mengganggu eksekusi asli. Boleh untuk workflow nonaktif/belum disetujui (baca file ikut disimulasikan). Hasil node simulasi diambil dari eksekusi terakhir bila ada.",
+            "description": "Perlu shadow_open dulu. Mode Bayangan (dry run): uji seluruh workflow atau node tertentu TANPA efek nyata. Shell, HTTP, Python, tulis/hapus file, pesan, clipboard, dan variabel hanya disimulasikan; secret tidak dibuka; tidak masuk riwayat dan tidak mengganggu eksekusi asli. Boleh untuk workflow nonaktif/belum disetujui (baca file ikut disimulasikan). Hasil node simulasi diambil dari eksekusi terakhir bila ada.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -315,6 +325,7 @@ const ALWAYS_ALLOW: &[&str] = &[
     "list_workflows", "get_workflow", "list_variables", "get_guide", "get_node_help",
     "validate_workflow", "workflow_history", "get_run", "recent_runs", "next_runs",
     "terminal_list", "terminal_read", "terminal_open", "terminal_close", "duplicate_workflow",
+    "shadow_open", "shadow_close",
 ];
 
 /// Alat standar yang bisa merusak, menimpa, atau menjalankan sesuatu.
@@ -524,7 +535,7 @@ fn is_failed(value: &Value) -> bool {
 
 const GUIDE_OVERVIEW: &str = "\
 Flow12: workflow = rangkaian node. Satu node trigger di awal, lalu node aksi/logika yang disambung. Data tiap node diteruskan ke node berikutnya sebagai teks (`prev`).
-Alat: list_workflows, get_workflow, run_workflow, workflow_history, get_run, set_workflow_enabled, create_workflow, update_workflow, delete_workflow, validate_workflow, duplicate_workflow, run_node, shadow_run, recent_runs, next_runs, stop_run, list_variables, get_guide, get_node_help.
+Alat: list_workflows, get_workflow, run_workflow, workflow_history, get_run, set_workflow_enabled, create_workflow, update_workflow, delete_workflow, validate_workflow, duplicate_workflow, run_node, shadow_open, shadow_run, shadow_close, recent_runs, next_runs, stop_run, list_variables, get_guide, get_node_help.
 Jenis node: TriggerManual/TriggerSchedule/TriggerFileWatch/TriggerWebhook/TriggerSystemEvent (pemicu); RunShellCommand, HttpRequest, Notify, SetVariable, Log, Regex, Template, Archive, Clipboard, Telegram, Discord; ReadFile, WriteFile, AppendFile, ListFiles, MoveFile, CopyFile, DeleteFile, Query (file/data); Condition, Switch, Transform (logika); Delay; ForEach, Parallel, TryCatch, While (banyak jalur); SubWorkflow (menjalankan workflow lain).
 Isian tiap jenis: get_node_help(types:[...]), minta beberapa jenis sekaligus (maks. 8). Topik lain di get_guide(topic): buat (contoh dan aturan menulis), template, perilaku, pemicu.
 Aturan: jalankan hanya atas permintaan user. delete_workflow permanen: hanya atas permintaan user. Workflow yang kamu buat/ubah selalu nonaktif dulu: jelaskan isinya ke user, lalu aktifkan dengan set_workflow_enabled kalau user setuju (atau user mengaktifkannya sendiri di Flow12).";
@@ -681,7 +692,22 @@ fn missing_variables(workflow: &crate::model::Workflow, known: &[String]) -> Vec
 
 const PENDING_REVIEW: &str = "workflow ini dibuat/diubah AI atau diimpor dan belum diaktifkan. Aktifkan dulu dengan set_workflow_enabled (setelah user setuju), atau user bisa mengaktifkannya sendiri di aplikasi Flow12.";
 
+/// Alat yang tetap boleh selama mode bayangan: hanya membaca, atau mode itu sendiri.
+const SHADOW_SAFE: &[&str] = &[
+    "list_workflows", "get_workflow", "list_variables", "get_guide", "get_node_help",
+    "validate_workflow", "workflow_history", "get_run", "recent_runs", "next_runs",
+    "shadow_open", "shadow_run", "shadow_close",
+];
+
 fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<String, String> {
+    let by_user = crate::shadow::gui_active(root);
+    if (by_user || crate::shadow::ai_active(root)) && !SHADOW_SAFE.contains(&name) {
+        return Err(if by_user {
+            "user sedang dalam mode bayangan di aplikasi Flow12; alat ini terkunci sampai user keluar. Yang bisa dipakai: alat baca dan shadow_open/shadow_run.".to_string()
+        } else {
+            "sedang dalam mode bayangan; panggil shadow_close dulu untuk memakai alat ini".to_string()
+        });
+    }
     if name.starts_with("terminal_") {
         return mcp_terminal::call(root, access, name, arguments);
     }
@@ -896,7 +922,19 @@ fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<St
                 }
             }
         }
+        "shadow_open" => {
+            crate::shadow::set_ai(root, true);
+            pretty(json!({ "mode": "bayangan", "aktif": true, "petunjuk": "Uji dengan shadow_run. Alat yang mengubah atau menjalankan sesuatu terkunci sampai shadow_close." }))
+        }
+        "shadow_close" => {
+            crate::shadow::set_ai(root, false);
+            let locked = crate::shadow::gui_active(root);
+            pretty(json!({ "aktif": locked, "catatan": if locked { "user masih dalam mode bayangan di aplikasi; hanya user yang bisa keluar dari itu" } else { "kembali ke mode biasa" } }))
+        }
         "shadow_run" => {
+            if !crate::shadow::ai_active(root) {
+                return Err("panggil shadow_open dulu".to_string());
+            }
             let id = permitted()?;
             let workflow = store.load(id).map_err(|e| e.to_string())?;
             let wanted: Vec<String> = arguments["nodes"]
