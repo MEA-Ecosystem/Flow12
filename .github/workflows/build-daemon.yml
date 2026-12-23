@@ -1,0 +1,16 @@
+name: Build daemon (uji)
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+      - run: cargo build --release -p flow12d
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flow12d
+          path: |
+            target/release/flow12d
+            install-server.sh
