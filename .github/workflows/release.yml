@@ -102,8 +102,16 @@ jobs:
 
   build-daemon:
     needs: create-draft-release
-    # Ubuntu lama supaya binary jalan juga di server dengan glibc lebih tua.
-    runs-on: ubuntu-22.04
+    # Ubuntu 22.04 supaya binary jalan di Ubuntu 22.04+ dan Debian 12+.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -121,9 +129,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          tar -czf flow12d-linux-x86_64.tar.gz -C target/release flow12d
-          sha256sum flow12d-linux-x86_64.tar.gz > flow12d-linux-x86_64.tar.gz.sha256
-          gh release upload "$GITHUB_REF_NAME" flow12d-linux-x86_64.tar.gz flow12d-linux-x86_64.tar.gz.sha256 --clobber
+          aset="flow12d-linux-${{ matrix.arch }}.tar.gz"
+          tar -czf "$aset" -C target/release flow12d
+          sha256sum "$aset" > "$aset.sha256"
+          gh release upload "$GITHUB_REF_NAME" "$aset" "$aset.sha256" --clobber
 
   publish-release:
     # Job ini HANYA jalan kalau semua build di atas sukses.
