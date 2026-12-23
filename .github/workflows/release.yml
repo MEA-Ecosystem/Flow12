@@ -100,12 +100,37 @@ jobs:
           includeUpdaterJson: true
           args: --config '{"bundle":{"createUpdaterArtifacts":true}}'
 
+  build-daemon:
+    needs: create-draft-release
+    # Ubuntu lama supaya binary jalan juga di server dengan glibc lebih tua.
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install dependensi
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+
+      - name: Build flow12d
+        run: cargo build --release -p flow12d
+
+      - name: Bungkus dan unggah ke draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tar -czf flow12d-linux-x86_64.tar.gz -C target/release flow12d
+          sha256sum flow12d-linux-x86_64.tar.gz > flow12d-linux-x86_64.tar.gz.sha256
+          gh release upload "$GITHUB_REF_NAME" flow12d-linux-x86_64.tar.gz flow12d-linux-x86_64.tar.gz.sha256 --clobber
+
   publish-release:
     # Job ini HANYA jalan kalau semua build di atas sukses.
     # Kalau ada satu platform gagal, job ini tidak jalan,
     # draft release TIDAK dipublikasikan, dan "latest release"
     # yang user lihat tetap versi sebelumnya yang sudah terbukti aman.
-    needs: build-and-upload
+    needs: [build-and-upload, build-daemon]
     runs-on: ubuntu-latest
     steps:
       - name: Publikasikan release (hapus status draft)
