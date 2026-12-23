@@ -7,11 +7,13 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 ## [Unreleased]
 
 ### Ditambahkan (mode server, tahap awal)
+- `flow12d remote tunnel on|off` dan `remote cloudflared install`, supaya quick tunnel bisa diatur tanpa aplikasi desktop
 - `install-server.sh` dan service systemd `flow12d`; rilis menyertakan binary daemon Linux x86_64 (lihat `docs/server.md`)
 - `flow12d secrets use-file`: secret disimpan di `secrets.json` (izin 0600, tidak terenkripsi) untuk server tanpa keyring. Hanya Linux/macOS
 - Perintah `flow12d var`, `enable`, `disable`, `import`, dan `history`; daftar workflow kini menampilkan status aktif
 
 ### Diperbaiki
+- Daemon di server tanpa `notify-send` tidak lagi mencatat susulan jadwal sebagai kegagalan; saran perintah di server memakai `sudo flow12`
 - Peringatan keliru "isian 'catch_up' tidak dikenal" saat nilainya `skip`
 
 ## [0.4.0] - 2026-12-22

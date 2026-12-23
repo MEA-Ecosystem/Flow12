@@ -117,7 +117,8 @@ fn notify_missed(missed: &[Missed]) {
         .collect::<Vec<_>>()
         .join("\n");
     if let Err(e) = crate::notify::send(&format!("Flow12: {total} jadwal terlewat"), &detail) {
-        eprintln!("gagal mengirim notifikasi susulan: {e}");
+        // Server tanpa desktop: cukup dicatat sebagai informasi.
+        println!("notifikasi desktop tidak tersedia ({e}); susulan:\n{detail}");
     }
 }
 

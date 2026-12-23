@@ -41,7 +41,7 @@ utama() {
   # Perintah `flow12` selalu bekerja di data milik user flow12, bukan milik root.
   cat > /usr/local/bin/flow12 <<WRAP
 #!/bin/sh
-exec runuser -u $PENGGUNA -- env HOME=$RUMAH XDG_DATA_HOME=$RUMAH/.local/share /usr/local/bin/flow12d "\$@"
+exec runuser -u $PENGGUNA -- env FLOW12_CLI="sudo flow12" HOME=$RUMAH XDG_DATA_HOME=$RUMAH/.local/share /usr/local/bin/flow12d "\$@"
 WRAP
   chmod 755 /usr/local/bin/flow12
 

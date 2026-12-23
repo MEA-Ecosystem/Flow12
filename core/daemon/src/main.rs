@@ -18,7 +18,7 @@ use anyhow::{bail, Context};
 use flow12d::executor::{execute, DefaultRunner, Execution, Status};
 use flow12d::ipc::{send, Request};
 use flow12d::mcp_http::Supervisor;
-use flow12d::{daemon, mcp, remote, run_log, transfer};
+use flow12d::{cloudflared, daemon, mcp, remote, run_log, transfer};
 use flow12d::model::Workflow;
 use flow12d::storage::{data_dir, WorkflowStore};
 use flow12d::variables::VariableStore;
@@ -181,10 +181,15 @@ fn report(root: &Path, run: &Execution) {
     daemon::record(root, run);
 }
 
-const REMOTE_USAGE: &str = "pemakaian: flow12d remote [list | status | enable | disable | token [new] | port <n> | host <host|none> | mode <try|normal> | provider <cloudflare|tailscale> | tunnel-token [none] | named <on|off> | serve | allow <id> | deny <id>]";
+const REMOTE_USAGE: &str = "pemakaian: flow12d remote [list | status | enable | disable | token [new] | port <n> | host <host|none> | mode <try|normal> | provider <cloudflare|tailscale> | tunnel-token [none] | named <on|off> | tunnel <on|off> | cloudflared [install] | serve | allow <id> | deny <id>]";
 
 /// Pengaturan akses MCP jarak jauh. Perubahan berlaku dalam beberapa detik
 /// di daemon yang sedang berjalan (daemon membaca ulang berkas ini tiap putaran).
+/// Nama perintah untuk saran di layar; diisi wrapper `flow12` di server.
+fn cli() -> String {
+    std::env::var("FLOW12_CLI").unwrap_or_else(|_| "flow12d".into())
+}
+
 fn remote_cli(root: &Path, store: &WorkflowStore, args: &[&str]) -> anyhow::Result<()> {
     let mut access = remote::load(root)?;
     match args {
@@ -198,6 +203,9 @@ fn remote_cli(root: &Path, store: &WorkflowStore, args: &[&str]) -> anyhow::Resu
             }
         }
         ["status"] => {
+            if access.mode() == remote::Mode::Try {
+                println!("quick tunnel:     {}", if access.tunnel() { "dinyalakan".to_string() } else { format!("mati (`{} remote tunnel on`)", cli()) });
+            }
             println!("akses jarak jauh: {}", if access.enabled() { "aktif" } else { "mati" });
             println!("port lokal:       {} (hanya 127.0.0.1)", access.port());
             match access.mode() {
@@ -207,15 +215,15 @@ fn remote_cli(root: &Path, store: &WorkflowStore, args: &[&str]) -> anyhow::Resu
                     println!(
                         "tunnel bernama:   {}, token tunnel {}",
                         if access.named_tunnel() { "dinyalakan" } else { "mati" },
-                        if access.tunnel_token().is_some() { "ada" } else { "belum diisi (`flow12d remote tunnel-token`)" },
+                        if access.tunnel_token().is_some() { "ada".to_string() } else { format!("belum diisi (`{} remote tunnel-token`)", cli()) },
                     );
                 }
             }
             match access.connector_url() {
                 Some(url) => println!("URL konektor:     {url}"),
-                None => println!("URL konektor:     belum ada (atur dengan `flow12d remote host <host-publik>`)"),
+                None => println!("URL konektor:     belum ada (quick tunnel: `{0} remote tunnel on`; alamat sendiri: `{0} remote host <host-publik>`)", cli()),
             }
-            println!("token:            {}", if access.token().is_some() { "ada (`flow12d remote token`)" } else { "belum dibuat" });
+            println!("token:            {}", if access.token().is_some() { format!("ada (`{} remote token`)", cli()) } else { "belum dibuat".to_string() });
             println!("workflow diizinkan: {}", access.ids().count());
         }
         ["enable"] => {
@@ -223,9 +231,9 @@ fn remote_cli(root: &Path, store: &WorkflowStore, args: &[&str]) -> anyhow::Resu
             access.ensure_token();
             remote::save(root, &access)?;
             println!("akses jarak jauh dinyalakan; daemon menyalakan server di 127.0.0.1:{} dalam beberapa detik", access.port());
-            println!("(tanpa daemon: jalankan `flow12d remote serve`)");
+            println!("(tanpa daemon: jalankan `{} remote serve`)", cli());
             if access.public_host().is_none() {
-                println!("langkah berikutnya: pasang tunnel ke port itu, lalu `flow12d remote host <host-publik>`");
+                println!("langkah berikutnya: `{0} remote tunnel on`, atau pasang tunnel sendiri lalu `{0} remote host <host-publik>`", cli());
             }
         }
         ["disable"] => {
@@ -302,9 +310,32 @@ fn remote_cli(root: &Path, store: &WorkflowStore, args: &[&str]) -> anyhow::Resu
                 println!("(berjalan kalau mode normal + Cloudflare, token tunnel dan host publik sudah diisi, dan daemon menyala)");
             }
         }
+        ["tunnel", state @ ("on" | "off")] => {
+            let on = *state == "on";
+            if on && cloudflared::locate(root).is_none() {
+                bail!("cloudflared belum ada; jalankan `{} remote cloudflared install`", cli());
+            }
+            access.set_tunnel(on);
+            remote::save(root, &access)?;
+            println!("quick tunnel: {}", if on { "dinyalakan" } else { "dimatikan" });
+            if on {
+                println!("(berjalan kalau akses jarak jauh aktif, mode try, dan daemon menyala; lihat `{} remote status`)", cli());
+            }
+        }
+        ["cloudflared"] => match cloudflared::locate(root) {
+            Some(found) => println!("cloudflared: {}", found.path.display()),
+            None => println!("cloudflared belum ada (`{} remote cloudflared install`)", cli()),
+        },
+        ["cloudflared", "install"] => {
+            let platform = cloudflared::Platform::current().context("platform ini belum didukung; pasang cloudflared sendiri")?;
+            let plan = cloudflared::fetch_plan(root, platform).map_err(anyhow::Error::msg)?;
+            println!("mengunduh cloudflared {} dari {}", plan.version, plan.url);
+            let dest = cloudflared::install(root, platform, &plan.version).map_err(anyhow::Error::msg)?;
+            println!("terpasang: {}", dest.display());
+        }
         ["serve"] => {
             println!("server MCP jarak jauh berjalan di latar depan, tekan Ctrl+C untuk berhenti");
-            println!("(hanya melayani kalau `flow12d remote enable` sudah dijalankan)");
+            println!("(hanya melayani kalau `{} remote enable` sudah dijalankan)", cli());
             let mut supervisor = Supervisor::new(root);
             loop {
                 supervisor.tick();

@@ -30,7 +30,18 @@ sudo flow12 history
 journalctl -u flow12d
 ```
 
-Akses jarak jauh untuk asisten AI: `sudo flow12 remote help`.
+## Akses jarak jauh (quick tunnel)
+
+```bash
+sudo flow12 remote cloudflared install
+sudo flow12 remote enable
+sudo flow12 remote tunnel on
+sudo flow12 remote allow <id>
+sudo flow12 remote status   # URL konektor
+sudo flow12 remote token    # kunci API; jangan ditempel di chat
+```
+
+Selesai: `sudo flow12 remote disable`. Pilihan lain: `sudo flow12 remote help`.
 
 ## Keamanan
 
