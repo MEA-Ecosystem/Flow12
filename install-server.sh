@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Memasang atau memperbarui daemon Flow12 di server Linux (Debian/Ubuntu, x86_64, systemd).
+# Memasang atau memperbarui daemon Flow12 di server Linux
+# (Ubuntu 22.04+ atau Debian 12+, x86_64 atau ARM64, systemd).
 #   sudo bash install-server.sh                  # unduh dari rilis terbaru
 #   sudo bash install-server.sh /path/ke/flow12d # pakai binary buatan sendiri
 set -euo pipefail
 
 REPO="MEA-Ecosystem/Flow12"
-ASET="flow12d-linux-x86_64.tar.gz"
 PENGGUNA="flow12"
 RUMAH="/var/lib/flow12"
 gagal() { echo "Flow12: $*" >&2; exit 1; }
@@ -13,7 +13,12 @@ gagal() { echo "Flow12: $*" >&2; exit 1; }
 # Semuanya di dalam fungsi, supaya unduhan yang terputus tidak menjalankan separuh skrip.
 utama() {
   [ "$(id -u)" = "0" ] || gagal "jalankan dengan sudo."
-  [ "$(uname -m)" = "x86_64" ] || gagal "baru tersedia untuk x86_64."
+  case "$(uname -m)" in
+    x86_64) arsitektur="x86_64" ;;
+    aarch64 | arm64) arsitektur="aarch64" ;;
+    *) gagal "arsitektur $(uname -m) belum didukung (hanya x86_64 dan ARM64)." ;;
+  esac
+  ASET="flow12d-linux-$arsitektur.tar.gz"
   command -v apt-get >/dev/null || gagal "butuh apt (Debian atau Ubuntu)."
   command -v systemctl >/dev/null || gagal "butuh systemd."
 

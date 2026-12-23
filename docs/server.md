@@ -1,6 +1,13 @@
 # Flow12 di server (beta)
 
-Daemon saja, tanpa aplikasi desktop. Debian/Ubuntu x86_64 dengan systemd.
+Daemon saja, tanpa aplikasi desktop.
+
+## Kompatibilitas
+
+- **Ubuntu 22.04+** atau **Debian 12+**, dengan systemd
+- Prosesor **x86_64** atau **ARM64** (aarch64)
+
+Belum didukung: Ubuntu 20.04 / Debian 11 ke bawah, dan distro tanpa `apt` (AlmaLinux, Rocky, RHEL, Amazon Linux).
 
 ## Pasang
 

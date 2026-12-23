@@ -104,6 +104,10 @@ Semua installer ada di [halaman Releases](https://github.com/MEA-Ecosystem/Flow1
 
 ---
 
+## Mode Server (beta)
+
+Daemon Flow12 juga bisa dipasang di server tanpa desktop. Kompatibel dengan **Ubuntu 22.04+** atau **Debian 12+** (x86_64 dan ARM64). Cara pasang: [docs/server.md](docs/server.md).
+
 ## Peta Repo
 
 ```
