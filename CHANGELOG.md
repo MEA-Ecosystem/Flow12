@@ -6,6 +6,8 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
 ### Ditambahkan (mode server, tahap awal)
 - Mode server mendukung ARM64 selain x86_64; syaratnya Ubuntu 22.04+ atau Debian 12+
 - `flow12d remote tunnel on|off` dan `remote cloudflared install`, supaya quick tunnel bisa diatur tanpa aplikasi desktop
