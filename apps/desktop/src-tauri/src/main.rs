@@ -565,6 +565,15 @@ async fn run_workflow(id: Uuid) -> CmdResult<Execution> {
     .map_err(|e| e.to_string())?
 }
 
+/// Mode bayangan: menguji isi editor (belum tersimpan pun bisa) tanpa efek nyata.
+/// Tidak lewat daemon, jadi eksekusi yang sedang berjalan tidak tersentuh.
+#[tauri::command]
+async fn shadow_run(workflow: Workflow, nodes: Vec<String>) -> CmdResult<flow12d::shadow::Report> {
+    tauri::async_runtime::spawn_blocking(move || flow12d::shadow::run(&root()?, &workflow, &nodes, "", false))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Daftar seluruh variable global ("Secret"). Nilai variable secret
 /// TIDAK PERNAH ikut di sini (lihat `Variable::value`) — hanya namanya,
 /// jadi panel UI tidak bisa menampilkan isi secret sama sekali.
@@ -902,6 +911,7 @@ fn main() {
             start_daemon,
             stop_daemon,
             run_workflow,
+            shadow_run,
             get_alerts,
             set_alerts,
             alarm_ringing,

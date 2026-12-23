@@ -2,6 +2,7 @@
 // jadi tidak ada hex di sini — warna ditentukan oleh CSS lewat token MEA.
 
 const P = {
+  incognito: (<><path d="M3 11h18" /><path d="M6 11 8 5l4 1.5L16 5l2 6" /><circle cx="7" cy="17" r="3" /><circle cx="17" cy="17" r="3" /><path d="M10 16.5c1.2-.8 2.8-.8 4 0" /></>),
   bolt: <path d="M13 2 4 14h7l-1 8 9-12h-7z" />,
   clock: (<><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>),
   folderEye: (<><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><circle cx="12" cy="13" r="2.2" /></>),

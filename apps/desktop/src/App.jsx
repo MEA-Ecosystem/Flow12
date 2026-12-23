@@ -31,6 +31,7 @@ import Shortcuts from "./Shortcuts";
 import TerminalPanel from "./TerminalPanel";
 import WindowControls from "./WindowControls";
 import Icon from "./icons";
+import "./shadow.css";
 
 const nodeTypes = { step: StepNode };
 const WAKTU = new Intl.DateTimeFormat("id-ID", { dateStyle: "short", timeStyle: "medium" });
@@ -85,7 +86,7 @@ function Menu({ children, label = "Menu lain", icon = "more", align = "right", c
 /* ===================================================================
    Editor
    =================================================================== */
-function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShortcuts, onImport, onTerminal }) {
+function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted, onDirty, onShortcuts, onImport, onTerminal }) {
   const flow = useReactFlow();
   const zoom = useStore((s) => s.transform[2]);
   const [canvasEl, setCanvasEl] = useState(null);
@@ -170,6 +171,65 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
   }, [message]);
 
   const selected = nodes.find((n) => n.selected);
+  const picked = nodes.filter((n) => n.selected);
+  const [report, setReport] = useState(null);
+
+  // Isi editor sebelum mode bayangan; dikembalikan saat keluar supaya editan uji tidak ikut tersimpan.
+  const before = useRef(null);
+  const clearMarks = (all) => all.map((n) => ({ ...n, data: { ...n.data, status: undefined } }));
+  useEffect(() => {
+    if (shadow) {
+      before.current = { version: seen.current, nodes, edges, dirty, saveState, history: historyStack.current, future: futureStack.current };
+      historyStack.current = [];
+      futureStack.current = [];
+      setHist({ u: 0, r: 0 });
+      setNodes(clearMarks);
+      setReport(null);
+      setMessage(null);
+      setConfirmDelete(false);
+    } else if (before.current) {
+      const old = before.current;
+      before.current = null;
+      // Kalau workflow diubah dari luar selama uji, versi barunya yang dipakai.
+      if (old.version === seen.current) {
+        setNodes(old.nodes);
+        setEdges(old.edges);
+        setDirty(old.dirty);
+        setSaveState(old.saveState);
+      } else {
+        const loaded = toFlow(base.current);
+        setNodes(loaded.nodes);
+        setEdges(loaded.edges);
+        setDirty(false);
+        setSaveState("saved");
+      }
+      historyStack.current = old.history;
+      futureStack.current = old.future;
+      syncHist();
+      setReport(null);
+      setConsoleTab("overview");
+    }
+  }, [shadow]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const shadowRun = async () => {
+    if (busy) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const ids = picked.map((n) => n.id);
+      const result = await api.shadow_run({ workflow: build(), nodes: ids });
+      const status = {};
+      for (const s of result.steps) if (status[s.node_id] !== "failed") status[s.node_id] = s.status;
+      setNodes((all) => all.map((n) => ({ ...n, data: { ...n.data, status: status[n.id] } })));
+      setReport(result);
+      setConsoleTab("shadow");
+      setConsoleHeight((h) => (h < CONSOLE_OPEN ? CONSOLE_OPEN : h));
+    } catch (e) {
+      setMessage({ kind: "error", text: errText(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
   const touch = () => {
     setDirty(true);
     setSaveState("unsaved");
@@ -307,6 +367,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
   });
 
   const save = async () => {
+    if (shadow) return false;
     // Node "Jalankan workflow" harus sudah memilih workflow; kalau tidak, daemon menolak seluruh simpanan.
     const unset = nodes.find((n) => n.data.form.type === "SubWorkflow" && !n.data.form.workflow_id);
     if (unset) {
@@ -332,6 +393,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
   };
 
   const run = async () => {
+    if (shadow) return shadowRun();
     if (busy) return;
     setBusy(true);
     setMessage(null);
@@ -381,7 +443,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
   const liveRun = useMemo(() => latestLiveRun(live.events, live.baseline), [live.events, live.baseline]);
   const liveSig = liveRun ? `${liveRun.runId}|${JSON.stringify(liveRun.statuses)}` : "";
   useEffect(() => {
-    if (!liveRun) return;
+    if (!liveRun || shadow) return;
     setNodes((all) => all.map((n) => ({ ...n, data: { ...n.data, status: liveRun.statuses[n.id] } })));
   }, [liveSig]); // eslint-disable-line react-hooks/exhaustive-deps
   // Node di dalam ForEach punya banyak langkah: tampilkan yang gagal, atau yang terakhir.
@@ -549,7 +611,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
     setLibraryOpen(true);
   };
 
-  const commands = [
+  const allCommands = [
     ...PALETTE.flatMap(([, kinds]) =>
       kinds.map((k) => ({
         id: `add-${k}`,
@@ -578,6 +640,8 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
     { id: "reset", label: "Kembalikan posisi panel", group: "default", icon: "sparkle", action: resetPanels },
     { id: "keys", label: "Pintasan keyboard", group: "default", icon: "keyboard", hint: "Ctrl+/", action: onShortcuts },
   ];
+
+  const commands = shadow ? allCommands.filter((c) => !["save", "term"].includes(c.id)) : allCommands;
 
   useEffect(() => {
     const onKey = (e) => {
@@ -641,7 +705,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dirty, nodes, edges, name, enabled, cmdOpen, consoleHeight, libraryOpen, inspectorOpen]);
+  }, [shadow, busy, dirty, nodes, edges, name, enabled, cmdOpen, consoleHeight, libraryOpen, inspectorOpen]);
 
   const startConsoleResize = (e) => {
     e.preventDefault();
@@ -686,19 +750,19 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
   const sv = saveMap[saveState];
 
   const setStatus = (v) => {
-    if (v === enabled) return;
+    if (shadow || v === enabled) return;
     setEnabled(v);
     touch();
   };
 
   const topbar = (
     <>
-      <div className="bar-title">
+      <div className="bar-title" title={shadow ? "Dalam mode bayangan" : undefined}>
         <div
           className={`state-seg ${enabled ? "is-on" : ""}`}
           role="radiogroup"
           aria-label="Status workflow"
-          title="Jadwal dan pantau folder hanya berjalan saat workflow aktif"
+          title={shadow ? "Dalam mode bayangan" : "Jadwal dan pantau folder hanya berjalan saat workflow aktif"}
         >
           <i className="state-thumb" />
           <button role="radio" aria-checked={enabled} className={enabled ? "on" : ""} onClick={() => setStatus(true)}>
@@ -713,6 +777,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
             className="title-input"
             aria-label="Nama workflow"
             value={name}
+            readOnly={shadow}
             size={Math.min(Math.max(name.length, 8), 32)}
             onChange={(e) => {
               setName(e.target.value);
@@ -721,7 +786,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
           />
           <Icon name="pencil" size={14} />
         </label>
-          <Menu label="Menu workflow" icon="chevronDown" align="left" className="icon-btn-sm">
+          {!shadow && <Menu label="Menu workflow" icon="chevronDown" align="left" className="icon-btn-sm">
             <button role="menuitem" onClick={save} disabled={saveState === "saving" || saveState === "saved"}>
               <Icon name="check" size={16} />
               Simpan
@@ -756,7 +821,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
             Hapus workflow
           </button>
         )}
-          </Menu>
+          </Menu>}
       </div>
 
       <span className="bar-drag" data-tauri-drag-region />
@@ -768,13 +833,17 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
       </button>
       <span className="bar-drag" data-tauri-drag-region />
 
-      <button className={`save-pill ${sv.cls}`} onClick={save} disabled={saveState === "saving" || saveState === "saved"} title="Status penyimpanan lokal (Ctrl+S)">
+      <button className={`save-pill ${sv.cls}`} onClick={save} disabled={shadow || saveState === "saving" || saveState === "saved"} title={shadow ? "Dalam mode bayangan" : "Status penyimpanan lokal (Ctrl+S)"}>
         <Icon name={sv.icon} size={15} className={saveState === "saving" ? "spin" : ""} />
-        {sv.label}
+        {shadow ? "Tidak disimpan" : sv.label}
       </button>
-      <button className={`btn btn-go ${busy ? "is-busy" : ""}`} onClick={run} disabled={busy} title="Jalankan workflow (Ctrl+Enter)">
+      <button className={`btn shadow-toggle ${shadow ? "is-on" : ""}`} onClick={() => onShadow(!shadow)} disabled={busy} aria-pressed={shadow} title={shadow ? "Keluar dari mode bayangan" : "Mode bayangan: uji tanpa efek nyata"}>
+        <Icon name="incognito" size={16} />
+        {shadow ? "Keluar" : "Bayangan"}
+      </button>
+      <button className={`btn btn-go ${busy ? "is-busy" : ""}`} onClick={run} disabled={busy} title={shadow ? "Uji tanpa efek nyata (Ctrl+Enter). Shift+seret atau Ctrl+klik untuk memilih beberapa node" : "Jalankan workflow (Ctrl+Enter)"}>
         <span className="run-play"><Icon name="play" size={11} /></span>
-        <span>{busy ? "Berjalan" : "Jalankan"}</span>
+        <span>{busy ? "Berjalan" : !shadow ? "Jalankan" : picked.length ? `Uji ${picked.length} node` : "Uji semua"}</span>
         <kbd className="run-kbd">Ctrl ↵</kbd>
       </button>
       <button className="btn" disabled title="Debug — segera hadir">
@@ -830,6 +899,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
           onDrop={onDrop}
           deleteKeyCode={["Delete", "Backspace"]}
           colorMode={theme}
+          multiSelectionKeyCode={["Control", "Meta"]}
           snapToGrid
           snapGrid={[12, 12]}
           minZoom={0.3}
@@ -888,6 +958,13 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
               Dibuat atau diubah oleh AI, atau diimpor, dan belum kamu setujui. Cek tiap node (terutama perintah, URL, dan
               skrip), lalu pilih <b>Aktif</b> di sini, atau setujui langsung lewat chat dengan AI-nya.
             </span>
+          </div>
+        )}
+
+        {shadow && (
+          <div className="shadow-badge" role="status">
+            <Icon name="incognito" size={15} />
+            Mode bayangan. Tidak ada yang dijalankan sungguhan atau disimpan.
           </div>
         )}
 
@@ -1038,6 +1115,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
           )}
           <div className="tabs tabs-inline" role="tablist">
             {[
+              ...(shadow ? [["shadow", "Bayangan"]] : []),
               ["overview", "Ringkasan"],
               ["live", "Langsung"],
               ["history", "Riwayat"],
@@ -1061,6 +1139,7 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
         </header>
         {consoleExpanded && (
           <div className={`console-body ${consoleTab === "live" ? "is-live" : ""}`}>
+            {consoleTab === "shadow" && <ShadowReport report={report} />}
             {consoleTab === "overview" && <ConsoleOverview run={lastRun} labels={labels} />}
             {consoleTab === "live" && <LiveLog events={live.events} problem={live.problem} onClear={live.clear} />}
             {consoleTab === "history" && <History runs={runs} labels={labels} />}
@@ -1070,6 +1149,30 @@ function Editor({ workflow, theme, barSlot, onSaved, onDeleted, onDirty, onShort
 
       <CommandSearch open={cmdOpen} onClose={() => setCmdOpen(false)} commands={commands} />
     </div>
+  );
+}
+
+function ShadowReport({ report }) {
+  if (!report) {
+    return (
+      <div className="empty-state wide">
+        <Icon name="incognito" size={20} />
+        <strong>Belum diuji</strong>
+        <span>Tekan Uji semua, atau pilih node dulu (Ctrl+klik untuk beberapa).</span>
+      </div>
+    );
+  }
+  return (
+    <ol className="history shadow-report">
+      {report.steps.map((s, i) => (
+        <li key={i} className={`row-${s.status}`}>
+          <strong>{s.label}</strong>
+          <em className={`st-${s.status}`}> {s.status === "failed" ? "gagal" : s.plan ? "disimulasikan" : "dihitung"}</em>
+          {s.plan && <pre>Akan {s.plan.slice(0, 600)}</pre>}
+          {(!s.plan || s.output) && <pre>{s.output.slice(0, 600) || "(kosong)"}</pre>}
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -1443,14 +1546,43 @@ export default function App() {
     }
   });
 
+  const [shadow, setShadow] = useState(false);
+  const shadowRef = useRef(false);
+  shadowRef.current = shadow;
+  const enterShadow = (on) => {
+    if (on) {
+      setPage(null);
+      setDrawer(false);
+      setTermOpen(false);
+      setAccountPop(false);
+      setDaemonPop(false);
+      setShortcuts(false);
+    }
+    setShadow(on);
+  };
+  // Workflow yang sedang diuji hilang (mis. dihapus dari luar): keluar dari mode bayangan.
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
+    if (shadow && !list.some((w) => w.id === currentId)) setShadow(false);
+  }, [shadow, list, currentId]);
+  /** Menu yang dikunci selama mode bayangan. */
+  const blockLocked = (e) => {
+    if (shadow && e.target.closest("[data-lock]")) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+  const lock = (title) => ({ "data-lock": true, "aria-disabled": shadow || undefined, title: shadow ? "Dalam mode bayangan" : title });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = shadow ? "dark" : theme;
+    if (shadow) document.documentElement.dataset.shadow = "1";
+    else delete document.documentElement.dataset.shadow;
     try {
       localStorage.setItem("flow12.theme", theme);
     } catch {
       /* abaikan */
     }
-  }, [theme]);
+  }, [theme, shadow]);
 
   const fail = (e) => setNotice({ kind: "error", text: errText(e) });
 
@@ -1696,6 +1828,10 @@ export default function App() {
   useEffect(() => {
     const onKey = (e) => {
       const mod = e.ctrlKey || e.metaKey;
+      if (shadowRef.current && mod && ["`", "b", "n", "o"].includes(e.key.toLowerCase())) {
+        e.preventDefault();
+        return;
+      }
       if (mod && (e.key === "`" || e.code === "Backquote")) {
         e.preventDefault();
         setTermOpen((v) => !v);
@@ -1747,32 +1883,32 @@ export default function App() {
 
   return (
     <div className="app">
-      <nav className="rail" aria-label="Navigasi utama">
+      <nav className="rail" aria-label="Navigasi utama" onClickCapture={blockLocked}>
         <div className="rail-logo" data-tauri-drag-region>
           <img src="/icon.svg" alt="Flow12" draggable="false" />
         </div>
-        <button className={`rail-btn ${!current && !drawer && !page ? "is-active" : ""}`} onClick={() => { setPage(null); go(null); }} title="Beranda, contoh, dan cara pakai">
+        <button className={`rail-btn ${!current && !drawer && !page ? "is-active" : ""}`} onClick={() => { setPage(null); go(null); }} {...lock("Beranda, contoh, dan cara pakai")}>
           <Icon name="home" size={21} />
           <span>Beranda</span>
         </button>
-        <button className={`rail-btn ${drawer ? "is-active" : ""}`} onClick={() => { setPage(null); setDrawer((v) => !v); }} title="Daftar workflow (Ctrl+B)" aria-expanded={drawer}>
+        <button className={`rail-btn ${drawer ? "is-active" : ""}`} onClick={() => { setPage(null); setDrawer((v) => !v); }} {...lock("Daftar workflow (Ctrl+B)")} aria-expanded={drawer}>
           <Icon name="workflows" size={21} />
           <span>Workflow</span>
         </button>
-        <button className={`rail-btn ${termOpen ? "is-active" : ""}`} onClick={() => setTermOpen((v) => !v)} title="Terminal (Ctrl+`)" aria-pressed={termOpen}>
+        <button className={`rail-btn ${termOpen ? "is-active" : ""}`} onClick={() => setTermOpen((v) => !v)} {...lock("Terminal (Ctrl+`)")} aria-pressed={termOpen}>
           <Icon name="terminalSquare" size={21} />
           <span>Terminal</span>
         </button>
 
-        <button className={`rail-btn ${page === "secrets" ? "is-active" : ""}`} onClick={() => { setDrawer(false); setPage((p) => (p === "secrets" ? null : "secrets")); }} title="Secret: variable global untuk workflow (mis. password SMTP, API key)">
+        <button className={`rail-btn ${page === "secrets" ? "is-active" : ""}`} onClick={() => { setDrawer(false); setPage((p) => (p === "secrets" ? null : "secrets")); }} {...lock("Secret: variable global untuk workflow (mis. password SMTP, API key)")}>
           <Icon name="key" size={21} />
           <span>Secret</span>
         </button>
-        <button className={`rail-btn ${page === "settings" ? "is-active" : ""}`} onClick={() => { setDrawer(false); setPage((p) => (p === "settings" ? null : "settings")); }} title="Pengaturan">
+        <button className={`rail-btn ${page === "settings" ? "is-active" : ""}`} onClick={() => { setDrawer(false); setPage((p) => (p === "settings" ? null : "settings")); }} {...lock("Pengaturan")}>
           <Icon name="settings" size={21} />
           <span>Pengaturan</span>
         </button>
-        <button className={`rail-btn ${page === "about" ? "is-active" : ""}`} onClick={() => { setDrawer(false); setPage((p) => (p === "about" ? null : "about")); }} title="Tentang">
+        <button className={`rail-btn ${page === "about" ? "is-active" : ""}`} onClick={() => { setDrawer(false); setPage((p) => (p === "about" ? null : "about")); }} {...lock("Tentang")}>
           <Icon name="about" size={21} />
           <span>Tentang</span>
         </button>
@@ -1783,7 +1919,7 @@ export default function App() {
           <Icon name="keyboard" size={21} />
           <span>Pintasan</span>
         </button>
-        <button className="rail-btn" onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))} title={theme === "dark" ? "Pakai tema terang" : "Pakai tema gelap"}>
+        <button className="rail-btn" onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))} {...lock(theme === "dark" ? "Pakai tema terang" : "Pakai tema gelap")}>
           <Icon name={theme === "dark" ? "sun" : "moon"} size={21} />
           <span>{theme === "dark" ? "Terang" : "Gelap"}</span>
         </button>
@@ -1791,7 +1927,7 @@ export default function App() {
           className={`rail-btn rail-account ${account?.loggedIn ? "is-up" : ""}`}
           onClick={() => (account?.loggedIn ? setAccountPop((v) => !v) : openLogin())}
           disabled={accountBusy}
-          title={account?.loggedIn ? "Akun MEA Ecosystem" : "Masuk dengan akun MEA Ecosystem"}
+          {...lock(account?.loggedIn ? "Akun MEA Ecosystem" : "Masuk dengan akun MEA Ecosystem")}
           aria-expanded={account?.loggedIn ? accountPop : undefined}
         >
           <AccountAvatar account={account} busy={accountBusy} size={21} />
@@ -1801,7 +1937,7 @@ export default function App() {
           className={`rail-btn rail-daemon ${daemon ? "is-up" : daemon === false ? "is-down" : ""} ${daemonBusy ? "is-busy" : ""}`}
           onClick={() => (confirmDaemon ? setDaemonPop((v) => !v) : toggleDaemon())}
           disabled={daemon === null}
-          title={daemon === null ? "Memeriksa daemon…" : daemon ? "Daemon aktif. Klik untuk mematikan" : "Daemon mati. Klik untuk menyalakan"}
+          {...lock(daemon === null ? "Memeriksa daemon…" : daemon ? "Daemon aktif. Klik untuk mematikan" : "Daemon mati. Klik untuk menyalakan")}
           aria-label="Daemon"
           aria-pressed={daemon === null ? undefined : daemon}
           aria-expanded={confirmDaemon ? daemonPop : undefined}
@@ -1823,12 +1959,14 @@ export default function App() {
             <ReactFlowProvider>
               <Editor
                 workflow={current}
-                theme={theme}
+                theme={shadow ? "dark" : theme}
+                shadow={shadow}
+                onShadow={enterShadow}
                 barSlot={barSlot}
                 onDirty={setDirty}
                 onShortcuts={() => setShortcuts(true)}
                 onImport={importFile}
-                onTerminal={() => setTermOpen((v) => !v)}
+                onTerminal={() => !shadow && setTermOpen((v) => !v)}
                 onSaved={(saved) => setList((all) => all.map((w) => (w.id === saved.id ? saved : w)))}
                 onDeleted={async (id) => {
                   try {
@@ -1996,6 +2134,7 @@ export default function App() {
         </>
       )}
 
+      {shadow && <div className="shadow-sweep" aria-hidden="true" />}
       <AlarmBanner />
       <UpdatePrompt />
       <Shortcuts open={shortcuts} onClose={() => setShortcuts(false)} />

@@ -405,6 +405,10 @@ export default async function call(name, args) {
       const since = args.since > liveSeq ? 0 : args.since;
       return { epoch: liveEpoch, next: liveSeq, events: liveBus.filter((e) => e.seq > since) };
     }
+    case "shadow_run": {
+      const all = Object.values(args.workflow.nodes).filter((n) => !args.nodes.length || args.nodes.includes(n.id));
+      return { status: "success", steps: all.map((n) => ({ node_id: n.id, label: n.label, status: "success", output: "", plan: `simulasi ${n.kind.type}` })) };
+    }
     case "run_workflow": {
       const wf = db.get(args.id);
       const steps = [];

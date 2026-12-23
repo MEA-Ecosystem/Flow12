@@ -16,7 +16,7 @@ use std::sync::Mutex;
 use uuid::Uuid;
 
 /// Hasil satu node dalam mode bayangan.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct ShadowStep {
     pub node_id: NodeId,
     pub label: String,
@@ -26,7 +26,7 @@ pub struct ShadowStep {
     pub plan: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct Report {
     pub status: Status,
     pub steps: Vec<ShadowStep>,
