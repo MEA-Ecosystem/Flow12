@@ -26,6 +26,7 @@ pub mod remote;
 pub mod run_log;
 pub mod scheduler;
 pub mod script;
+pub mod shadow;
 pub mod storage;
 pub mod system;
 pub mod term;

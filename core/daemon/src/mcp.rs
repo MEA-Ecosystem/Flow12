@@ -228,6 +228,19 @@ fn tools(root: &Path, access: Access) -> Value {
             },
         },
         {
+            "name": "shadow_run",
+            "description": "Mode Bayangan (dry run): uji seluruh workflow atau node tertentu TANPA efek nyata. Shell, HTTP, Python, tulis/hapus file, pesan, clipboard, dan variabel hanya disimulasikan; secret tidak dibuka; tidak masuk riwayat dan tidak mengganggu eksekusi asli. Boleh untuk workflow nonaktif/belum disetujui (baca file ikut disimulasikan). Hasil node simulasi diambil dari eksekusi terakhir bila ada.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "ID dari list_workflows" },
+                    "nodes": { "type": "array", "items": { "type": "string" }, "description": "Label atau ID node; kosong = seluruh workflow" },
+                    "input": { "type": "string", "description": "Input awal (bawaan kosong)" },
+                },
+                "required": ["id"],
+            },
+        },
+        {
             "name": "recent_runs",
             "description": "Eksekusi terbaru dari semua workflow (bukan satu workflow saja), mis. untuk cek 'ada yang gagal hari ini?'. Untuk satu workflow pakai workflow_history.",
             "inputSchema": {
@@ -511,7 +524,7 @@ fn is_failed(value: &Value) -> bool {
 
 const GUIDE_OVERVIEW: &str = "\
 Flow12: workflow = rangkaian node. Satu node trigger di awal, lalu node aksi/logika yang disambung. Data tiap node diteruskan ke node berikutnya sebagai teks (`prev`).
-Alat: list_workflows, get_workflow, run_workflow, workflow_history, get_run, set_workflow_enabled, create_workflow, update_workflow, delete_workflow, validate_workflow, duplicate_workflow, run_node, recent_runs, next_runs, stop_run, list_variables, get_guide, get_node_help.
+Alat: list_workflows, get_workflow, run_workflow, workflow_history, get_run, set_workflow_enabled, create_workflow, update_workflow, delete_workflow, validate_workflow, duplicate_workflow, run_node, shadow_run, recent_runs, next_runs, stop_run, list_variables, get_guide, get_node_help.
 Jenis node: TriggerManual/TriggerSchedule/TriggerFileWatch/TriggerWebhook/TriggerSystemEvent (pemicu); RunShellCommand, HttpRequest, Notify, SetVariable, Log, Regex, Template, Archive, Clipboard, Telegram, Discord; ReadFile, WriteFile, AppendFile, ListFiles, MoveFile, CopyFile, DeleteFile, Query (file/data); Condition, Switch, Transform (logika); Delay; ForEach, Parallel, TryCatch, While (banyak jalur); SubWorkflow (menjalankan workflow lain).
 Isian tiap jenis: get_node_help(types:[...]), minta beberapa jenis sekaligus (maks. 8). Topik lain di get_guide(topic): buat (contoh dan aturan menulis), template, perilaku, pemicu.
 Aturan: jalankan hanya atas permintaan user. delete_workflow permanen: hanya atas permintaan user. Workflow yang kamu buat/ubah selalu nonaktif dulu: jelaskan isinya ke user, lalu aktifkan dengan set_workflow_enabled kalau user setuju (atau user mengaktifkannya sendiri di Flow12).";
@@ -882,6 +895,33 @@ fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<St
                     Err(pretty(result)?)
                 }
             }
+        }
+        "shadow_run" => {
+            let id = permitted()?;
+            let workflow = store.load(id).map_err(|e| e.to_string())?;
+            let wanted: Vec<String> = arguments["nodes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect();
+            let input = arguments["input"].as_str().unwrap_or_default();
+            let report = crate::shadow::run(root, &workflow, &wanted, input, workflow.pending_review)?;
+            let cleaner = Cleaner::new(root);
+            let short = |text: &str| compact(&cleaner.text(text), run_limits.chars, run_limits.lines);
+            let steps: Vec<Value> = report
+                .steps
+                .iter()
+                .take(run_limits.steps)
+                .map(|s| {
+                    let mut step = json!({ "node": s.label, "status": s.status, "output": short(&s.output) });
+                    if let Some(plan) = &s.plan {
+                        step["akan"] = json!(short(plan));
+                    }
+                    step
+                })
+                .collect();
+            pretty(json!({ "mode": "bayangan", "status": report.status, "total_steps": report.steps.len(), "steps": steps }))
         }
         "recent_runs" => {
             let limit = arguments["limit"].as_u64().unwrap_or(10).clamp(1, 20) as usize;

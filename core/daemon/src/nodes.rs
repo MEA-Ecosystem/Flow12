@@ -9,16 +9,20 @@ use std::time::Duration;
 /// Mengisi `{{prev.output}}`/`{{var.NAMA}}` lalu membuka awalan `~` ke
 /// folder home.
 fn resolve(template: &str, prev: &str, vars: &VariableStore) -> Result<PathBuf, String> {
-    let path = render(template, prev, vars)?;
+    render(template, prev, vars).map(expand)
+}
+
+/// Mengembangkan `~` di path yang sudah di-render.
+pub(crate) fn expand(path: String) -> PathBuf {
     let rest = match path.strip_prefix('~') {
         Some("") => Some(""),
         Some(rest) => rest.strip_prefix(['/', '\\']),
         None => None,
     };
-    Ok(match (rest, directories::BaseDirs::new()) {
+    match (rest, directories::BaseDirs::new()) {
         (Some(rest), Some(dirs)) => dirs.home_dir().join(rest),
         _ => PathBuf::from(path),
-    })
+    }
 }
 
 /// Menjalankan program langsung (tanpa shell), jadi isi `{{prev.output}}`
@@ -220,7 +224,11 @@ pub fn list_files(
     prev: &str,
     vars: &VariableStore,
 ) -> Result<String, String> {
-    let dir = resolve(path, prev, vars)?;
+    list_dir(resolve(path, prev, vars)?, pattern)
+}
+
+/// Isi folder yang path-nya sudah jadi.
+pub(crate) fn list_dir(dir: PathBuf, pattern: Option<&str>) -> Result<String, String> {
     let pattern = pattern
         .map(glob::Pattern::new)
         .transpose()
@@ -287,10 +295,22 @@ pub fn regex_node(
     prev: &str,
     vars: &VariableStore,
 ) -> Result<String, String> {
+    regex_with(mode, pattern, replacement, group, input, prev, &|t| render(t, prev, vars))
+}
+
+pub(crate) fn regex_with(
+    mode: crate::model::RegexMode,
+    pattern: &str,
+    replacement: &str,
+    group: u8,
+    input: Option<&str>,
+    prev: &str,
+    fill: &dyn Fn(&str) -> Result<String, String>,
+) -> Result<String, String> {
     use crate::model::RegexMode;
     const MAX_MATCHES: usize = 10_000;
     let text = match input.filter(|t| !t.is_empty()) {
-        Some(template) => render(template, prev, vars)?,
+        Some(template) => fill(template)?,
         None => prev.to_string(),
     };
     let re = regex::RegexBuilder::new(pattern)

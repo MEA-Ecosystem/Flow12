@@ -1,0 +1,326 @@
+//! Mode Bayangan: menjalankan workflow tanpa efek nyata.
+//!
+//! Memakai engine yang sama dengan eksekusi asli (cabang, loop, ForEach,
+//! SubWorkflow), tetapi dengan runner yang hanya menghitung dan membaca.
+//! Tidak menulis apa pun: tanpa riwayat, variabel, notifikasi, atau jaringan,
+//! dan secret tidak pernah diambil untuk mengisi template.
+
+use crate::executor::{self, render_with, DefaultRunner, NodeRunner, Outcome, Status};
+use crate::model::{Node, NodeId, NodeKind, QueryFormat as ModelFormat, ScriptLanguage, Workflow};
+use crate::query::QueryFormat;
+use crate::variables::VariableStore;
+use crate::{nodes, query, run_log};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::Path;
+use std::sync::Mutex;
+use uuid::Uuid;
+
+/// Hasil satu node dalam mode bayangan.
+#[derive(Debug, Clone)]
+pub struct ShadowStep {
+    pub node_id: NodeId,
+    pub label: String,
+    pub status: Status,
+    pub output: String,
+    /// Terisi kalau node disimulasikan: apa yang *akan* dilakukan.
+    pub plan: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Report {
+    pub status: Status,
+    pub steps: Vec<ShadowStep>,
+}
+
+struct ShadowRunner {
+    vars: VariableStore,
+    real: DefaultRunner,
+    /// Nilai SetVariable selama uji ini saja.
+    overlay: Mutex<HashMap<String, String>>,
+    plans: Mutex<HashMap<NodeId, String>>,
+    /// Output node dari eksekusi asli terakhir, pengganti hasil node simulasi.
+    last: HashMap<NodeId, String>,
+    simulate_reads: bool,
+}
+
+/// Tanpa jeda dan pengulangan.
+fn calm(mut workflow: Workflow) -> Workflow {
+    for node in workflow.nodes.values_mut() {
+        node.run.retries = 0;
+        if let NodeKind::While { interval_secs, .. } = &mut node.kind {
+            *interval_secs = 0;
+        }
+    }
+    workflow
+}
+
+impl ShadowRunner {
+    fn fill(&self, template: &str, prev: &str) -> Result<String, String> {
+        render_with(template, prev, &|name| {
+            if let Some(value) = self.overlay.lock().unwrap_or_else(|p| p.into_inner()).get(name) {
+                return Ok(value.clone());
+            }
+            let all = self.vars.list().map_err(|e| e.to_string())?;
+            let var = all
+                .into_iter()
+                .find(|v| v.name == name)
+                .ok_or_else(|| format!("variable '{name}' tidak ditemukan"))?;
+            Ok(if var.is_secret { "•••".to_string() } else { var.value.unwrap_or_default() })
+        })
+    }
+
+    /// Mencatat rencana, lalu meneruskan hasil terakhir (atau input apa adanya).
+    fn simulate(&self, node: &Node, prev: &str, plan: String) -> String {
+        self.plans.lock().unwrap_or_else(|p| p.into_inner()).insert(node.id.clone(), plan);
+        self.last.get(&node.id).cloned().unwrap_or_else(|| prev.to_string())
+    }
+}
+
+impl NodeRunner for ShadowRunner {
+    fn redact(&self, text: &str) -> String {
+        self.real.redact(text)
+    }
+
+    fn render(&self, template: &str, prev_output: &str) -> Result<String, String> {
+        self.fill(template, prev_output)
+    }
+
+    fn load_workflow(&self, id: Uuid) -> Result<Workflow, String> {
+        self.real.load_workflow(id).map(calm)
+    }
+
+    fn run(&self, node: &Node, prev: &str) -> Result<Outcome, String> {
+        let f = |t: &str| self.fill(t, prev);
+        let output = match &node.kind {
+            // Murni hitungan: aman dijalankan asli.
+            NodeKind::TriggerManual
+            | NodeKind::TriggerSchedule { .. }
+            | NodeKind::TriggerFileWatch { .. }
+            | NodeKind::TriggerWebhook { .. }
+            | NodeKind::TriggerSystemEvent { .. }
+            | NodeKind::Condition { .. }
+            | NodeKind::Switch { .. }
+            | NodeKind::Transform { language: ScriptLanguage::Javascript, .. } => {
+                return self.real.run(node, prev);
+            }
+            NodeKind::Log { message } => f(message)?,
+            NodeKind::Template { template } => f(template)?,
+            NodeKind::Regex { mode, pattern, replacement, group, input } => {
+                nodes::regex_with(*mode, pattern, replacement, *group, input.as_deref(), prev, &f)?
+            }
+            NodeKind::Query { path, format } => {
+                let format = match format {
+                    ModelFormat::Json => QueryFormat::Json,
+                    ModelFormat::Csv => QueryFormat::Csv,
+                };
+                query::query_path(format, &f(path)?, prev)?
+            }
+            NodeKind::ReadFile { path } => {
+                let path = nodes::expand(f(path)?);
+                if self.simulate_reads {
+                    self.simulate(node, prev, format!("membaca file {}", path.display()))
+                } else {
+                    std::fs::read_to_string(&path)
+                        .map_err(|e| format!("gagal membaca {}: {e}", path.display()))?
+                }
+            }
+            NodeKind::ListFiles { path, pattern } => {
+                let path = nodes::expand(f(path)?);
+                if self.simulate_reads {
+                    self.simulate(node, prev, format!("membaca isi folder {}", path.display()))
+                } else {
+                    nodes::list_dir(path, pattern.as_deref())?
+                }
+            }
+            NodeKind::SetVariable { name, value } => {
+                let value = f(value)?;
+                self.overlay.lock().unwrap_or_else(|p| p.into_inner()).insert(name.clone(), value.clone());
+                self.simulate(node, prev, format!("menyimpan variable {name} = {value}"));
+                prev.to_string()
+            }
+            NodeKind::Delay { seconds } => {
+                self.simulate(node, prev, format!("menunggu {seconds} detik"));
+                prev.to_string()
+            }
+            // Semua yang berefek. Ditulis satu per satu supaya jenis node baru
+            // tidak diam-diam dijalankan asli.
+            NodeKind::Transform { expression, language: ScriptLanguage::Python } => {
+                self.simulate(node, prev, format!("menjalankan Python: {expression}"))
+            }
+            NodeKind::HttpRequest { url, method, body, .. } => {
+                let mut plan = format!("mengirim HTTP {method:?} ke {}", f(url)?);
+                if let Some(body) = body {
+                    plan.push_str(&format!("\nbody: {}", f(body)?));
+                }
+                self.simulate(node, prev, plan)
+            }
+            NodeKind::RunShellCommand { command, args, .. } => {
+                let mut line = vec![f(command)?];
+                for arg in args {
+                    line.push(f(arg)?);
+                }
+                self.simulate(node, prev, format!("menjalankan: {}", line.join(" ")))
+            }
+            NodeKind::Telegram { chat_id, text, .. } => {
+                let plan = format!("mengirim Telegram ke {}: {}", f(chat_id)?, f(text)?);
+                self.simulate(node, prev, plan)
+            }
+            NodeKind::Discord { content, .. } => {
+                let plan = format!("mengirim Discord: {}", f(content)?);
+                self.simulate(node, prev, plan)
+            }
+            NodeKind::Notify { title, message } => {
+                let plan = format!("menampilkan notifikasi {}: {}", f(title)?, f(message)?);
+                self.simulate(node, prev, plan)
+            }
+            NodeKind::WriteFile { path, content } => {
+                let plan = format!("menimpa {} dengan: {}", f(path)?, f(content)?);
+                self.simulate(node, prev, plan)
+            }
+            NodeKind::AppendFile { path, content } => {
+                let plan = format!("menambah ke {}: {}", f(path)?, f(content)?);
+                self.simulate(node, prev, plan)
+            }
+            NodeKind::MoveFile { from, to } => {
+                let plan = format!("memindahkan {} ke {}", f(from)?, f(to)?);
+                self.simulate(node, prev, plan)
+            }
+            NodeKind::CopyFile { from, to } => {
+                let plan = format!("menyalin {} ke {}", f(from)?, f(to)?);
+                self.simulate(node, prev, plan)
+            }
+            NodeKind::DeleteFile { path, recursive } => {
+                let folder = if *recursive { " beserta isinya" } else { "" };
+                let plan = format!("MENGHAPUS {}{folder}", f(path)?);
+                self.simulate(node, prev, plan)
+            }
+            NodeKind::Archive { mode, source, dest } => {
+                let plan = format!("arsip {mode:?}: {} ke {}", f(source)?, f(dest)?);
+                self.simulate(node, prev, plan)
+            }
+            NodeKind::Clipboard { mode, .. } => {
+                self.simulate(node, prev, format!("mengakses clipboard ({mode:?})"))
+            }
+            NodeKind::ForEach { .. }
+            | NodeKind::Parallel { .. }
+            | NodeKind::TryCatch { .. }
+            | NodeKind::While { .. }
+            | NodeKind::SubWorkflow { .. } => {
+                return Err("node ini hanya bisa diuji lewat mode bayangan seluruh workflow".to_string());
+            }
+        };
+        Ok(Outcome { output, next: node.next.clone() })
+    }
+}
+
+/// Urutan node dari entry (melebar); node yang tidak tersambung di belakang.
+fn graph_order(workflow: &Workflow) -> Vec<NodeId> {
+    let mut seen = HashSet::new();
+    let mut order = Vec::new();
+    let mut queue = VecDeque::from([workflow.entry_node.clone()]);
+    while let Some(id) = queue.pop_front() {
+        let Some(node) = workflow.nodes.get(&id) else { continue };
+        if seen.insert(id.clone()) {
+            order.push(id);
+            queue.extend(node.referenced_next_ids());
+        }
+    }
+    let mut rest: Vec<NodeId> = workflow.nodes.keys().filter(|id| !seen.contains(*id)).cloned().collect();
+    rest.sort();
+    order.extend(rest);
+    order
+}
+
+/// Menguji `workflow` dalam mode bayangan. `selected` berisi label/ID node;
+/// kosong berarti seluruh workflow. `simulate_reads` untuk workflow yang belum
+/// diperiksa user, supaya isi file tidak bisa diambil lewat uji coba.
+pub fn run(
+    root: &Path,
+    workflow: &Workflow,
+    selected: &[String],
+    input: &str,
+    simulate_reads: bool,
+) -> Result<Report, String> {
+    let workflow = calm(workflow.clone());
+    workflow.validate().map_err(|e| e.to_string())?;
+    let last = run_log::recent(root, workflow.id, 1)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .flat_map(|run| run.steps)
+        .filter(|s| s.status == Status::Success)
+        .map(|s| (s.node_id, s.output))
+        .collect();
+    let runner = ShadowRunner {
+        vars: VariableStore::new(root),
+        real: DefaultRunner::new(VariableStore::new(root)),
+        overlay: Mutex::default(),
+        plans: Mutex::default(),
+        last,
+        simulate_reads,
+    };
+
+    if selected.is_empty() {
+        let execution = executor::execute_with(&workflow, &runner, input).map_err(|e| e.to_string())?;
+        let plans = runner.plans.lock().unwrap_or_else(|p| p.into_inner());
+        let steps = execution
+            .steps
+            .into_iter()
+            .map(|s| ShadowStep {
+                plan: plans.get(&s.node_id).cloned(),
+                node_id: s.node_id,
+                label: s.label,
+                status: s.status,
+                output: s.output,
+            })
+            .collect();
+        return Ok(Report { status: execution.status, steps });
+    }
+
+    let mut chosen = HashSet::new();
+    for wanted in selected {
+        let node = workflow
+            .nodes
+            .values()
+            .find(|n| &n.id == wanted || n.label.eq_ignore_ascii_case(wanted))
+            .ok_or_else(|| format!("node '{wanted}' tidak ditemukan"))?;
+        chosen.insert(node.id.clone());
+    }
+
+    let order = graph_order(&workflow);
+    let mut produced: HashMap<NodeId, String> = HashMap::new();
+    let mut status = Status::Success;
+    let mut steps = Vec::new();
+    for id in order.iter().filter(|id| chosen.contains(*id)) {
+        let node = &workflow.nodes[id];
+        let parents: Vec<&NodeId> = order
+            .iter()
+            .filter(|p| workflow.nodes[*p].referenced_next_ids().contains(id))
+            .collect();
+        // Induk terpilih, lalu input pemanggil, lalu eksekusi asli terakhir.
+        let prev = parents
+            .iter()
+            .find_map(|p| produced.get(*p))
+            .cloned()
+            .or_else(|| (!input.is_empty()).then(|| input.to_string()))
+            .or_else(|| parents.iter().find_map(|p| runner.last.get(*p)).cloned())
+            .unwrap_or_default();
+        let (step_status, output) = match runner.run(node, &prev) {
+            Ok(outcome) => {
+                produced.insert(id.clone(), outcome.output.clone());
+                (Status::Success, outcome.output)
+            }
+            Err(message) => {
+                status = Status::Failed;
+                (Status::Failed, message)
+            }
+        };
+        steps.push(ShadowStep {
+            node_id: id.clone(),
+            label: node.label.clone(),
+            status: step_status,
+            output: runner.redact(&output),
+            plan: runner.plans.lock().unwrap_or_else(|p| p.into_inner()).get(id).map(|p| runner.redact(p)),
+        });
+    }
+    Ok(Report { status, steps })
+}

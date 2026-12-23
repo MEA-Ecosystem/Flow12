@@ -278,6 +278,16 @@ impl NodeRunner for DefaultRunner {
 /// dipindai lagi. Jadi teks `{{var.TOKEN}}` yang datang dari isi file atau
 /// respons HTTP (lewat `{{prev.output}}`) tetap teks biasa, bukan secret.
 pub fn render(template: &str, prev_output: &str, vars: &VariableStore) -> Result<String, String> {
+    render_with(template, prev_output, &|name| vars.resolve(name).map_err(|e| e.to_string()))
+}
+
+/// Seperti [`render`], dengan sumber nilai variable yang ditentukan pemanggil
+/// (dipakai mode bayangan supaya secret tidak pernah dibuka).
+pub fn render_with(
+    template: &str,
+    prev_output: &str,
+    resolve: &dyn Fn(&str) -> Result<String, String>,
+) -> Result<String, String> {
     const PREV: &str = "{{prev.output}}";
     const VAR: &str = "{{var.";
 
@@ -291,8 +301,7 @@ pub fn render(template: &str, prev_output: &str, vars: &VariableStore) -> Result
             result.push_str(prev_output);
             rest = after;
         } else if let Some((name, after)) = rest.strip_prefix(VAR).and_then(|r| r.split_once("}}")) {
-            let value = vars
-                .resolve(name)
+            let value = resolve(name)
                 .map_err(|e| format!("gagal membaca {{{{var.{name}}}}}: {e}"))?;
             result.push_str(&value);
             rest = after;

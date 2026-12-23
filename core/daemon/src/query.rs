@@ -27,10 +27,14 @@ pub fn query(
     prev: &str,
     vars: &VariableStore,
 ) -> Result<String, String> {
-    let path = render(path, prev, vars)?;
+    query_path(format, &render(path, prev, vars)?, prev)
+}
+
+/// Query dengan path yang template-nya sudah diisi.
+pub(crate) fn query_path(format: QueryFormat, path: &str, prev: &str) -> Result<String, String> {
     match format {
-        QueryFormat::Json => query_json(&path, prev),
-        QueryFormat::Csv => query_csv(&path, prev),
+        QueryFormat::Json => query_json(path, prev),
+        QueryFormat::Csv => query_csv(path, prev),
     }
 }
 
