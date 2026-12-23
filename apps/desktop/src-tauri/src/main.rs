@@ -596,6 +596,34 @@ fn shadow_mode(active: bool) -> CmdResult<()> {
     Ok(())
 }
 
+static DEBUG: std::sync::Mutex<Option<flow12d::debug::Session>> = std::sync::Mutex::new(None);
+
+#[tauri::command]
+async fn debug_start(workflow: Workflow, breakpoints: Vec<String>) -> CmdResult<flow12d::debug::State> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (session, state) = flow12d::debug::Session::start(&root()?, &workflow, breakpoints)?;
+        *DEBUG.lock().unwrap_or_else(|p| p.into_inner()) = Some(session);
+        Ok(state)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn debug_next(resume: bool, input: Option<String>, breakpoints: Vec<String>) -> CmdResult<flow12d::debug::State> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = DEBUG.lock().unwrap_or_else(|p| p.into_inner());
+        guard.as_ref().ok_or("tidak ada sesi debug")?.advance(resume, input, breakpoints)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn debug_stop() {
+    *DEBUG.lock().unwrap_or_else(|p| p.into_inner()) = None;
+}
+
 /// Daftar seluruh variable global ("Secret"). Nilai variable secret
 /// TIDAK PERNAH ikut di sini (lihat `Variable::value`) — hanya namanya,
 /// jadi panel UI tidak bisa menampilkan isi secret sama sekali.
@@ -934,6 +962,9 @@ fn main() {
             stop_daemon,
             run_workflow,
             shadow_run,
+            debug_start,
+            debug_next,
+            debug_stop,
             shadow_mode,
             get_alerts,
             set_alerts,

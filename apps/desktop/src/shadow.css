@@ -33,3 +33,16 @@
 @keyframes shadow-sweep { to { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .shadow-sweep { display: none; } }
 .btn-go { white-space: nowrap; }
+
+/* Debug */
+.react-flow__node.has-breakpoint::before {
+  content: ""; position: absolute; top: -6px; left: -6px; width: 14px; height: 14px; z-index: 2;
+  border-radius: 50%; background: #e11d35; border: 2px solid var(--c-bg);
+}
+.debug-panel { display: flex; flex-direction: column; gap: 10px; padding: 12px 18px; }
+.debug-panel label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--c-text-secondary); }
+.debug-panel textarea {
+  resize: vertical; padding: 8px; border-radius: 8px; font-family: "JetBrains Mono Variable", monospace;
+  background: var(--c-surface); color: var(--c-text-primary); border: 1px solid var(--c-border);
+}
+.debug-actions { display: flex; gap: 8px; }

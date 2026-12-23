@@ -173,6 +173,9 @@ function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted
   const selected = nodes.find((n) => n.selected);
   const picked = nodes.filter((n) => n.selected);
   const [report, setReport] = useState(null);
+  const [dbg, setDbg] = useState(null); // keadaan sesi debug
+  const [dbgInput, setDbgInput] = useState("");
+  const debugging = Boolean(dbg?.paused);
 
   // Isi editor sebelum mode bayangan; dikembalikan saat keluar supaya editan uji tidak ikut tersimpan.
   const before = useRef(null);
@@ -207,12 +210,55 @@ function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted
       futureStack.current = old.future;
       syncHist();
       setReport(null);
+      setDbg(null);
+      api.debug_stop().catch(() => {});
+      setNodes((all) => all.map((n) => ({ ...n, data: { ...n.data, breakpoint: undefined } })));
       setConsoleTab("overview");
     }
   }, [shadow]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const shadowRun = async () => {
+  useEffect(() => () => void api.debug_stop().catch(() => {}), []);
+
+  const breakpoints = () => nodes.filter((n) => n.data.breakpoint).map((n) => n.id);
+  const showDebug = (state) => {
+    setDbg(state);
+    setDbgInput(state.input);
+    const status = {};
+    for (const s of state.steps) if (status[s.node_id] !== "failed") status[s.node_id] = s.status;
+    if (state.paused) status[state.node_id] = "running";
+    setNodes((all) => all.map((n) => ({ ...n, data: { ...n.data, status: status[n.id] } })));
+    setConsoleTab("debug");
+    setConsoleHeight((h) => (h < CONSOLE_OPEN ? CONSOLE_OPEN : h));
+  };
+  const debugCall = async (call) => {
     if (busy) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      showDebug(await call());
+    } catch (e) {
+      setMessage({ kind: "error", text: errText(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const debugStart = () => {
+    if (!shadow) onShadow(true);
+    debugCall(() => api.debug_start({ workflow: build(), breakpoints: breakpoints() }));
+  };
+  const debugNext = (resume) =>
+    debugCall(() => api.debug_next({ resume, input: dbgInput === dbg.input ? null : dbgInput, breakpoints: breakpoints() }));
+  const debugStop = () => {
+    api.debug_stop().catch(() => {});
+    setDbg(null);
+    setNodes(clearMarks);
+    setConsoleTab("shadow");
+  };
+  const toggleBreakpoint = (id) =>
+    setNodes((all) => all.map((n) => (n.id === id ? { ...n, data: { ...n.data, breakpoint: !n.data.breakpoint } } : n)));
+
+  const shadowRun = async () => {
+    if (busy || debugging) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -841,14 +887,14 @@ function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted
         <Icon name="incognito" size={16} />
         {shadow ? "Keluar" : "Bayangan"}
       </button>
-      <button className={`btn btn-go ${busy ? "is-busy" : ""}`} onClick={run} disabled={busy} title={shadow ? "Uji tanpa efek nyata (Ctrl+Enter). Shift+seret atau Ctrl+klik untuk memilih beberapa node" : "Jalankan workflow (Ctrl+Enter)"}>
+      <button className={`btn btn-go ${busy ? "is-busy" : ""}`} onClick={run} disabled={busy || debugging} title={shadow ? "Uji tanpa efek nyata (Ctrl+Enter). Shift+seret atau Ctrl+klik untuk memilih beberapa node" : "Jalankan workflow (Ctrl+Enter)"}>
         <span className="run-play"><Icon name="play" size={11} /></span>
         <span>{busy ? "Berjalan" : !shadow ? "Jalankan" : picked.length ? `Uji ${picked.length} node` : "Uji semua"}</span>
         <kbd className="run-kbd">Ctrl ↵</kbd>
       </button>
-      <button className="btn" disabled title="Debug — segera hadir">
+      <button className={`btn ${debugging ? "shadow-toggle is-on" : ""}`} onClick={debugging ? debugStop : debugStart} disabled={busy} title={debugging ? "Hentikan debug" : "Debug: jalankan node demi node tanpa efek nyata"}>
         <Icon name="bug" size={15} />
-        Debug
+        {debugging ? "Stop" : "Debug"}
       </button>
     </>
   );
@@ -859,7 +905,7 @@ function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted
 
       <main className="canvas" ref={setCanvasEl}>
         <ReactFlow
-          nodes={nodes}
+          nodes={nodes.map((n) => (n.data.breakpoint ? { ...n, className: "has-breakpoint" } : n))}
           edges={shownEdges}
           nodeTypes={nodeTypes}
           onNodesChange={(c) => {
@@ -1069,6 +1115,11 @@ function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted
             onFocus={bringToFront}
             footer={
               <>
+                {shadow && (
+                  <button className="btn btn-small" onClick={() => toggleBreakpoint(selected.id)} aria-pressed={Boolean(selected.data.breakpoint)}>
+                    {selected.data.breakpoint ? "Hapus breakpoint" : "Breakpoint"}
+                  </button>
+                )}
                 <button className="btn btn-small" onClick={duplicateNode} disabled={selected.data.isEntry} title="Duplikat (Ctrl+D)">
                   <Icon name="copy" size={15} />
                   Duplikat
@@ -1116,6 +1167,7 @@ function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted
           <div className="tabs tabs-inline" role="tablist">
             {[
               ...(shadow ? [["shadow", "Bayangan"]] : []),
+              ...(dbg ? [["debug", "Debug"]] : []),
               ["overview", "Ringkasan"],
               ["live", "Langsung"],
               ["history", "Riwayat"],
@@ -1139,6 +1191,25 @@ function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted
         </header>
         {consoleExpanded && (
           <div className={`console-body ${consoleTab === "live" ? "is-live" : ""}`}>
+            {consoleTab === "debug" && dbg && (
+              <div className="debug-panel">
+                <strong>{dbg.paused ? `Berhenti sebelum: ${dbg.label}` : dbg.status === "success" ? "Debug selesai" : "Debug selesai, ada node yang gagal"}</strong>
+                {dbg.paused && (
+                  <>
+                    <label>
+                      Input node ini (boleh diubah)
+                      <textarea value={dbgInput} onChange={(e) => setDbgInput(e.target.value)} rows={3} spellCheck={false} />
+                    </label>
+                    <div className="debug-actions">
+                      <button className="btn btn-small btn-primary" onClick={() => debugNext(false)} disabled={busy}>Lanjut 1 node</button>
+                      <button className="btn btn-small" onClick={() => debugNext(true)} disabled={busy}>Sampai breakpoint</button>
+                      <button className="btn btn-small" onClick={debugStop}>Stop</button>
+                    </div>
+                  </>
+                )}
+                {dbg.steps.length > 0 && <ShadowReport report={dbg} />}
+              </div>
+            )}
             {consoleTab === "shadow" && <ShadowReport report={report} />}
             {consoleTab === "overview" && <ConsoleOverview run={lastRun} labels={labels} />}
             {consoleTab === "live" && <LiveLog events={live.events} problem={live.problem} onClear={live.clear} />}

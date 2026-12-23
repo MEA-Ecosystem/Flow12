@@ -159,6 +159,8 @@ function blank(name) {
   };
 }
 
+let mockDebug;
+
 export default async function call(name, args) {
   switch (name) {
     case "list_workflows":
@@ -405,6 +407,16 @@ export default async function call(name, args) {
       const since = args.since > liveSeq ? 0 : args.since;
       return { epoch: liveEpoch, next: liveSeq, events: liveBus.filter((e) => e.seq > since) };
     }
+    case "debug_start":
+    case "debug_next": {
+      if (args.workflow) mockDebug = { nodes: Object.values(args.workflow.nodes), at: 0 };
+      else mockDebug.at = args.resume ? mockDebug.nodes.length : mockDebug.at + 1;
+      const n = mockDebug.nodes[mockDebug.at];
+      const steps = mockDebug.nodes.slice(0, mockDebug.at).map((x) => ({ node_id: x.id, label: x.label, status: "success", output: "contoh", plan: null }));
+      return { paused: Boolean(n), node_id: n?.id ?? null, label: n?.label ?? null, input: "contoh", status: "success", steps };
+    }
+    case "debug_stop":
+      return null;
     case "shadow_mode":
       return null;
     case "shadow_run": {

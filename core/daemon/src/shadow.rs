@@ -79,19 +79,19 @@ pub struct Report {
     pub steps: Vec<ShadowStep>,
 }
 
-struct ShadowRunner {
+pub(crate) struct ShadowRunner {
     vars: VariableStore,
     real: DefaultRunner,
     /// Nilai SetVariable selama uji ini saja.
     overlay: Mutex<HashMap<String, String>>,
-    plans: Mutex<HashMap<NodeId, String>>,
+    pub(crate) plans: Mutex<HashMap<NodeId, String>>,
     /// Output node dari eksekusi asli terakhir, pengganti hasil node simulasi.
     last: HashMap<NodeId, String>,
     simulate_reads: bool,
 }
 
 /// Tanpa jeda dan pengulangan.
-fn calm(mut workflow: Workflow) -> Workflow {
+pub(crate) fn calm(mut workflow: Workflow) -> Workflow {
     for node in workflow.nodes.values_mut() {
         node.run.retries = 0;
         if let NodeKind::While { interval_secs, .. } = &mut node.kind {
@@ -102,6 +102,24 @@ fn calm(mut workflow: Workflow) -> Workflow {
 }
 
 impl ShadowRunner {
+    pub(crate) fn new(root: &Path, workflow_id: Uuid, simulate_reads: bool) -> Result<Self, String> {
+        let last = run_log::recent(root, workflow_id, 1)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .flat_map(|run| run.steps)
+            .filter(|s| s.status == Status::Success)
+            .map(|s| (s.node_id, s.output))
+            .collect();
+        Ok(Self {
+            vars: VariableStore::new(root),
+            real: DefaultRunner::new(VariableStore::new(root)),
+            overlay: Mutex::default(),
+            plans: Mutex::default(),
+            last,
+            simulate_reads,
+        })
+    }
+
     fn fill(&self, template: &str, prev: &str) -> Result<String, String> {
         render_with(template, prev, &|name| {
             if let Some(value) = self.overlay.lock().unwrap_or_else(|p| p.into_inner()).get(name) {
@@ -290,21 +308,7 @@ pub fn run(
 ) -> Result<Report, String> {
     let workflow = calm(workflow.clone());
     workflow.validate().map_err(|e| e.to_string())?;
-    let last = run_log::recent(root, workflow.id, 1)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .flat_map(|run| run.steps)
-        .filter(|s| s.status == Status::Success)
-        .map(|s| (s.node_id, s.output))
-        .collect();
-    let runner = ShadowRunner {
-        vars: VariableStore::new(root),
-        real: DefaultRunner::new(VariableStore::new(root)),
-        overlay: Mutex::default(),
-        plans: Mutex::default(),
-        last,
-        simulate_reads,
-    };
+    let runner = ShadowRunner::new(root, workflow.id, simulate_reads)?;
 
     if selected.is_empty() {
         let execution = executor::execute_with(&workflow, &runner, input).map_err(|e| e.to_string())?;

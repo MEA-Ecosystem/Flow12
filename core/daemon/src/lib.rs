@@ -10,6 +10,7 @@ pub mod auth;
 pub mod clipboard;
 pub mod cloudflared;
 pub mod daemon;
+pub mod debug;
 pub mod executor;
 pub mod http;
 pub mod ipc;
