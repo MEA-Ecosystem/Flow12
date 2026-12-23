@@ -112,6 +112,11 @@ pub fn to_spec(workflow: &Workflow) -> Value {
     })
 }
 
+/// `catch_up: "skip"` adalah bawaan sehingga tidak ikut ditulis ulang.
+fn is_default_catch_up(back: &serde_json::Map<String, Value>, field: &str) -> bool {
+    field == "catch_up" && back.get("type").and_then(Value::as_str) == Some("TriggerSchedule")
+}
+
 fn is_trigger(kind: &NodeKind) -> bool {
     matches!(kind, NodeKind::TriggerManual | NodeKind::TriggerSchedule { .. } | NodeKind::TriggerFileWatch { .. } | NodeKind::TriggerWebhook { .. } | NodeKind::TriggerSystemEvent { .. })
 }
@@ -179,7 +184,7 @@ pub fn from_spec(spec: &Value, base: Option<&Workflow>) -> Result<(Workflow, Vec
         let kind: NodeKind = serde_json::from_value(Value::Object(flat))
             .map_err(|e| format!("node '{key}' tidak valid: {e} (lihat get_node_help untuk isian jenis node ini)"))?;
         if let Ok(Value::Object(back)) = serde_json::to_value(&kind) {
-            for field in input_fields.iter().filter(|f| !back.contains_key(*f) && *f != "language") {
+            for field in input_fields.iter().filter(|f| !back.contains_key(*f) && *f != "language" && !is_default_catch_up(&back, f)) {
                 warnings.push(format!("node '{key}': isian '{field}' tidak dikenal untuk jenis ini dan diabaikan"));
             }
         }

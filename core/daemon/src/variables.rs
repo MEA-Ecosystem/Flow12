@@ -10,6 +10,11 @@
 //!   Linux) lewat crate `keyring`. Hanya bisa diperbarui atau dihapus lewat
 //!   UI — tidak pernah dibaca balik untuk ditampilkan.
 //!
+//! **Mode server** (Unix): kalau `<data_dir>/secrets.json` ada, nilai secret
+//! disimpan di file itu (izin 0600), bukan di keyring OS. Dibuat lewat
+//! `flow12d secrets use-file`. Nilainya TIDAK terenkripsi: proses apa pun
+//! yang berjalan sebagai user yang sama bisa membacanya.
+//!
 //! `variables.json` sendiri hanya berisi nama dan jenis (`is_secret`),
 //! tidak pernah berisi nilai rahasia apa pun — jadi aman dibaca manusia
 //! atau AI asisten yang mengakses `variables.json` secara langsung.
@@ -25,6 +30,8 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 const SERVICE_NAME: &str = "flow12";
+
+type Secrets = std::collections::BTreeMap<String, String>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum VariableError {
@@ -54,6 +61,12 @@ pub enum VariableError {
         #[source]
         source: serde_json::Error,
     },
+
+    #[error("penyimpanan secret berbasis file hanya didukung di Linux/macOS")]
+    FileUnsupported,
+
+    #[error("sudah ada secret di keyring OS; hapus dulu, beralih, lalu isi ulang")]
+    SecretsExist,
 
     #[error("gagal mengakses penyimpanan kredensial OS untuk '{name}': {source}")]
     Keyring {
@@ -157,6 +170,97 @@ impl VariableStore {
         std::fs::write(&path, json).map_err(|source| VariableError::Write { path, source })
     }
 
+    fn secrets_path(&self) -> PathBuf {
+        self.root.join("secrets.json")
+    }
+
+    /// Benar kalau secret disimpan di file, bukan keyring OS.
+    pub fn uses_secret_file(&self) -> bool {
+        cfg!(unix) && self.secrets_path().exists()
+    }
+
+    /// Beralih ke penyimpanan file. Ditolak kalau sudah ada secret di keyring,
+    /// supaya nilainya tidak mendadak "hilang".
+    pub fn use_secret_file(&self) -> Result<(), VariableError> {
+        if !cfg!(unix) {
+            return Err(VariableError::FileUnsupported);
+        }
+        if self.uses_secret_file() {
+            return Ok(());
+        }
+        if self.list()?.iter().any(|v| v.is_secret) {
+            return Err(VariableError::SecretsExist);
+        }
+        self.write_secrets(&Secrets::new())
+    }
+
+    fn read_secrets(&self) -> Result<Secrets, VariableError> {
+        let path = self.secrets_path();
+        let content = std::fs::read_to_string(&path).map_err(|source| VariableError::Read {
+            path: path.clone(),
+            source,
+        })?;
+        serde_json::from_str(&content).map_err(|source| VariableError::Parse { path, source })
+    }
+
+    /// Ditulis ke file sementara berizin 0600 sejak dibuat, lalu di-rename.
+    fn write_secrets(&self, secrets: &Secrets) -> Result<(), VariableError> {
+        let path = self.secrets_path();
+        let tmp = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4()));
+        let write = || -> std::io::Result<()> {
+            use std::io::Write;
+            std::fs::create_dir_all(&self.root)?;
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let mut file = options.open(&tmp)?;
+            file.write_all(&serde_json::to_vec_pretty(secrets)?)?;
+            file.sync_all()?;
+            std::fs::rename(&tmp, &path)
+        };
+        write().map_err(|source| {
+            let _ = std::fs::remove_file(&tmp);
+            VariableError::Write { path: path.clone(), source }
+        })
+    }
+
+    fn put_secret(&self, name: &str, value: &str) -> Result<(), VariableError> {
+        if self.uses_secret_file() {
+            let mut secrets = self.read_secrets()?;
+            secrets.insert(name.to_string(), value.to_string());
+            return self.write_secrets(&secrets);
+        }
+        Self::keyring_entry(name)?
+            .set_password(value)
+            .map_err(|source| VariableError::Keyring { name: name.to_string(), source })
+    }
+
+    fn get_secret(&self, name: &str) -> Result<String, VariableError> {
+        if self.uses_secret_file() {
+            return self
+                .read_secrets()?
+                .remove(name)
+                .ok_or_else(|| VariableError::NotFound(name.to_string()));
+        }
+        Self::keyring_entry(name)?
+            .get_password()
+            .map_err(|source| VariableError::Keyring { name: name.to_string(), source })
+    }
+
+    /// Nilai yang memang sudah tidak ada dianggap berhasil dihapus.
+    fn remove_secret(&self, name: &str) -> Result<(), VariableError> {
+        if self.uses_secret_file() {
+            let mut secrets = self.read_secrets()?;
+            secrets.remove(name);
+            return self.write_secrets(&secrets);
+        }
+        match Self::keyring_entry(name)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(source) => Err(VariableError::Keyring { name: name.to_string(), source }),
+        }
+    }
+
     fn keyring_entry(name: &str) -> Result<keyring::Entry, VariableError> {
         keyring::Entry::new(SERVICE_NAME, name).map_err(|source| VariableError::Keyring {
             name: name.to_string(),
@@ -185,19 +289,14 @@ impl VariableStore {
         let mut file = self.read_file()?;
 
         if is_secret {
-            Self::keyring_entry(name)?
-                .set_password(value)
-                .map_err(|source| VariableError::Keyring {
-                    name: name.to_string(),
-                    source,
-                })?;
+            self.put_secret(name, value)?;
         }
 
         match file.variables.iter_mut().find(|v| v.name == name) {
             Some(existing) => {
                 // Berganti dari secret -> plaintext: hapus sisa di keychain lama.
                 if existing.is_secret && !is_secret {
-                    let _ = Self::keyring_entry(name)?.delete_credential();
+                    let _ = self.remove_secret(name);
                 }
                 existing.is_secret = is_secret;
                 existing.value = (!is_secret).then(|| value.to_string());
@@ -223,18 +322,7 @@ impl VariableStore {
         let removed = file.variables.remove(index);
 
         if removed.is_secret {
-            // Kredensial yang sudah tidak ada di keychain dianggap sukses
-            // dihapus (bukan error) — tujuan akhirnya (tidak ada lagi di
-            // sana) sudah tercapai.
-            match Self::keyring_entry(name)?.delete_credential() {
-                Ok(()) | Err(keyring::Error::NoEntry) => {}
-                Err(source) => {
-                    return Err(VariableError::Keyring {
-                        name: name.to_string(),
-                        source,
-                    })
-                }
-            }
+            self.remove_secret(name)?;
         }
 
         self.write_file(&file)
@@ -272,12 +360,7 @@ impl VariableStore {
             .ok_or_else(|| VariableError::NotFound(name.to_string()))?;
 
         if var.is_secret {
-            Self::keyring_entry(name)?
-                .get_password()
-                .map_err(|source| VariableError::Keyring {
-                    name: name.to_string(),
-                    source,
-                })
+            self.get_secret(name)
         } else {
             Ok(var.value.clone().unwrap_or_default())
         }
@@ -324,6 +407,28 @@ mod tests {
                 Err(e) => Err(e),
             })
             .is_ok()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mode_file_menyimpan_secret_tanpa_keyring() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let store = VariableStore::new(tmp.path());
+        store.use_secret_file().unwrap();
+        store.set("TOKEN", true, "rahasia-123").unwrap();
+
+        let path = tmp.path().join("secrets.json");
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(!std::fs::read_to_string(variables_file(tmp.path())).unwrap().contains("rahasia-123"));
+        assert_eq!(store.resolve("TOKEN").unwrap(), "rahasia-123");
+        assert_eq!(store.redact("x rahasia-123"), "x •••");
+
+        store.set("TOKEN", false, "biasa").unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("rahasia-123"));
+        store.set("TOKEN", true, "rahasia-456").unwrap();
+        store.delete("TOKEN").unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("rahasia-456"));
     }
 
     #[test]

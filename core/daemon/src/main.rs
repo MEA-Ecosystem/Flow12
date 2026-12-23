@@ -7,13 +7,18 @@
 //!   flow12d daemon       jalankan jadwal & pantau file sampai dihentikan
 //!   flow12d alarm test|off  coba atau matikan alarm di daemon
 //!   flow12d mcp          server MCP lewat stdio untuk asisten AI
+//!   flow12d var list | set <NAMA> [--secret] | delete <NAMA>   (nilai dari stdin)
+//!   flow12d secrets use-file    simpan secret di file 0600 (server tanpa keyring)
+//!   flow12d enable|disable <id> aktifkan atau matikan workflow
+//!   flow12d import <file>       impor workflow (masuk dalam keadaan nonaktif)
+//!   flow12d history [id]        eksekusi terakhir
 //!   flow12d remote ...   akses MCP jarak jauh (jalankan `flow12d remote help`)
 
 use anyhow::{bail, Context};
 use flow12d::executor::{execute, DefaultRunner, Execution, Status};
 use flow12d::ipc::{send, Request};
 use flow12d::mcp_http::Supervisor;
-use flow12d::{daemon, mcp, remote};
+use flow12d::{daemon, mcp, remote, run_log, transfer};
 use flow12d::model::Workflow;
 use flow12d::storage::{data_dir, WorkflowStore};
 use flow12d::variables::VariableStore;
@@ -66,7 +71,8 @@ fn main() -> anyhow::Result<()> {
     match args.as_slice() {
         [] => {
             for wf in store.load_all()? {
-                println!("{}  {}", wf.id, wf.name);
+                let state = if wf.enabled { "aktif   " } else { "nonaktif" };
+                println!("{}  {state}  {}", wf.id, wf.name);
             }
         }
         ["new", name] => {
@@ -95,11 +101,76 @@ fn main() -> anyhow::Result<()> {
             };
             send(&root, &request).context("daemon tidak aktif")?;
         }
+        ["var", rest @ ..] => var_cli(&VariableStore::new(&root), rest)?,
+        ["secrets", "use-file"] => {
+            VariableStore::new(&root).use_secret_file()?;
+            println!("secret disimpan di {} (izin 0600, tidak terenkripsi)", root.join("secrets.json").display());
+        }
+        [action @ ("enable" | "disable"), id] => {
+            let id = Uuid::parse_str(id).context("ID workflow tidak valid")?;
+            let mut wf = store.load(id)?;
+            wf.enabled = *action == "enable";
+            if wf.enabled {
+                // Perintah yang diketik user di server = persetujuan.
+                wf.pending_review = false;
+            }
+            store.save(&mut wf)?;
+            println!("{}: {}", wf.name, if wf.enabled { "aktif" } else { "nonaktif" });
+        }
+        ["import", file] => {
+            let wf = transfer::import(&store, Path::new(file)).map_err(anyhow::Error::msg)?;
+            println!("{}  {} (nonaktif; periksa lalu `flow12d enable <id>`)", wf.id, wf.name);
+        }
+        ["history"] => history(&root, None)?,
+        ["history", id] => history(&root, Some(Uuid::parse_str(id).context("ID workflow tidak valid")?))?,
         ["remote", rest @ ..] => remote_cli(&root, &store, rest)?,
         ["mcp"] => mcp::serve(&root, std::io::stdin().lock(), std::io::stdout().lock())?,
-        _ => bail!("pemakaian: flow12d [new <nama> | run <id> | daemon | alarm test|off | mcp | remote ...]"),
+        _ => bail!("pemakaian: flow12d [new <nama> | run <id> | daemon | alarm test|off | var ... | secrets use-file | enable <id> | disable <id> | import <file> | history [id] | mcp | remote ...]"),
     }
 
+    Ok(())
+}
+
+fn var_cli(vars: &VariableStore, args: &[&str]) -> anyhow::Result<()> {
+    match args {
+        [] | ["list"] => {
+            for v in vars.list()? {
+                println!("{}  {}", v.name, if v.is_secret { "(secret)" } else { v.value.as_deref().unwrap_or("") });
+            }
+        }
+        ["set", name, flags @ ..] if flags.is_empty() || flags == ["--secret"] => {
+            // Nilai dibaca dari stdin supaya tidak masuk riwayat shell atau daftar proses.
+            eprintln!("ketik nilai {name} lalu tekan Enter (terlihat di layar; bisa juga disalurkan lewat pipe):");
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            let value = line.trim_end_matches(['\r', '\n']);
+            if value.is_empty() {
+                bail!("nilai kosong, tidak disimpan");
+            }
+            vars.set(name, !flags.is_empty(), value)?;
+            println!("{name} disimpan");
+        }
+        ["delete", name] => {
+            vars.delete(name)?;
+            println!("{name} dihapus");
+        }
+        _ => bail!("pemakaian: flow12d var [list | set <NAMA> [--secret] | delete <NAMA>]"),
+    }
+    Ok(())
+}
+
+fn history(root: &Path, id: Option<Uuid>) -> anyhow::Result<()> {
+    let runs = match id {
+        Some(id) => run_log::recent(root, id, 10)?,
+        None => run_log::recent_matching(root, 10, |_| true)?,
+    };
+    if runs.is_empty() {
+        println!("belum ada eksekusi");
+    }
+    for run in runs {
+        let time = run.started_at.with_timezone(&chrono::Local).format("%F %T");
+        println!("{time}  {:?}  workflow {}", run.status, run.workflow_id);
+    }
     Ok(())
 }
 

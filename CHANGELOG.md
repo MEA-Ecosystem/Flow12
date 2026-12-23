@@ -6,6 +6,13 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 
 ## [Unreleased]
 
+### Ditambahkan (mode server, tahap awal)
+- `flow12d secrets use-file`: secret disimpan di `secrets.json` (izin 0600, tidak terenkripsi) untuk server tanpa keyring. Hanya Linux/macOS
+- Perintah `flow12d var`, `enable`, `disable`, `import`, dan `history`; daftar workflow kini menampilkan status aktif
+
+### Diperbaiki
+- Peringatan keliru "isian 'catch_up' tidak dikenal" saat nilainya `skip`
+
 ## [0.4.0] - 2026-12-22
 
 ### Ditambahkan
