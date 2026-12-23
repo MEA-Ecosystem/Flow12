@@ -13,7 +13,7 @@ use crate::{nodes, query, run_log};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 // ------------------------------------------------------------- status mode
@@ -24,7 +24,10 @@ const GUI_FILE: &str = "shadow-gui";
 /// Penanda yang tidak diperbarui selama ini dianggap sisa aplikasi yang mati.
 const GUI_STALE: Duration = Duration::from_secs(15);
 
-static AI_OPEN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// Mode yang dibuka AI berakhir sendiri kalau tidak dipakai selama ini.
+const AI_IDLE: Duration = Duration::from_secs(30 * 60);
+
+static AI_OPEN: Mutex<Vec<(PathBuf, Instant)>> = Mutex::new(Vec::new());
 
 /// Dipanggil aplikasi: nyalakan (dan ulangi berkala) atau matikan penanda.
 pub fn set_gui(root: &Path, on: bool) -> std::io::Result<()> {
@@ -45,16 +48,18 @@ pub fn gui_active(root: &Path) -> bool {
         .is_ok_and(|at| at.elapsed().map_or(true, |age| age < GUI_STALE))
 }
 
+/// `on` juga memulai ulang hitungan 30 menit.
 pub fn set_ai(root: &Path, on: bool) {
     let mut open = AI_OPEN.lock().unwrap_or_else(|p| p.into_inner());
-    open.retain(|p| p != root);
+    open.retain(|(p, _)| p != root);
     if on {
-        open.push(root.to_path_buf());
+        open.push((root.to_path_buf(), Instant::now()));
     }
 }
 
 pub fn ai_active(root: &Path) -> bool {
-    AI_OPEN.lock().unwrap_or_else(|p| p.into_inner()).iter().any(|p| p == root)
+    let open = AI_OPEN.lock().unwrap_or_else(|p| p.into_inner());
+    open.iter().any(|(p, used)| p == root && used.elapsed() < AI_IDLE)
 }
 
 /// Hasil satu node dalam mode bayangan.
@@ -365,4 +370,20 @@ pub fn run(
         });
     }
     Ok(Report { status, steps })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mode_ai_berakhir_setelah_lama_tidak_dipakai() {
+        let root = Path::new("/uji-kedaluwarsa");
+        set_ai(root, true);
+        assert!(ai_active(root));
+        let Some(old) = Instant::now().checked_sub(AI_IDLE) else { return };
+        AI_OPEN.lock().unwrap().iter_mut().filter(|(p, _)| p == root).for_each(|e| e.1 = old);
+        assert!(!ai_active(root));
+        set_ai(root, false);
+    }
 }

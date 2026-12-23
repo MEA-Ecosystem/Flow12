@@ -229,7 +229,7 @@ fn tools(root: &Path, access: Access) -> Value {
         },
         {
             "name": "shadow_open",
-            "description": "Masuk mode bayangan (seperti di aplikasi): hanya alat baca dan shadow_run yang bisa dipakai, sampai shadow_close.",
+            "description": "Masuk mode bayangan (seperti di aplikasi): hanya alat baca dan shadow_run yang bisa dipakai, sampai shadow_close atau 30 menit tidak dipakai.",
             "inputSchema": { "type": "object", "properties": {} },
         },
         {
@@ -933,8 +933,9 @@ fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<St
         }
         "shadow_run" => {
             if !crate::shadow::ai_active(root) {
-                return Err("panggil shadow_open dulu".to_string());
+                return Err("panggil shadow_open dulu (mode berakhir sendiri setelah 30 menit tidak dipakai)".to_string());
             }
+            crate::shadow::set_ai(root, true);
             let id = permitted()?;
             let workflow = store.load(id).map_err(|e| e.to_string())?;
             let wanted: Vec<String> = arguments["nodes"]

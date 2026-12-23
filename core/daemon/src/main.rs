@@ -106,6 +106,29 @@ fn main() -> anyhow::Result<()> {
             VariableStore::new(&root).use_secret_file()?;
             println!("secret disimpan di {} (izin 0600, tidak terenkripsi)", root.join("secrets.json").display());
         }
+        ["shadow", id, nodes @ ..] => {
+            let id = Uuid::parse_str(id).context("ID workflow tidak valid")?;
+            let nodes: Vec<String> = nodes.iter().map(|n| n.to_string()).collect();
+            let result = flow12d::shadow::run(&root, &store.load(id)?, &nodes, "", false).map_err(anyhow::Error::msg)?;
+            println!("MODE BAYANGAN: tidak ada yang dijalankan sungguhan atau disimpan");
+            for step in &result.steps {
+                let state = match (step.status, &step.plan) {
+                    (Status::Failed, _) => "GAGAL",
+                    (_, Some(_)) => "simulasi",
+                    _ => "dihitung",
+                };
+                println!("[{state}] {}", step.label);
+                if let Some(plan) = &step.plan {
+                    println!("  akan {plan}");
+                }
+                if step.plan.is_none() && !step.output.is_empty() {
+                    println!("  {}", step.output);
+                }
+            }
+            if result.status == Status::Failed {
+                bail!("uji bayangan gagal");
+            }
+        }
         [action @ ("enable" | "disable"), id] => {
             let id = Uuid::parse_str(id).context("ID workflow tidak valid")?;
             let mut wf = store.load(id)?;
@@ -125,7 +148,7 @@ fn main() -> anyhow::Result<()> {
         ["history", id] => history(&root, Some(Uuid::parse_str(id).context("ID workflow tidak valid")?))?,
         ["remote", rest @ ..] => remote_cli(&root, &store, rest)?,
         ["mcp"] => mcp::serve(&root, std::io::stdin().lock(), std::io::stdout().lock())?,
-        _ => bail!("pemakaian: flow12d [new <nama> | run <id> | daemon | alarm test|off | var ... | secrets use-file | enable <id> | disable <id> | import <file> | history [id] | mcp | remote ...]"),
+        _ => bail!("pemakaian: flow12d [new <nama> | run <id> | shadow <id> [node...] | daemon | alarm test|off | var ... | secrets use-file | enable <id> | disable <id> | import <file> | history [id] | mcp | remote ...]"),
     }
 
     Ok(())
