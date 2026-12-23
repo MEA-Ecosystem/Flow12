@@ -7,6 +7,7 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 ## [Unreleased]
 
 ### Ditambahkan (mode server, tahap awal)
+- `install-server.sh` dan service systemd `flow12d`; rilis menyertakan binary daemon Linux x86_64 (lihat `docs/server.md`)
 - `flow12d secrets use-file`: secret disimpan di `secrets.json` (izin 0600, tidak terenkripsi) untuk server tanpa keyring. Hanya Linux/macOS
 - Perintah `flow12d var`, `enable`, `disable`, `import`, dan `history`; daftar workflow kini menampilkan status aktif
 
