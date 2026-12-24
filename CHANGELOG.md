@@ -8,6 +8,19 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 
 ## [0.6.0] - 2026-12-24
 
+### Ditambahkan
+- Mode Bayangan (dry run): uji satu node, beberapa node, atau seluruh workflow tanpa efek nyata. Shell, HTTP, Python, perubahan file, pesan, clipboard, dan variabel hanya disimulasikan; secret tidak dibuka untuk mengisi template
+- Tampilan khusus Mode Bayangan di aplikasi desktop; menu yang berefek dikunci dan editan selama uji tidak disimpan
+- Debug: jalankan workflow node demi node, pasang breakpoint, dan ubah input sebelum lanjut. Debug aman tersedia di aplikasi, MCP, dan CLI; Debug asli (efek nyata) hanya di aplikasi
+- Ulang dari node yang gagal, tanpa menjalankan lagi node yang sudah berhasil. Di dalam ForEach, Parallel, TryCatch, atau While, seluruh blok diulang
+- Tool MCP `shadow_open`, `shadow_run`, `shadow_close`, `debug_start`, `debug_next`, `debug_stop`, dan `resume_run`
+- Perintah `flow12d shadow`, `flow12d debug`, dan `flow12d resume`
+
+### Keamanan
+- Selama Mode Bayangan aktif di aplikasi, AI tidak bisa menjalankan, mengubah, atau menghapus apa pun, termasuk terminal
+- Untuk workflow yang belum disetujui, pembacaan file oleh AI dalam mode bayangan ikut disimulasikan
+- Mode bayangan yang dibuka AI berakhir sendiri setelah 30 menit tidak dipakai
+
 ## [0.5.0] - 2026-12-23
 
 ### Ditambahkan (mode server, tahap awal)
