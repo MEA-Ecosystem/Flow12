@@ -6,6 +6,8 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-24
+
 ## [0.5.0] - 2026-12-23
 
 ### Ditambahkan (mode server, tahap awal)
