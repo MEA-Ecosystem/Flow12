@@ -176,6 +176,14 @@ function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted
   const [dbg, setDbg] = useState(null); // keadaan sesi debug
   const [dbgInput, setDbgInput] = useState("");
   const debugging = Boolean(dbg?.paused);
+  const [dbgReal, setDbgReal] = useState(false);
+  const [askReal, setAskReal] = useState(false);
+  // Pindah workflow: sesi lama dibuang.
+  useEffect(() => {
+    setDbg(null);
+    setAskReal(false);
+    api.debug_stop().catch(() => {});
+  }, [workflow.id]);
 
   // Isi editor sebelum mode bayangan; dikembalikan saat keluar supaya editan uji tidak ikut tersimpan.
   const before = useRef(null);
@@ -186,6 +194,12 @@ function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted
       historyStack.current = [];
       futureStack.current = [];
       setHist({ u: 0, r: 0 });
+      // Debug asli yang masih terbuka tidak boleh berlanjut di mode bayangan.
+      if (dbgReal) {
+        api.debug_stop().catch(() => {});
+        setDbg(null);
+        setDbgReal(false);
+      }
       setNodes(clearMarks);
       setReport(null);
       setMessage(null);
@@ -230,29 +244,35 @@ function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted
     setConsoleTab("debug");
     setConsoleHeight((h) => (h < CONSOLE_OPEN ? CONSOLE_OPEN : h));
   };
+  const stopRequested = useRef(false);
   const debugCall = async (call) => {
     if (busy) return;
+    stopRequested.current = false;
     setBusy(true);
     setMessage(null);
     try {
-      showDebug(await call());
+      const state = await call();
+      if (!stopRequested.current) showDebug(state);
     } catch (e) {
       setMessage({ kind: "error", text: errText(e) });
     } finally {
       setBusy(false);
     }
   };
-  const debugStart = () => {
-    if (!shadow) onShadow(true);
-    debugCall(() => api.debug_start({ workflow: build(), breakpoints: breakpoints() }));
+  const debugStart = (real = false) => {
+    setAskReal(false);
+    setDbgReal(real);
+    if (!real && !shadow) onShadow(true);
+    debugCall(() => api.debug_start({ workflow: build(), breakpoints: breakpoints(), real }));
   };
   const debugNext = (resume) =>
     debugCall(() => api.debug_next({ resume, input: dbgInput === dbg.input ? null : dbgInput, breakpoints: breakpoints() }));
   const debugStop = () => {
+    stopRequested.current = true;
     api.debug_stop().catch(() => {});
     setDbg(null);
     setNodes(clearMarks);
-    setConsoleTab("shadow");
+    setConsoleTab(shadow ? "shadow" : "overview");
   };
   const toggleBreakpoint = (id) =>
     setNodes((all) => all.map((n) => (n.id === id ? { ...n, data: { ...n.data, breakpoint: !n.data.breakpoint } } : n)));
@@ -892,10 +912,15 @@ function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted
         <span>{busy ? "Berjalan" : !shadow ? "Jalankan" : picked.length ? `Uji ${picked.length} node` : "Uji semua"}</span>
         <kbd className="run-kbd">Ctrl ↵</kbd>
       </button>
-      <button className={`btn ${debugging ? "shadow-toggle is-on" : ""}`} onClick={debugging ? debugStop : debugStart} disabled={busy} title={debugging ? "Hentikan debug" : "Debug: jalankan node demi node tanpa efek nyata"}>
+      <button className={`btn ${debugging ? "shadow-toggle is-on" : ""}`} onClick={debugging ? debugStop : () => debugStart(false)} disabled={busy && !debugging} title={debugging ? "Hentikan debug" : "Debug: jalankan node demi node tanpa efek nyata"}>
         <Icon name="bug" size={15} />
         {debugging ? "Stop" : "Debug"}
       </button>
+      {!shadow && !debugging && (
+        <button className={`btn ${askReal ? "shadow-toggle is-on" : ""}`} onClick={() => (askReal ? debugStart(true) : setAskReal(true))} onBlur={() => setAskReal(false)} disabled={busy} title="Debug asli: node benar-benar dijalankan">
+          {askReal ? "Yakin? Efek nyata" : "Debug asli"}
+        </button>
+      )}
     </>
   );
 
@@ -1115,7 +1140,7 @@ function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted
             onFocus={bringToFront}
             footer={
               <>
-                {shadow && (
+                {(
                   <button className="btn btn-small" onClick={() => toggleBreakpoint(selected.id)} aria-pressed={Boolean(selected.data.breakpoint)}>
                     {selected.data.breakpoint ? "Hapus breakpoint" : "Breakpoint"}
                   </button>
@@ -1193,6 +1218,7 @@ function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted
           <div className={`console-body ${consoleTab === "live" ? "is-live" : ""}`}>
             {consoleTab === "debug" && dbg && (
               <div className="debug-panel">
+                {dbgReal && <em className="st-failed">Debug asli: setiap node yang dilanjutkan benar-benar dijalankan.</em>}
                 <strong>{dbg.paused ? `Berhenti sebelum: ${dbg.label}` : dbg.status === "success" ? "Debug selesai" : "Debug selesai, ada node yang gagal"}</strong>
                 {dbg.paused && (
                   <>

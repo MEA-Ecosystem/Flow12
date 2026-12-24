@@ -22,7 +22,7 @@ fn workflow() -> Workflow {
 #[test]
 fn langkah_demi_langkah_dan_input_bisa_diubah() {
     let dir = tempfile::tempdir().unwrap();
-    let (session, state) = Session::start(dir.path(), &workflow(), vec![]).unwrap();
+    let (session, state) = Session::start(dir.path(), &workflow(), vec![], false, false).unwrap();
     assert_eq!(state.node_id.as_deref(), Some("a"));
 
     let state = session.advance(false, None, vec![]).unwrap();
@@ -36,8 +36,27 @@ fn langkah_demi_langkah_dan_input_bisa_diubah() {
 #[test]
 fn breakpoint_dan_membuang_sesi() {
     let dir = tempfile::tempdir().unwrap();
-    let (session, state) = Session::start(dir.path(), &workflow(), vec!["c".into()]).unwrap();
+    let (session, state) = Session::start(dir.path(), &workflow(), vec!["c".into()], false, false).unwrap();
     assert_eq!(state.node_id.as_deref(), Some("c"));
     assert_eq!(state.steps.len(), 2);
     drop(session);
+}
+
+#[test]
+fn asli_menulis_file_dan_stop_mencegah_langkah_berikutnya() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("hasil.txt");
+    let mut wf = workflow();
+    wf.nodes.get_mut("c").unwrap().kind =
+        NodeKind::WriteFile { path: target.display().to_string(), content: "isi".into() };
+
+    let (session, _) = Session::start(dir.path(), &wf, vec![], true, false).unwrap();
+    session.stopper().store(true, std::sync::atomic::Ordering::SeqCst);
+    session.advance(true, None, vec![]).unwrap();
+    assert!(!target.exists());
+
+    let (session, _) = Session::start(dir.path(), &wf, vec!["c".into()], true, false).unwrap();
+    assert!(!target.exists());
+    session.advance(true, None, vec![]).unwrap();
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "isi");
 }

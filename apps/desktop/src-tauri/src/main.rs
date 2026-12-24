@@ -597,11 +597,15 @@ fn shadow_mode(active: bool) -> CmdResult<()> {
 }
 
 static DEBUG: std::sync::Mutex<Option<flow12d::debug::Session>> = std::sync::Mutex::new(None);
+/// Penanda henti sesi aktif; dipisah supaya Stop tidak menunggu node selesai.
+static DEBUG_STOP: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> =
+    std::sync::Mutex::new(None);
 
 #[tauri::command]
-async fn debug_start(workflow: Workflow, breakpoints: Vec<String>) -> CmdResult<flow12d::debug::State> {
+async fn debug_start(workflow: Workflow, breakpoints: Vec<String>, real: bool) -> CmdResult<flow12d::debug::State> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (session, state) = flow12d::debug::Session::start(&root()?, &workflow, breakpoints)?;
+        let (session, state) = flow12d::debug::Session::start(&root()?, &workflow, breakpoints, real, false)?;
+        *DEBUG_STOP.lock().unwrap_or_else(|p| p.into_inner()) = Some(session.stopper());
         *DEBUG.lock().unwrap_or_else(|p| p.into_inner()) = Some(session);
         Ok(state)
     })
@@ -621,7 +625,13 @@ async fn debug_next(resume: bool, input: Option<String>, breakpoints: Vec<String
 
 #[tauri::command]
 fn debug_stop() {
-    *DEBUG.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    if let Some(flag) = DEBUG_STOP.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    // Kalau kunci sedang dipakai langkah berjalan, penanda di atas sudah cukup.
+    if let Ok(mut session) = DEBUG.try_lock() {
+        *session = None;
+    }
 }
 
 /// Daftar seluruh variable global ("Secret"). Nilai variable secret
