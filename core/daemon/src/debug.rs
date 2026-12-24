@@ -1,11 +1,14 @@
-//! Debug: workflow dijalankan node demi node di atas mesin mode bayangan, jadi
-//! tanpa efek nyata. Eksekusi berhenti di dalam runner sampai ada perintah.
+//! Debug: workflow dijalankan node demi node. Bawaannya di atas mesin mode
+//! bayangan (tanpa efek nyata); mode asli benar-benar menjalankan node dan
+//! tercatat di riwayat. Eksekusi berhenti di dalam runner sampai ada perintah.
 
-use crate::executor::{self, NodeRunner, Outcome, RunEvent, Status};
+use crate::executor::{self, DefaultRunner, NodeRunner, Outcome, RunEvent, Status};
 use crate::model::{Node, NodeId, Workflow};
 use crate::shadow::{calm, ShadowRunner, ShadowStep};
+use crate::variables::VariableStore;
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
@@ -35,12 +38,37 @@ struct Control {
     commands: Receiver<Command>,
     states: Sender<State>,
     resume: bool,
-    stopped: bool,
     breakpoints: HashSet<NodeId>,
 }
 
+enum Inner {
+    Shadow(ShadowRunner),
+    Real(DefaultRunner),
+}
+
+impl Inner {
+    fn runner(&self) -> &dyn NodeRunner {
+        match self {
+            Inner::Shadow(r) => r,
+            Inner::Real(r) => r,
+        }
+    }
+
+    fn plan(&self, id: &str) -> Option<String> {
+        match self {
+            Inner::Shadow(r) => {
+                let plan = r.plans.lock().unwrap_or_else(|p| p.into_inner()).get(id).cloned();
+                plan.map(|p| r.redact(&p))
+            }
+            Inner::Real(_) => None,
+        }
+    }
+}
+
 struct Pausing {
-    inner: ShadowRunner,
+    inner: Inner,
+    /// Di luar kunci supaya Stop bisa dikirim selagi sebuah node berjalan.
+    stopped: Arc<AtomicBool>,
     control: Mutex<Control>,
     steps: Arc<Mutex<Vec<ShadowStep>>>,
 }
@@ -51,15 +79,15 @@ fn done_steps(steps: &Mutex<Vec<ShadowStep>>) -> Vec<ShadowStep> {
 
 impl NodeRunner for Pausing {
     fn redact(&self, text: &str) -> String {
-        self.inner.redact(text)
+        self.inner.runner().redact(text)
     }
 
     fn render(&self, template: &str, prev: &str) -> Result<String, String> {
-        self.inner.render(template, prev)
+        self.inner.runner().render(template, prev)
     }
 
     fn load_workflow(&self, id: Uuid) -> Result<Workflow, String> {
-        self.inner.load_workflow(id)
+        self.inner.runner().load_workflow(id)
     }
 
     fn run(&self, node: &Node, prev: &str) -> Result<Outcome, String> {
@@ -67,7 +95,7 @@ impl NodeRunner for Pausing {
         {
             // Jalur paralel bergiliran di kunci ini.
             let mut control = self.control.lock().unwrap_or_else(|p| p.into_inner());
-            if control.stopped {
+            if self.stopped.load(Ordering::SeqCst) {
                 return Err(STOPPED.to_string());
             }
             if !control.resume || control.breakpoints.contains(&node.id) {
@@ -75,13 +103,13 @@ impl NodeRunner for Pausing {
                     paused: true,
                     node_id: Some(node.id.clone()),
                     label: Some(node.label.clone()),
-                    input: self.inner.redact(prev),
+                    input: self.redact(prev),
                     status: Status::Success,
                     steps: done_steps(&self.steps),
                 };
                 let command = control.states.send(state).ok().and_then(|()| control.commands.recv().ok());
                 let Some(command) = command else {
-                    control.stopped = true;
+                    self.stopped.store(true, Ordering::SeqCst);
                     return Err(STOPPED.to_string());
                 };
                 control.resume = command.resume;
@@ -91,7 +119,10 @@ impl NodeRunner for Pausing {
                 }
             }
         }
-        self.inner.run(node, &input)
+        if self.stopped.load(Ordering::SeqCst) {
+            return Err(STOPPED.to_string());
+        }
+        self.inner.runner().run(node, &input)
     }
 }
 
@@ -99,23 +130,57 @@ impl NodeRunner for Pausing {
 pub struct Session {
     commands: Sender<Command>,
     states: Receiver<State>,
+    stopped: Arc<AtomicBool>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.stopped.store(true, Ordering::SeqCst);
+    }
 }
 
 impl Session {
+    /// Penanda henti, untuk dipegang di luar sesi (node yang sedang berjalan
+    /// diselesaikan, node berikutnya tidak dijalankan).
+    pub fn stopper(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.stopped)
+    }
+
     /// Mulai. Tanpa breakpoint berhenti di node pertama; kalau ada, jalan sampai breakpoint.
-    pub fn start(root: &Path, workflow: &Workflow, breakpoints: Vec<NodeId>) -> Result<(Self, State), String> {
-        let workflow = calm(workflow.clone());
+    /// `real` = efek benar-benar terjadi. `simulate_reads` hanya berlaku untuk
+    /// mode aman (workflow yang belum diperiksa user).
+    pub fn start(
+        root: &Path,
+        workflow: &Workflow,
+        breakpoints: Vec<NodeId>,
+        real: bool,
+        simulate_reads: bool,
+    ) -> Result<(Self, State), String> {
+        if real && workflow.pending_review {
+            return Err("workflow ini belum kamu periksa; pakai debug aman".to_string());
+        }
+        if real && crate::shadow::gui_active(root) {
+            return Err("sedang mode bayangan; debug asli terkunci".to_string());
+        }
+        let workflow = if real { workflow.clone() } else { calm(workflow.clone()) };
         workflow.validate().map_err(|e| e.to_string())?;
+        let inner = if real {
+            Inner::Real(DefaultRunner::new(VariableStore::new(root)))
+        } else {
+            Inner::Shadow(ShadowRunner::new(root, workflow.id, simulate_reads)?)
+        };
+        let stopped = Arc::new(AtomicBool::new(false));
+        let root = root.to_path_buf();
         let (command_tx, command_rx) = channel();
         let (state_tx, state_rx) = channel();
         let steps = Arc::new(Mutex::new(Vec::new()));
         let runner = Pausing {
-            inner: ShadowRunner::new(root, workflow.id, false)?,
+            inner,
+            stopped: Arc::clone(&stopped),
             control: Mutex::new(Control {
                 commands: command_rx,
                 states: state_tx.clone(),
                 resume: !breakpoints.is_empty(),
-                stopped: false,
                 breakpoints: breakpoints.into_iter().collect(),
             }),
             steps: Arc::clone(&steps),
@@ -123,16 +188,19 @@ impl Session {
         std::thread::spawn(move || {
             let result = executor::execute_observed(&workflow, &runner, "", &mut |event| {
                 if let RunEvent::StepFinished { step, .. } = event {
-                    let plan = runner.inner.plans.lock().unwrap_or_else(|p| p.into_inner()).get(&step.node_id).cloned();
+                    let plan = runner.inner.plan(&step.node_id);
                     steps.lock().unwrap_or_else(|p| p.into_inner()).push(ShadowStep {
                         node_id: step.node_id.clone(),
                         label: step.label.clone(),
                         status: step.status,
                         output: step.output.clone(),
-                        plan: plan.map(|p| runner.inner.redact(&p)),
+                        plan,
                     });
                 }
             });
+            if let (true, Ok(run)) = (real, &result) {
+                crate::daemon::record(&root, run);
+            }
             let _ = state_tx.send(State {
                 paused: false,
                 node_id: None,
@@ -142,7 +210,7 @@ impl Session {
                 steps: done_steps(&steps),
             });
         });
-        let session = Self { commands: command_tx, states: state_rx };
+        let session = Self { commands: command_tx, states: state_rx, stopped };
         let first = session.wait()?;
         Ok((session, first))
     }

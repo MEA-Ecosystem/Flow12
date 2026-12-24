@@ -16,7 +16,7 @@ pub struct Plan {
 /// Isi cabang sebuah node (ForEach, Parallel, dst.), tanpa jalur lanjutannya.
 fn body(workflow: &Workflow, id: &str) -> HashSet<NodeId> {
     let mut seen = HashSet::new();
-    let mut stack: Vec<NodeId> = workflow.nodes[id].branch_starts().into_iter().map(Into::into).collect();
+    let mut stack: Vec<NodeId> = workflow.nodes[id].branch_starts();
     while let Some(next) = stack.pop() {
         if let Some(node) = workflow.nodes.get(&next) {
             if seen.insert(next) {
