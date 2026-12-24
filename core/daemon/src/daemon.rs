@@ -122,6 +122,17 @@ fn notify_missed(missed: &[Missed]) {
     }
 }
 
+/// Ulang dari node yang gagal, lalu mencatat hasilnya.
+pub fn resume(root: &Path, id: Uuid) -> Result<Execution, String> {
+    let workflow = WorkflowStore::new(root).load(id).map_err(|e| e.to_string())?;
+    let plan = crate::resume::plan(root, &workflow)?;
+    let runner = DefaultRunner::new(VariableStore::new(root));
+    let execution = crate::live_log::execute_live_from(&workflow, &runner, &plan.node_id, &plan.input)
+        .map_err(|e| e.to_string())?;
+    record(root, &execution);
+    Ok(execution)
+}
+
 /// Mencatat hasil eksekusi ke log.
 pub fn record(root: &Path, run: &Execution) {
     if let Err(e) = run_log::append(root, run) {
@@ -238,6 +249,10 @@ fn answer(root: &Path, stop: &AtomicBool, request: Request) -> Response {
             Err(e) => Response::Error {
                 message: e.to_string(),
             },
+        },
+        Request::Resume { id } => match resume(root, id) {
+            Ok(execution) => Response::Run { execution },
+            Err(message) => Response::Error { message },
         },
         request @ (Request::Run { id } | Request::RunAlert { id }) => {
             let runner = DefaultRunner::new(VariableStore::new(root));

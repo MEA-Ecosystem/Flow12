@@ -417,6 +417,10 @@ export default async function call(name, args) {
     }
     case "debug_stop":
       return null;
+    case "resume_plan":
+      return { node_id: "n", label: "node gagal", input: "" };
+    case "resume_workflow":
+      return { status: "success", steps: [] };
     case "shadow_mode":
       return null;
     case "shadow_run": {

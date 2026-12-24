@@ -9,7 +9,7 @@
 //! diterima) dan mendapat peristiwa yang lebih baru. Cara ini cocok dengan
 //! IPC satu-permintaan-satu-balasan yang sudah ada.
 
-use crate::executor::{execute_observed, Execution, NodeRunner, RunEvent, Status};
+use crate::executor::{execute_from, Execution, NodeRunner, RunEvent, Status};
 use crate::model::{NodeId, ValidationError, Workflow};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -189,6 +189,16 @@ pub fn execute_live(
     runner: &dyn NodeRunner,
     input: &str,
 ) -> Result<Execution, ValidationError> {
+    execute_live_from(workflow, runner, &workflow.entry_node, input)
+}
+
+/// Seperti [`execute_live`], mulai dari node `start`.
+pub fn execute_live_from(
+    workflow: &Workflow,
+    runner: &dyn NodeRunner,
+    start: &str,
+    input: &str,
+) -> Result<Execution, ValidationError> {
     let mut guard = PanicGuard {
         workflow,
         run_id: None,
@@ -196,7 +206,7 @@ pub fn execute_live(
     };
     let mut run_id = Uuid::nil();
 
-    let result = execute_observed(workflow, runner, input, &mut |event| match event {
+    let result = execute_from(workflow, runner, start, input, &mut |event| match event {
         RunEvent::Started { run_id: id } => {
             run_id = id;
             guard.run_id = Some(id);

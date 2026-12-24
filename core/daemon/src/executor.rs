@@ -413,6 +413,17 @@ pub fn execute_observed(
     input: &str,
     observe: &mut (dyn FnMut(RunEvent<'_>) + Send),
 ) -> Result<Execution, ValidationError> {
+    execute_from(workflow, runner, &workflow.entry_node, input, observe)
+}
+
+/// Seperti [`execute_observed`], tapi mulai dari node `start` (lihat `resume`).
+pub fn execute_from(
+    workflow: &Workflow,
+    runner: &dyn NodeRunner,
+    start: &str,
+    input: &str,
+    observe: &mut (dyn FnMut(RunEvent<'_>) + Send),
+) -> Result<Execution, ValidationError> {
     workflow.validate()?;
 
     let id = Uuid::new_v4();
@@ -440,7 +451,7 @@ pub fn execute_observed(
         path: vec![workflow.id],
         prefix: String::new(),
     };
-    let _ = engine.run_chain(&root, &workflow.entry_node, input, None);
+    let _ = engine.run_chain(&root, &start.to_string(), input, None);
 
     let steps = std::mem::take(&mut *engine.steps.lock().unwrap_or_else(|p| p.into_inner()));
     let status = if engine.failures.load(Ordering::SeqCst) > engine.handled.load(Ordering::SeqCst) {

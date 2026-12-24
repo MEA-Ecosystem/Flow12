@@ -458,7 +458,19 @@ function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted
     }
   };
 
-  const run = async () => {
+  // Titik lanjut yang menunggu konfirmasi "Ulang dari gagal".
+  const [resumeAt, setResumeAt] = useState(null);
+  useEffect(() => setResumeAt(null), [workflow.id, runs]);
+  const askResume = async () => {
+    try {
+      if (dirty && !(await save())) return;
+      setResumeAt(await api.resume_plan({ id: workflow.id }));
+    } catch (e) {
+      setMessage({ kind: "error", text: errText(e) });
+    }
+  };
+
+  const run = async (resume = false) => {
     if (shadow) return shadowRun();
     if (busy) return;
     setBusy(true);
@@ -468,7 +480,8 @@ function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted
       // Buka log langsung supaya kemajuan terlihat selama workflow berjalan.
       setConsoleTab("live");
       setConsoleHeight((h) => (h < CONSOLE_OPEN ? CONSOLE_OPEN : h));
-      const result = await api.run_workflow({ id: workflow.id });
+      setResumeAt(null);
+      const result = resume ? await api.resume_workflow({ id: workflow.id }) : await api.run_workflow({ id: workflow.id });
       // Node di dalam ForEach muncul berkali-kali; satu yang gagal berarti node itu gagal.
       const status = {};
       for (const s of result.steps) if (status[s.node_id] !== "failed") status[s.node_id] = s.status;
@@ -688,7 +701,7 @@ function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted
         action: () => addNode(k),
       })),
     ),
-    { id: "run", label: "Jalankan workflow", group: "success", icon: "play", hint: "Ctrl+Enter", action: run },
+    { id: "run", label: "Jalankan workflow", group: "success", icon: "play", hint: "Ctrl+Enter", action: () => run() },
     { id: "save", label: "Simpan workflow", group: "default", icon: "download", hint: "Ctrl+S", action: save },
     { id: "dup", label: "Duplikat node terpilih", group: "default", icon: "copy", hint: "Ctrl+D", action: duplicateNode },
     { id: "undo", label: "Undo", group: "default", icon: "undo", hint: "Ctrl+Z", action: undo },
@@ -907,7 +920,7 @@ function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted
         <Icon name="incognito" size={16} />
         {shadow ? "Keluar" : "Bayangan"}
       </button>
-      <button className={`btn btn-go ${busy ? "is-busy" : ""}`} onClick={run} disabled={busy || debugging} title={shadow ? "Uji tanpa efek nyata (Ctrl+Enter). Shift+seret atau Ctrl+klik untuk memilih beberapa node" : "Jalankan workflow (Ctrl+Enter)"}>
+      <button className={`btn btn-go ${busy ? "is-busy" : ""}`} onClick={() => run()} disabled={busy || debugging} title={shadow ? "Uji tanpa efek nyata (Ctrl+Enter). Shift+seret atau Ctrl+klik untuk memilih beberapa node" : "Jalankan workflow (Ctrl+Enter)"}>
         <span className="run-play"><Icon name="play" size={11} /></span>
         <span>{busy ? "Berjalan" : !shadow ? "Jalankan" : picked.length ? `Uji ${picked.length} node` : "Uji semua"}</span>
         <kbd className="run-kbd">Ctrl ↵</kbd>
@@ -916,6 +929,11 @@ function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted
         <Icon name="bug" size={15} />
         {debugging ? "Stop" : "Debug"}
       </button>
+      {!shadow && !debugging && runs[0]?.status === "failed" && (
+        <button className="btn" onClick={() => (resumeAt ? run(true) : askResume())} onBlur={() => setResumeAt(null)} disabled={busy} title="Node yang sudah berhasil tidak dijalankan lagi">
+          {resumeAt ? `Lanjut dari "${resumeAt.label}"?` : "Ulang dari gagal"}
+        </button>
+      )}
       {!shadow && !debugging && (
         <button className={`btn ${askReal ? "shadow-toggle is-on" : ""}`} onClick={() => (askReal ? debugStart(true) : setAskReal(true))} onBlur={() => setAskReal(false)} disabled={busy} title="Debug asli: node benar-benar dijalankan">
           {askReal ? "Yakin? Efek nyata" : "Debug asli"}

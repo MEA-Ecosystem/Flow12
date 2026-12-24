@@ -565,6 +565,28 @@ async fn run_workflow(id: Uuid) -> CmdResult<Execution> {
     .map_err(|e| e.to_string())?
 }
 
+/// Titik lanjut eksekusi terakhir yang gagal.
+#[tauri::command]
+fn resume_plan(id: Uuid) -> CmdResult<flow12d::resume::Plan> {
+    let root = root()?;
+    let workflow = flow12d::storage::WorkflowStore::new(&root).load(id).map_err(|e| e.to_string())?;
+    flow12d::resume::plan(&root, &workflow)
+}
+
+#[tauri::command]
+async fn resume_workflow(id: Uuid) -> CmdResult<Execution> {
+    tauri::async_runtime::spawn_blocking(move || {
+        spawn_daemon()?;
+        match send(&root()?, &Request::Resume { id }).map_err(|e| e.to_string())? {
+            Response::Run { execution } => Ok(execution),
+            Response::Error { message } => Err(message),
+            _ => Err("balasan daemon tidak dikenal".into()),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Mode bayangan: menguji isi editor (belum tersimpan pun bisa) tanpa efek nyata.
 /// Tidak lewat daemon, jadi eksekusi yang sedang berjalan tidak tersentuh.
 #[tauri::command]
@@ -972,6 +994,8 @@ fn main() {
             stop_daemon,
             run_workflow,
             shadow_run,
+            resume_plan,
+            resume_workflow,
             debug_start,
             debug_next,
             debug_stop,

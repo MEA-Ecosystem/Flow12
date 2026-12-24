@@ -352,7 +352,7 @@ impl Node {
 
     /// Awal jalur anak yang dijalankan sendiri oleh engine (bukan lewat
     /// `next`): isi ForEach dan cabang-cabang Parallel.
-    fn branch_starts(&self) -> Vec<NodeId> {
+    pub(crate) fn branch_starts(&self) -> Vec<NodeId> {
         match &self.kind {
             NodeKind::ForEach { body, .. } => body.iter().cloned().collect(),
             NodeKind::Parallel { branches } => branches.clone(),

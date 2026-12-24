@@ -26,6 +26,7 @@ pub mod query;
 pub mod remote;
 pub mod run_log;
 pub mod scheduler;
+pub mod resume;
 pub mod script;
 pub mod shadow;
 pub mod storage;

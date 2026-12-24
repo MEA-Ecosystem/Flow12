@@ -129,6 +129,20 @@ fn main() -> anyhow::Result<()> {
                 bail!("uji bayangan gagal");
             }
         }
+        ["resume", id] => {
+            let id = Uuid::parse_str(id).context("ID workflow tidak valid")?;
+            let run = flow12d::daemon::resume(&root, id).map_err(anyhow::Error::msg)?;
+            for step in &run.steps {
+                println!("[{}] {}: {}", if step.status == Status::Failed { "GAGAL" } else { "ok" }, step.label, step.output);
+            }
+            if run.status == Status::Failed {
+                bail!("masih gagal");
+            }
+        }
+        ["debug", id, breakpoints @ ..] => {
+            let id = Uuid::parse_str(id).context("ID workflow tidak valid")?;
+            debug_cli(&root, &store.load(id)?, breakpoints)?;
+        }
         [action @ ("enable" | "disable"), id] => {
             let id = Uuid::parse_str(id).context("ID workflow tidak valid")?;
             let mut wf = store.load(id)?;
@@ -148,7 +162,7 @@ fn main() -> anyhow::Result<()> {
         ["history", id] => history(&root, Some(Uuid::parse_str(id).context("ID workflow tidak valid")?))?,
         ["remote", rest @ ..] => remote_cli(&root, &store, rest)?,
         ["mcp"] => mcp::serve(&root, std::io::stdin().lock(), std::io::stdout().lock())?,
-        _ => bail!("pemakaian: flow12d [new <nama> | run <id> | shadow <id> [node...] | daemon | alarm test|off | var ... | secrets use-file | enable <id> | disable <id> | import <file> | history [id] | mcp | remote ...]"),
+        _ => bail!("pemakaian: flow12d [new <nama> | run <id> | shadow <id> [node...] | debug <id> [breakpoint...] | resume <id> | daemon | alarm test|off | var ... | secrets use-file | enable <id> | disable <id> | import <file> | history [id] | mcp | remote ...]"),
     }
 
     Ok(())
@@ -178,6 +192,53 @@ fn var_cli(vars: &VariableStore, args: &[&str]) -> anyhow::Result<()> {
             println!("{name} dihapus");
         }
         _ => bail!("pemakaian: flow12d var [list | set <NAMA> [--secret] | delete <NAMA>]"),
+    }
+    Ok(())
+}
+
+/// Debug aman di terminal: satu perintah per baris.
+fn debug_cli(root: &Path, workflow: &flow12d::model::Workflow, wanted: &[&str]) -> anyhow::Result<()> {
+    let mut breakpoints = Vec::new();
+    for w in wanted {
+        let node = workflow
+            .nodes
+            .values()
+            .find(|n| n.id == *w || n.label.eq_ignore_ascii_case(w))
+            .with_context(|| format!("node '{w}' tidak ditemukan"))?;
+        breakpoints.push(node.id.clone());
+    }
+    let (session, mut state) =
+        flow12d::debug::Session::start(root, workflow, breakpoints.clone(), false, false).map_err(anyhow::Error::msg)?;
+    println!("DEBUG (tanpa efek nyata). Enter=satu node, c=sampai breakpoint, i <teks>=ganti input, q=berhenti");
+    let mut shown = 0;
+    let mut input = None;
+    loop {
+        for step in &state.steps[shown..] {
+            println!("  [{}] {}", if step.status == Status::Failed { "GAGAL" } else { "ok" }, step.label);
+            match &step.plan {
+                Some(plan) => println!("    akan {plan}"),
+                None => println!("    {}", step.output),
+            }
+        }
+        shown = state.steps.len();
+        if !state.paused {
+            break;
+        }
+        println!("berhenti sebelum: {}\n  input: {}", state.label.as_deref().unwrap_or(""), state.input);
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line)? == 0 || line.trim() == "q" {
+            return Ok(());
+        }
+        let line = line.trim_end();
+        if let Some(text) = line.strip_prefix("i ") {
+            input = Some(text.to_string());
+            println!("input diganti; tekan Enter untuk lanjut");
+            continue;
+        }
+        state = session.advance(line == "c", input.take(), breakpoints.clone()).map_err(anyhow::Error::msg)?;
+    }
+    if state.status == Status::Failed {
+        bail!("debug selesai dengan node gagal");
     }
     Ok(())
 }

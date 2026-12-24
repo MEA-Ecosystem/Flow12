@@ -228,6 +228,40 @@ fn tools(root: &Path, access: Access) -> Value {
             },
         },
         {
+            "name": "resume_run",
+            "description": "Ulang eksekusi terakhir yang gagal mulai dari node yang gagal (node yang sudah berhasil tidak dijalankan lagi). Efeknya nyata, sama seperti run_workflow.",
+            "inputSchema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] },
+        },
+        {
+            "name": "debug_start",
+            "description": "Perlu shadow_open dulu. Debug aman (tanpa efek nyata): jalankan node demi node. Tanpa breakpoints berhenti di node pertama.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string" },
+                    "breakpoints": { "type": "array", "items": { "type": "string" }, "description": "Label atau ID node" },
+                },
+                "required": ["id"],
+            },
+        },
+        {
+            "name": "debug_next",
+            "description": "Lanjutkan sesi debug: satu node, atau continue=true sampai breakpoint. input mengganti input node yang sedang ditahan.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "continue": { "type": "boolean" },
+                    "input": { "type": "string" },
+                    "breakpoints": { "type": "array", "items": { "type": "string" }, "description": "ID node" },
+                },
+            },
+        },
+        {
+            "name": "debug_stop",
+            "description": "Akhiri sesi debug.",
+            "inputSchema": { "type": "object", "properties": {} },
+        },
+        {
             "name": "shadow_open",
             "description": "Masuk mode bayangan (seperti di aplikasi): hanya alat baca dan shadow_run yang bisa dipakai, sampai shadow_close atau 30 menit tidak dipakai.",
             "inputSchema": { "type": "object", "properties": {} },
@@ -325,7 +359,7 @@ const ALWAYS_ALLOW: &[&str] = &[
     "list_workflows", "get_workflow", "list_variables", "get_guide", "get_node_help",
     "validate_workflow", "workflow_history", "get_run", "recent_runs", "next_runs",
     "terminal_list", "terminal_read", "terminal_open", "terminal_close", "duplicate_workflow",
-    "shadow_open", "shadow_close",
+    "shadow_open", "shadow_close", "debug_next", "debug_stop",
 ];
 
 /// Alat standar yang bisa merusak, menimpa, atau menjalankan sesuatu.
@@ -535,7 +569,7 @@ fn is_failed(value: &Value) -> bool {
 
 const GUIDE_OVERVIEW: &str = "\
 Flow12: workflow = rangkaian node. Satu node trigger di awal, lalu node aksi/logika yang disambung. Data tiap node diteruskan ke node berikutnya sebagai teks (`prev`).
-Alat: list_workflows, get_workflow, run_workflow, workflow_history, get_run, set_workflow_enabled, create_workflow, update_workflow, delete_workflow, validate_workflow, duplicate_workflow, run_node, shadow_open, shadow_run, shadow_close, recent_runs, next_runs, stop_run, list_variables, get_guide, get_node_help.
+Alat: list_workflows, get_workflow, run_workflow, workflow_history, get_run, set_workflow_enabled, create_workflow, update_workflow, delete_workflow, validate_workflow, duplicate_workflow, run_node, shadow_open, shadow_run, shadow_close, debug_start, debug_next, debug_stop, resume_run, recent_runs, next_runs, stop_run, list_variables, get_guide, get_node_help.
 Jenis node: TriggerManual/TriggerSchedule/TriggerFileWatch/TriggerWebhook/TriggerSystemEvent (pemicu); RunShellCommand, HttpRequest, Notify, SetVariable, Log, Regex, Template, Archive, Clipboard, Telegram, Discord; ReadFile, WriteFile, AppendFile, ListFiles, MoveFile, CopyFile, DeleteFile, Query (file/data); Condition, Switch, Transform (logika); Delay; ForEach, Parallel, TryCatch, While (banyak jalur); SubWorkflow (menjalankan workflow lain).
 Isian tiap jenis: get_node_help(types:[...]), minta beberapa jenis sekaligus (maks. 8). Topik lain di get_guide(topic): buat (contoh dan aturan menulis), template, perilaku, pemicu.
 Aturan: jalankan hanya atas permintaan user. delete_workflow permanen: hanya atas permintaan user. Workflow yang kamu buat/ubah selalu nonaktif dulu: jelaskan isinya ke user, lalu aktifkan dengan set_workflow_enabled kalau user setuju (atau user mengaktifkannya sendiri di Flow12).";
@@ -692,12 +726,34 @@ fn missing_variables(workflow: &crate::model::Workflow, known: &[String]) -> Vec
 
 const PENDING_REVIEW: &str = "workflow ini dibuat/diubah AI atau diimpor dan belum diaktifkan. Aktifkan dulu dengan set_workflow_enabled (setelah user setuju), atau user bisa mengaktifkannya sendiri di aplikasi Flow12.";
 
+/// Label atau ID node menjadi ID.
+fn node_ids(workflow: &crate::model::Workflow, wanted: &[String]) -> Result<Vec<String>, String> {
+    wanted
+        .iter()
+        .map(|w| {
+            workflow
+                .nodes
+                .values()
+                .find(|n| &n.id == w || n.label.eq_ignore_ascii_case(w))
+                .map(|n| n.id.clone())
+                .ok_or_else(|| format!("node '{w}' tidak ditemukan"))
+        })
+        .collect()
+}
+
 /// Alat yang tetap boleh selama mode bayangan: hanya membaca, atau mode itu sendiri.
 const SHADOW_SAFE: &[&str] = &[
     "list_workflows", "get_workflow", "list_variables", "get_guide", "get_node_help",
     "validate_workflow", "workflow_history", "get_run", "recent_runs", "next_runs",
-    "shadow_open", "shadow_run", "shadow_close",
+    "shadow_open", "shadow_run", "shadow_close", "debug_start", "debug_next", "debug_stop",
 ];
+
+/// Sesi debug AI, satu per folder data.
+static DEBUG: std::sync::Mutex<Vec<(std::path::PathBuf, crate::debug::Session)>> = std::sync::Mutex::new(Vec::new());
+
+fn debug_sessions() -> std::sync::MutexGuard<'static, Vec<(std::path::PathBuf, crate::debug::Session)>> {
+    DEBUG.lock().unwrap_or_else(|p| p.into_inner())
+}
 
 fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<String, String> {
     let by_user = crate::shadow::gui_active(root);
@@ -928,6 +984,7 @@ fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<St
         }
         "shadow_close" => {
             crate::shadow::set_ai(root, false);
+            debug_sessions().retain(|(p, _)| p != root);
             let locked = crate::shadow::gui_active(root);
             pretty(json!({ "aktif": locked, "catatan": if locked { "user masih dalam mode bayangan di aplikasi; hanya user yang bisa keluar dari itu" } else { "kembali ke mode biasa" } }))
         }
@@ -961,6 +1018,80 @@ fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<St
                 })
                 .collect();
             pretty(json!({ "mode": "bayangan", "status": report.status, "total_steps": report.steps.len(), "steps": steps }))
+        }
+        "debug_start" | "debug_next" => {
+            if !crate::shadow::ai_active(root) {
+                return Err("panggil shadow_open dulu".to_string());
+            }
+            crate::shadow::set_ai(root, true);
+            let breakpoints: Vec<String> = arguments["breakpoints"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect();
+            let state = if name == "debug_start" {
+                let workflow = store.load(permitted()?).map_err(|e| e.to_string())?;
+                let ids = node_ids(&workflow, &breakpoints)?;
+                let (session, state) =
+                    crate::debug::Session::start(root, &workflow, ids, false, workflow.pending_review)?;
+                let mut sessions = debug_sessions();
+                sessions.retain(|(p, _)| p != root);
+                sessions.push((root.to_path_buf(), session));
+                state
+            } else {
+                let sessions = debug_sessions();
+                let (_, session) =
+                    sessions.iter().find(|(p, _)| p == root).ok_or("belum ada sesi; panggil debug_start")?;
+                let input = arguments["input"].as_str().map(str::to_string);
+                // Breakpoint di sini berupa ID node.
+                session.advance(arguments["continue"].as_bool().unwrap_or(false), input, breakpoints)?
+            };
+            let cleaner = Cleaner::new(root);
+            let short = |text: &str| compact(&cleaner.text(text), run_limits.chars, run_limits.lines);
+            let skip = state.steps.len().saturating_sub(run_limits.steps);
+            let steps: Vec<Value> = state
+                .steps
+                .iter()
+                .skip(skip)
+                .map(|s| json!({ "node": s.label, "status": s.status, "output": short(&s.output), "akan": s.plan.as_deref().map(short) }))
+                .collect();
+            pretty(json!({
+                "berhenti": state.paused, "node_id": state.node_id, "node": state.label,
+                "input": short(&state.input), "status": state.status, "steps": steps,
+            }))
+        }
+        "debug_stop" => {
+            debug_sessions().retain(|(p, _)| p != root);
+            pretty(json!({ "debug": "dihentikan" }))
+        }
+        "resume_run" => {
+            let id = permitted()?;
+            let workflow = store.load(id).map_err(|e| e.to_string())?;
+            if !workflow.enabled {
+                return Err(if workflow.pending_review {
+                    PENDING_REVIEW.to_string()
+                } else {
+                    "workflow ini nonaktif; aktifkan dulu kalau user memintanya".to_string()
+                });
+            }
+            let run = if send(root, &Request::Ping).is_ok() {
+                match send(root, &Request::Resume { id }).map_err(|e| e.to_string())? {
+                    Response::Run { execution } => execution,
+                    Response::Error { message } => return Err(message),
+                    _ => return Err("balasan daemon tidak dikenal".to_string()),
+                }
+            } else {
+                daemon::resume(root, id)?
+            };
+            let result = brief(&run, &Cleaner::new(root), &run_limits);
+            let failed = is_failed(&result);
+            let text = pretty(result)?;
+            if failed {
+                Err(text)
+            } else {
+                Ok(text)
+            }
         }
         "recent_runs" => {
             let limit = arguments["limit"].as_u64().unwrap_or(10).clamp(1, 20) as usize;

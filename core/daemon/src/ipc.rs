@@ -16,6 +16,8 @@ use uuid::Uuid;
 pub enum Request {
     Ping,
     Run { id: Uuid },
+    /// Ulang eksekusi terakhir dari node yang gagal.
+    Resume { id: Uuid },
     Stop,
     /// Apakah alarm sedang berbunyi.
     Alarm,
