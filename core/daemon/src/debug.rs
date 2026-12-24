@@ -42,14 +42,14 @@ struct Control {
 }
 
 enum Inner {
-    Shadow(ShadowRunner),
+    Shadow(Box<ShadowRunner>),
     Real(DefaultRunner),
 }
 
 impl Inner {
     fn runner(&self) -> &dyn NodeRunner {
         match self {
-            Inner::Shadow(r) => r,
+            Inner::Shadow(r) => r.as_ref(),
             Inner::Real(r) => r,
         }
     }
@@ -167,7 +167,7 @@ impl Session {
         let inner = if real {
             Inner::Real(DefaultRunner::new(VariableStore::new(root)))
         } else {
-            Inner::Shadow(ShadowRunner::new(root, workflow.id, simulate_reads)?)
+            Inner::Shadow(Box::new(ShadowRunner::new(root, workflow.id, simulate_reads)?))
         };
         let stopped = Arc::new(AtomicBool::new(false));
         let root = root.to_path_buf();
