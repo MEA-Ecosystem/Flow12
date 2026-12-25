@@ -1370,7 +1370,7 @@ function History({ runs, labels }) {
 /* ===================================================================
    Beranda (pengganti halaman Welcome)
    =================================================================== */
-/* Tombol "Workflow baru" dengan menu kecil: kosong, dari contoh, atau impor dari file. */
+/* Tombol "Workflow baru" dengan menu kecil: kosong, dari templat, atau impor dari file. */
 function NewSplit({ onNew, onImport }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
@@ -1403,9 +1403,9 @@ function NewSplit({ onNew, onImport }) {
             <Icon name="plus" size={16} />
             Workflow kosong
           </button>
-          <button role="menuitem" onClick={() => document.getElementById("contoh")?.scrollIntoView({ behavior: "smooth", block: "center" })}>
+          <button role="menuitem" onClick={() => document.getElementById("templat")?.scrollIntoView({ behavior: "smooth", block: "center" })}>
             <Icon name="library" size={16} />
-            Dari contoh
+            Dari templat
           </button>
           <button role="menuitem" onClick={onImport}>
             <Icon name="download" size={16} />
@@ -1510,7 +1510,7 @@ function Home({ list, onOpen, onTemplate, onNew, onImport }) {
       )}
 
       <section className="home-section">
-        <h2 id="contoh">Mulai dari contoh</h2>
+        <h2 id="templat">Mulai dari templat</h2>
         <div className="tpl-grid">
           {TEMPLATES.map((t) => (
             <button key={t.title} className="tpl" onClick={() => onTemplate(t)}>
@@ -1853,7 +1853,7 @@ export default function App() {
       setDirty(false);
       setCurrentId(blank.id);
       if (!t.enabled) {
-        setNotice({ kind: "info", text: "Contoh ini nonaktif. Periksa isinya, lalu aktifkan kalau sudah sesuai." });
+        setNotice({ kind: "info", text: "Templat ini nonaktif. Ganti semua teks GANTI_, periksa isinya, lalu aktifkan." });
       }
     } catch (err) {
       fail(err);
@@ -2167,7 +2167,7 @@ export default function App() {
                   </li>
                 );
               })}
-              {!shown.length && <li className="empty">{list.length ? "Tidak ada yang cocok." : "Belum ada workflow. Mulai dari contoh di Beranda."}</li>}
+              {!shown.length && <li className="empty">{list.length ? "Tidak ada yang cocok." : "Belum ada workflow. Mulai dari templat di Beranda."}</li>}
             </ul>
           </aside>
         </>

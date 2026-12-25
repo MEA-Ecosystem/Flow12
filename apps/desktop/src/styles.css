@@ -852,7 +852,7 @@ body.resizing { cursor: ns-resize; user-select: none; }
 .panel-float .settings-wrap > h1 { display: none; }
 .panel-float .settings-wrap section { padding: 14px; border-radius: 14px; background: var(--c-surface); }
 
-/* Tombol Workflow baru: satu kontrol dengan menu (kosong, dari contoh, impor). */
+/* Tombol Workflow baru: satu kontrol dengan menu (kosong, dari templat, impor). */
 .new-split { position: relative; display: inline-flex; align-items: stretch; height: 46px; border-radius: 999px; background: var(--c-accent-muted); border: 1px solid color-mix(in srgb, var(--c-accent) 35%, transparent); transition: border-color 0.15s; }
 .new-split:hover { border-color: var(--c-accent); }
 .new-split > button { border: 0; background: none; color: var(--c-accent-text); font-weight: 700; font-size: 14.5px; display: inline-flex; align-items: center; gap: 10px; transition: background 0.15s; }
