@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import Icon from "./icons";
 
@@ -115,6 +115,22 @@ export default function Secrets({ onClose, onError }) {
   const [editing, setEditing] = useState(undefined); // undefined = form tertutup, null = buat baru, object = edit
   const [confirmDelete, setConfirmDelete] = useState(null);
 
+  const [copied, setCopied] = useState(null); // nama variable yang baru disalin
+  const copyTimer = useRef(null);
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
+
+  // Yang disalin selalu rujukannya, bukan nilainya: itu yang ditempel di node.
+  const copy = async (name) => {
+    try {
+      await navigator.clipboard.writeText(`{{var.${name}}}`);
+      setCopied(name);
+      clearTimeout(copyTimer.current);
+      copyTimer.current = setTimeout(() => setCopied(null), 1500);
+    } catch (err) {
+      onError(err);
+    }
+  };
+
   const refresh = () => api.list_variables().then(setList).catch(onError);
   useEffect(() => {
     refresh();
@@ -138,14 +154,19 @@ export default function Secrets({ onClose, onError }) {
       <div className="settings-wrap">
         <h1>Secret</h1>
         <section>
-          <h2>Variable global</h2>
-          <p className="secret-intro">
-            Dipasang sekali di sini, lalu dipanggil dari workflow mana pun lewat <code className="mono">{"{{var.NAMA}}"}</code> —
-            tidak perlu diketik ulang tiap workflow. <b>Secret</b> (mis. password, API key) tersimpan di Keychain/Credential
-            Manager bawaan OS dan tidak pernah bisa dibaca kembali lewat Flow12, hanya diperbarui atau dihapus.{" "}
-            <b>Plaintext</b> (mis. chat ID, nama folder) boleh dilihat kembali. Ekspor workflow hanya membawa teks{" "}
-            <code className="mono">{"{{var.NAMA}}"}</code>, bukan nilainya.
-          </p>
+          <h2>{list?.length ? `${list.length} variable global` : "Variable global"}</h2>
+          <details className="secret-intro">
+            <summary>
+              Cara pakai: <code className="mono">{"{{var.NAMA}}"}</code>
+            </summary>
+            <p>
+              Dipasang sekali di sini, lalu dipanggil dari workflow mana pun. Klik variable untuk menyalin rujukannya.{" "}
+              <b>Secret</b> (mis. password, API key) tersimpan di Keychain/Credential Manager bawaan OS dan tidak pernah
+              bisa dibaca kembali lewat Flow12, hanya diperbarui atau dihapus. <b>Plaintext</b> (mis. chat ID, nama
+              folder) boleh dilihat kembali. Ekspor workflow hanya membawa teks <code className="mono">{"{{var.NAMA}}"}</code>,
+              bukan nilainya.
+            </p>
+          </details>
 
           {editing !== undefined ? (
             <VariableForm
@@ -167,16 +188,23 @@ export default function Secrets({ onClose, onError }) {
 
         {list && list.length > 0 && (
           <section>
-            <h2>Terdaftar ({list.length})</h2>
             <ul className="secret-list">
               {list.map((v) => (
                 <li key={v.name} className="secret-row">
-                  <Icon name={v.is_secret ? "key" : "file"} size={17} />
-                  <span className="secret-row-name mono">{v.name}</span>
-                  <span className={`secret-badge ${v.is_secret ? "is-secret" : "is-plain"}`}>
-                    {v.is_secret ? "Secret" : "Plaintext"}
-                  </span>
-                  {!v.is_secret && <span className="secret-row-value mono">{v.value}</span>}
+                  <button
+                    type="button"
+                    className="secret-row-copy"
+                    onClick={() => copy(v.name)}
+                    title={`${v.name}\nKlik untuk menyalin {{var.${v.name}}}`}
+                  >
+                    <Icon name={v.is_secret ? "key" : "file"} size={16} />
+                    <span className="secret-row-text">
+                      <span className="secret-row-name mono">{v.name}</span>
+                      <span className={`secret-row-meta ${copied === v.name ? "is-copied" : ""}`} aria-live="polite">
+                        {copied === v.name ? `Tersalin: {{var.${v.name}}}` : v.is_secret ? "Secret, tersembunyi" : `Plaintext, ${v.value}`}
+                      </span>
+                    </span>
+                  </button>
                   <span className="secret-row-actions">
                     {confirmDelete === v.name ? (
                       <>
