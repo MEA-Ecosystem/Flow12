@@ -102,6 +102,7 @@ kbd {
 /* Titlebar: tanpa bingkai OS, hanya ruang lega + kontrol jendela */
 .titlebar { height: 56px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 8px 0 4px; }
 .bar-slot { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
+.bar-slot > .btn { flex: none; white-space: nowrap; }
 .bar-drag { flex: 1; align-self: stretch; min-width: 8px; }
 .bar-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
 
@@ -230,7 +231,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--c-accent); outli
 .title-field:hover .ico { opacity: 1; }
 
 .search-pill {
-  width: min(400px, 36vw); min-width: 190px; height: 38px; display: flex; align-items: center; gap: 10px;
+  width: min(400px, 36vw); min-width: 40px; flex-shrink: 1; height: 38px; display: flex; align-items: center; gap: 10px;
   padding: 0 12px 0 14px; border-radius: 999px; text-align: left; color: var(--c-text-muted);
   background: var(--c-surface); border: 1px solid var(--c-border); transition: border-color 0.15s, background 0.15s;
 }
@@ -709,7 +710,7 @@ body.resizing { cursor: ns-resize; user-select: none; }
 }
 @media (max-width: 1100px) {
   .tpl-grid { grid-template-columns: 1fr; }
-  .search-pill kbd { display: none; }
+  .search-pill kbd, .run-kbd { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0ms !important; transition-duration: 0.01ms !important; }

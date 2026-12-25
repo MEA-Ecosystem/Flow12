@@ -194,7 +194,7 @@ function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted
       historyStack.current = [];
       futureStack.current = [];
       setHist({ u: 0, r: 0 });
-      // Debug asli yang masih terbuka tidak boleh berlanjut di mode bayangan.
+      // Debug berefek nyata yang masih terbuka tidak boleh berlanjut di mode bayangan.
       if (dbgReal) {
         api.debug_stop().catch(() => {});
         setDbg(null);
@@ -259,10 +259,9 @@ function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted
       setBusy(false);
     }
   };
-  const debugStart = (real = false) => {
+  const debugStart = (real) => {
     setAskReal(false);
     setDbgReal(real);
-    if (!real && !shadow) onShadow(true);
     debugCall(() => api.debug_start({ workflow: build(), breakpoints: breakpoints(), real }));
   };
   const debugNext = (resume) =>
@@ -922,21 +921,27 @@ function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted
       </button>
       <button className={`btn btn-go ${busy ? "is-busy" : ""}`} onClick={() => run()} disabled={busy || debugging} title={shadow ? "Uji tanpa efek nyata (Ctrl+Enter). Shift+seret atau Ctrl+klik untuk memilih beberapa node" : "Jalankan workflow (Ctrl+Enter)"}>
         <span className="run-play"><Icon name="play" size={11} /></span>
-        <span>{busy ? "Berjalan" : !shadow ? "Jalankan" : picked.length ? `Uji ${picked.length} node` : "Uji semua"}</span>
+        <span>{busy ? "Berjalan" : shadow && picked.length ? `Jalankan ${picked.length} node` : "Jalankan"}</span>
         <kbd className="run-kbd">Ctrl ↵</kbd>
       </button>
-      <button className={`btn ${debugging ? "shadow-toggle is-on" : ""}`} onClick={debugging ? debugStop : () => debugStart(false)} disabled={busy && !debugging} title={debugging ? "Hentikan debug" : "Debug: jalankan node demi node tanpa efek nyata"}>
+      <button
+        className={`btn ${debugging || askReal ? "shadow-toggle is-on" : ""}`}
+        onClick={() => {
+          if (debugging) return debugStop();
+          // Di mode normal debug berefek nyata, jadi minta klik kedua dulu.
+          if (!shadow && !askReal) return setAskReal(true);
+          debugStart(!shadow);
+        }}
+        onBlur={() => setAskReal(false)}
+        disabled={busy && !debugging}
+        title={debugging ? "Hentikan debug" : shadow ? "Debug node demi node, tanpa efek nyata" : "Debug node demi node, node benar-benar dijalankan"}
+      >
         <Icon name="bug" size={15} />
-        {debugging ? "Stop" : "Debug"}
+        {debugging ? "Stop" : askReal && !shadow ? "Yakin?" : "Debug"}
       </button>
       {!shadow && !debugging && runs[0]?.status === "failed" && (
         <button className="btn" onClick={() => (resumeAt ? run(true) : askResume())} onBlur={() => setResumeAt(null)} disabled={busy} title="Node yang sudah berhasil tidak dijalankan lagi">
           {resumeAt ? `Lanjut dari "${resumeAt.label}"?` : "Ulang dari gagal"}
-        </button>
-      )}
-      {!shadow && !debugging && (
-        <button className={`btn ${askReal ? "shadow-toggle is-on" : ""}`} onClick={() => (askReal ? debugStart(true) : setAskReal(true))} onBlur={() => setAskReal(false)} disabled={busy} title="Debug asli: node benar-benar dijalankan">
-          {askReal ? "Yakin? Efek nyata" : "Debug asli"}
         </button>
       )}
     </>
@@ -1236,7 +1241,7 @@ function Editor({ workflow, theme, shadow, onShadow, barSlot, onSaved, onDeleted
           <div className={`console-body ${consoleTab === "live" ? "is-live" : ""}`}>
             {consoleTab === "debug" && dbg && (
               <div className="debug-panel">
-                {dbgReal && <em className="st-failed">Debug asli: setiap node yang dilanjutkan benar-benar dijalankan.</em>}
+                {dbgReal && <em className="st-failed">Efek nyata: setiap node yang dilanjutkan benar-benar dijalankan.</em>}
                 <strong>{dbg.paused ? `Berhenti sebelum: ${dbg.label}` : dbg.status === "success" ? "Debug selesai" : "Debug selesai, ada node yang gagal"}</strong>
                 {dbg.paused && (
                   <>
@@ -1273,7 +1278,7 @@ function ShadowReport({ report }) {
       <div className="empty-state wide">
         <Icon name="incognito" size={20} />
         <strong>Belum diuji</strong>
-        <span>Tekan Uji semua, atau pilih node dulu (Ctrl+klik untuk beberapa).</span>
+        <span>Tekan Jalankan, atau pilih node dulu (Ctrl+klik untuk beberapa).</span>
       </div>
     );
   }
