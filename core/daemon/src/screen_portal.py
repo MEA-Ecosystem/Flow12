@@ -146,15 +146,18 @@ class Portal:
     def move_stream(self, x, y):
         self.notify("NotifyPointerMotionAbsolute", "(oa{sv}udd)", self.node, float(x), float(y))
 
-    def move(self, x, y):
-        """Koordinat dalam piksel screenshot, diubah ke koordinat stream."""
+    def check_point(self, x, y):
         if not self.shot:
             raise RuntimeError("panggil screen_capture dulu sebelum memakai koordinat")
         if not (0 <= x < self.shot[0] and 0 <= y < self.shot[1]):
             raise RuntimeError(f"koordinat di luar layar {self.shot[0]}x{self.shot[1]}")
+
+    def move(self, x, y, pause=0.08):
+        """Koordinat dalam piksel screenshot, diubah ke koordinat stream."""
+        self.check_point(x, y)
         width, height = self.size or self.shot
         self.move_stream(x * width / self.shot[0], y * height / self.shot[1])
-        time.sleep(0.08)
+        time.sleep(pause)
 
     def button(self, code, state):
         self.notify("NotifyPointerButton", "(oa{sv}iu)", code, state)
@@ -170,11 +173,20 @@ class Portal:
             code = BUTTONS[command.get("button", "left")]
             self.move(command["x"], command["y"])
             if "to_x" in command:  # seret
+                x, y, to_x, to_y = command["x"], command["y"], command["to_x"], command["to_y"]
+                self.check_point(to_x, to_y)  # ditolak sebelum tombol sempat ditekan
+                time.sleep(0.1)
                 self.button(code, 1)
                 try:
-                    self.move(command["to_x"], command["to_y"])
+                    time.sleep(0.3)  # ditahan dulu supaya dianggap seret, bukan klik
+                    # Digeser bertahap: satu lompatan tidak memulai drag-and-drop.
+                    for step in range(1, 31):
+                        self.move(x + (to_x - x) * step / 30, y + (to_y - y) * step / 30, pause=0.02)
+                    time.sleep(0.3)  # beri waktu tujuan menerima sebelum dilepas
                 finally:
-                    self.button(code, 0)
+                    # Dilepas langsung, juga kalau izin dicabut di tengah jalan.
+                    self.bus.call_sync(NAME, PATH, RD, "NotifyPointerButton",
+                                       GLib.Variant("(oa{sv}iu)", (self.session, {}, code, 0)), None, 0, -1, None)
             else:
                 for _ in range(min(max(int(command.get("count", 1)), 1), 3)):
                     self.button(code, 1)
