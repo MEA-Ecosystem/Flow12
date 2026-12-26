@@ -367,6 +367,10 @@ export default async function call(name, args) {
     case "stop_daemon":
       up = false;
       return null;
+    case "screen_ai_get":
+      return { local: false, remote: false };
+    case "screen_ai_set":
+      return args.settings;
     case "term_ai_get":
       return termAi;
     case "term_ai_set":

@@ -32,6 +32,7 @@ pub mod shadow;
 pub mod storage;
 pub mod system;
 pub mod term;
+pub mod screen_ai;
 pub mod term_ai;
 pub mod transfer;
 pub mod tailscale;

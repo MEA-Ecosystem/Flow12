@@ -17,6 +17,7 @@ use flow12d::model::Workflow;
 use flow12d::storage::{data_dir, WorkflowStore};
 use flow12d::variables::{Variable, VariableStore};
 use flow12d::term::{self, TermInfo};
+use flow12d::screen_ai::ScreenAi;
 use flow12d::term_ai::TerminalAi;
 use flow12d::{cloudflared, daemon, live_log, mcp, remote, run_log, scheduler, tailscale, transfer, tunnel};
 use std::path::PathBuf;
@@ -242,6 +243,16 @@ async fn term_kill(id: String) -> CmdResult<()> {
 //
 // Pilihan user: centang untuk AI lokal dan AI jarak jauh, dan batas folder
 // kerja AI. Disimpan di terminal-ai.json; AI lewat MCP tidak bisa mengubahnya.
+
+#[tauri::command]
+async fn screen_ai_get() -> CmdResult<ScreenAi> {
+    term_blocking(|| Ok(flow12d::screen_ai::load(&root()?))).await
+}
+
+#[tauri::command]
+async fn screen_ai_set(settings: ScreenAi) -> CmdResult<ScreenAi> {
+    term_blocking(move || flow12d::screen_ai::save(&root()?, &settings)).await
+}
 
 #[tauri::command]
 async fn term_ai_get() -> CmdResult<TerminalAi> {
@@ -960,6 +971,8 @@ fn main() {
             term_write,
             term_resize,
             term_kill,
+            screen_ai_get,
+            screen_ai_set,
             term_ai_get,
             term_ai_set,
             daemon_running,

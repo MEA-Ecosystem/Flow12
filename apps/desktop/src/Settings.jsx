@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { AlertSettings } from "./Alerts";
 import RemoteMcp from "./RemoteMcp";
+import ScreenAi from "./ScreenAi";
 import TerminalAi from "./TerminalAi";
 import { NavRow, NavHead } from "./SettingsNav";
 
@@ -128,6 +129,7 @@ export default function Settings({ onClose, onError, onCopyMcp, confirmDaemon = 
             </section>
             <section>
               <TerminalAi onError={onError} />
+              <ScreenAi onError={onError} />
             </section>
           </div>
         )}
