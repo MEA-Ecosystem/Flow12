@@ -182,7 +182,13 @@ class Portal:
                     # Digeser bertahap: satu lompatan tidak memulai drag-and-drop.
                     for step in range(1, 31):
                         self.move(x + (to_x - x) * step / 30, y + (to_y - y) * step / 30, pause=0.02)
-                    time.sleep(0.3)  # beri waktu tujuan menerima sebelum dilepas
+                    # Di Wayland tujuan baru menerima setelah ada gerakan di atasnya: digoyang dulu.
+                    for step in range(12):
+                        shift = (4, 0, -4, 0)[step % 4]
+                        near_x = min(max(to_x + shift, 0), self.shot[0] - 1)
+                        self.move(near_x, to_y, pause=0.06)
+                    self.move(to_x, to_y)
+                    time.sleep(0.8)  # diam sebentar sebelum dilepas
                 finally:
                     # Dilepas langsung, juga kalau izin dicabut di tengah jalan.
                     self.bus.call_sync(NAME, PATH, RD, "NotifyPointerButton",
