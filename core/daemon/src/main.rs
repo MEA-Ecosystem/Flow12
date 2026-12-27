@@ -161,10 +161,60 @@ fn main() -> anyhow::Result<()> {
         ["history"] => history(&root, None)?,
         ["history", id] => history(&root, Some(Uuid::parse_str(id).context("ID workflow tidak valid")?))?,
         ["remote", rest @ ..] => remote_cli(&root, &store, rest)?,
+        ["servers", rest @ ..] => servers_cli(&root, rest)?,
         ["mcp"] => mcp::serve(&root, std::io::stdin().lock(), std::io::stdout().lock())?,
-        _ => bail!("pemakaian: flow12d [new <nama> | run <id> | shadow <id> [node...] | debug <id> [breakpoint...] | resume <id> | daemon | alarm test|off | var ... | secrets use-file | enable <id> | disable <id> | import <file> | history [id] | mcp | remote ...]"),
+        _ => bail!("pemakaian: flow12d [new <nama> | run <id> | shadow <id> [node...] | debug <id> [breakpoint...] | resume <id> | daemon | alarm test|off | var ... | secrets use-file | enable <id> | disable <id> | import <file> | history [id] | servers ... | mcp | remote ...]"),
     }
 
+    Ok(())
+}
+
+/// Server MCP lain. Perintah yang diketik user sendiri tidak dibatasi izin AI.
+fn servers_cli(root: &Path, args: &[&str]) -> anyhow::Result<()> {
+    use flow12d::mcp_hub as hub;
+    let mut all = hub::load(root).map_err(anyhow::Error::msg)?;
+    match args {
+        [] | ["list"] => {
+            for (name, s) in &all.servers {
+                println!("{name}  lokal={} jarak-jauh={}  {} {}", s.local, s.remote, s.command, s.args.join(" "));
+            }
+        }
+        ["add", name, "--", command, rest @ ..] => {
+            if !hub::valid_name(name) {
+                bail!("nama: huruf kecil, angka, atau '-', maksimal 20");
+            }
+            let server = hub::Server { command: command.to_string(), args: rest.iter().map(|a| a.to_string()).collect(), ..Default::default() };
+            all.servers.insert(name.to_string(), server);
+            hub::save(root, &all).map_err(anyhow::Error::msg)?;
+            println!("{name} ditambahkan (mati untuk AI; nyalakan: flow12d servers allow {name} remote)");
+        }
+        ["remove", name] => {
+            all.servers.remove(*name).context("server tidak ada")?;
+            hub::save(root, &all).map_err(anyhow::Error::msg)?;
+        }
+        ["allow", name, who @ ("local" | "remote" | "off")] => {
+            let server = all.servers.get_mut(*name).context("server tidak ada")?;
+            match *who {
+                "local" => server.local = true,
+                "remote" => server.remote = true,
+                _ => (server.local, server.remote) = (false, false),
+            }
+            hub::save(root, &all).map_err(anyhow::Error::msg)?;
+            println!("{name}: {who}");
+        }
+        ["tools", name] => {
+            for tool in hub::list(root, name).map_err(anyhow::Error::msg)? {
+                let about = tool["description"].as_str().unwrap_or("").lines().next().unwrap_or("");
+                println!("{}  {about}", tool["name"].as_str().unwrap_or("?"));
+            }
+        }
+        ["call", name, tool, rest @ ..] if rest.len() <= 1 => {
+            let arguments = serde_json::from_str(rest.first().copied().unwrap_or("{}")).context("argumen harus JSON")?;
+            let result = hub::invoke(root, name, tool, &arguments).map_err(anyhow::Error::msg)?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
+        }
+        _ => bail!("pemakaian: flow12d servers [list | add <nama> -- <perintah> [argumen...] | remove <nama> | allow <nama> local|remote|off | tools <nama> | call <nama> <tool> ['<json>']]"),
+    }
     Ok(())
 }
 

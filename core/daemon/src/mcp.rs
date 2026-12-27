@@ -90,7 +90,23 @@ pub fn handle_as(root: &Path, line: &str, access: Access) -> Option<Value> {
         "tools/list" => json!({ "tools": tools(root, access) }),
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or("");
-            let outcome = if screen_ai::TOOLS.contains(&name) {
+            let mut failed = false;
+            let outcome = if crate::mcp_hub::is_hub_tool(name) {
+                if crate::shadow::gui_active(root) || crate::shadow::ai_active(root) {
+                    Err("tool server MCP lain terkunci selama mode bayangan".to_string())
+                } else {
+                    crate::mcp_hub::call(root, access, name, &params["arguments"]).map(|(mut content, error)| {
+                        failed = error;
+                        let cleaner = Cleaner::new(root);
+                        for part in &mut content {
+                            if let Some(text) = part["text"].as_str().map(|t| cleaner.text(t)) {
+                                part["text"] = json!(text);
+                            }
+                        }
+                        content
+                    })
+                }
+            } else if screen_ai::TOOLS.contains(&name) {
                 if crate::shadow::gui_active(root) || crate::shadow::ai_active(root) {
                     Err("kontrol layar terkunci selama mode bayangan".to_string())
                 } else {
@@ -100,7 +116,7 @@ pub fn handle_as(root: &Path, line: &str, access: Access) -> Option<Value> {
                 call(root, access, name, &params["arguments"]).map(|text| vec![json!({ "type": "text", "text": text })])
             };
             let (content, is_error) = match outcome {
-                Ok(content) => (content, false),
+                Ok(content) => (content, failed),
                 Err(text) => (vec![json!({ "type": "text", "text": text })], true),
             };
             json!({ "content": content, "isError": is_error })
@@ -363,6 +379,10 @@ fn tools(root: &Path, access: Access) -> Value {
         }
     }
     annotate(&mut all);
+    // Ditambahkan sesudah anotasi supaya tanda "berbahaya" dari hub tidak tertimpa.
+    if let Some(list) = all.as_array_mut() {
+        list.extend(crate::mcp_hub::tool_defs(root, access));
+    }
     all
 }
 
