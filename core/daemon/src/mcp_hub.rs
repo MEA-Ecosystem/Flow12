@@ -7,7 +7,7 @@
 use crate::mcp::Access;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -31,6 +31,9 @@ pub struct Server {
     pub local: bool,
     #[serde(default)]
     pub remote: bool,
+    /// Tool yang dimatikan user; tidak ditawarkan dan tidak bisa dipanggil AI.
+    #[serde(default)]
+    pub disabled: BTreeSet<String>,
 }
 
 impl Server {
@@ -87,19 +90,32 @@ impl Drop for Client {
     }
 }
 
+/// Argumen tidak diurai shell, jadi `~/` di depan diluaskan di sini.
+fn expand(text: &str) -> String {
+    match (text.strip_prefix("~/"), std::env::var("HOME")) {
+        (Some(rest), Ok(home)) => format!("{home}/{rest}"),
+        _ => text.to_string(),
+    }
+}
+
+/// Izin dan saklar tool tidak perlu menjalankan ulang server.
+fn same_process(a: &Server, b: &Server) -> bool {
+    (&a.command, &a.args, &a.env) == (&b.command, &b.args, &b.env)
+}
+
 fn command(config: &Server) -> Command {
     #[cfg(unix)]
     {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
         let mut command = Command::new(shell);
         // Argumen diteruskan sebagai parameter posisi, tidak diurai ulang oleh shell.
-        command.args(["-l", "-c", r#"exec "$0" "$@""#]).arg(&config.command).args(&config.args);
+        command.args(["-l", "-c", r#"exec "$0" "$@""#]).arg(expand(&config.command)).args(config.args.iter().map(|a| expand(a)));
         command
     }
     #[cfg(not(unix))]
     {
-        let mut command = Command::new(&config.command);
-        command.args(&config.args);
+        let mut command = Command::new(expand(&config.command));
+        command.args(config.args.iter().map(|a| expand(a)));
         command
     }
 }
@@ -190,7 +206,7 @@ fn with_client<T>(root: &Path, name: &str, config: &Server, work: impl FnOnce(&m
         .or_default()
         .clone();
     let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
-    let stale = slot.as_mut().is_none_or(|c| c.config != *config || !matches!(c.child.try_wait(), Ok(None)));
+    let stale = slot.as_mut().is_none_or(|c| !same_process(&c.config, config) || !matches!(c.child.try_wait(), Ok(None)));
     if stale {
         *slot = None;
         *slot = Some(Client::start(config)?);
@@ -202,6 +218,33 @@ fn with_client<T>(root: &Path, name: &str, config: &Server, work: impl FnOnce(&m
         *slot = None;
     }
     result
+}
+
+/// Menambah server dari konfigurasi `{"mcpServers": {...}}`. Semuanya mati untuk AI.
+pub fn import(root: &Path, text: &str) -> Result<Vec<String>, String> {
+    let value: Value = serde_json::from_str(text).map_err(|e| format!("JSON tidak valid: {e}"))?;
+    let list = value["mcpServers"].as_object().filter(|l| !l.is_empty()).ok_or("tidak ada isi \"mcpServers\"")?;
+    let mut all = load(root)?;
+    let mut added = Vec::new();
+    for (name, item) in list {
+        if !valid_name(name) {
+            return Err(format!("nama '{name}': huruf kecil, angka, atau '-', maksimal 20"));
+        }
+        if all.servers.contains_key(name) {
+            return Err(format!("server '{name}' sudah ada; hapus dulu"));
+        }
+        let mut server: Server = serde_json::from_value(item.clone()).map_err(|e| format!("server '{name}': {e} (hanya server stdio)"))?;
+        (server.local, server.remote) = (false, false);
+        all.servers.insert(name.clone(), server);
+        added.push(name.clone());
+    }
+    save(root, &all)?;
+    Ok(added)
+}
+
+/// Menghentikan proses server yang sedang berjalan di proses ini.
+pub fn close(root: &Path, name: &str) {
+    CLIENTS.lock().unwrap_or_else(PoisonError::into_inner).remove(&(root.to_path_buf(), name.to_string()));
 }
 
 /// Daftar tool asli satu server.
@@ -229,7 +272,7 @@ pub fn tool_defs(root: &Path, access: Access) -> Vec<Value> {
         match with_client(root, name, config, |c| Ok(c.tools.clone())) {
             Ok(tools) => all.extend(tools.into_iter().filter_map(|mut tool| {
                 let full = format!("{name}{SEPARATOR}{}", tool["name"].as_str()?);
-                if full.len() > 64 {
+                if full.len() > 64 || config.disabled.contains(tool["name"].as_str()?) {
                     return None;
                 }
                 tool["name"] = json!(full);
@@ -250,7 +293,7 @@ pub fn is_hub_tool(name: &str) -> bool {
 /// Panggilan dari AI: izin diperiksa lagi di sini, bukan hanya saat mendaftar.
 pub fn call(root: &Path, access: Access, full: &str, arguments: &Value) -> Result<(Vec<Value>, bool), String> {
     let (name, tool) = full.split_once(SEPARATOR).ok_or("nama tool tidak valid")?;
-    if !load(root)?.servers.get(name).is_some_and(|s| s.allows(access)) {
+    if !load(root)?.servers.get(name).is_some_and(|s| s.allows(access) && !s.disabled.contains(tool)) {
         return Err(format!("server '{name}' tidak diizinkan untuk AI ini. Minta user mengizinkannya di Flow12."));
     }
     let arguments = if arguments.is_null() { json!({}) } else { arguments.clone() };

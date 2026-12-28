@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { AlertSettings } from "./Alerts";
+import McpServers from "./McpServers";
 import RemoteMcp from "./RemoteMcp";
 import ScreenAi from "./ScreenAi";
 import TerminalAi from "./TerminalAi";
@@ -12,6 +13,7 @@ const TITLES = {
   alerts: "Peringatan",
   mcp: "Asisten AI (MCP)",
   remote: "MCP jarak jauh",
+  servers: "Server MCP",
 };
 
 export default function Settings({ onClose, onError, onCopyMcp, confirmDaemon = false, onConfirmDaemon = () => {} }) {
@@ -82,6 +84,14 @@ export default function Settings({ onClose, onError, onCopyMcp, confirmDaemon = 
             <NavRow icon="alertCircle" title={TITLES.alerts} hint="Notifikasi dan alarm saat workflow gagal" onClick={() => go("alerts")} />
             <NavRow icon="sparkle" title={TITLES.mcp} hint="Salin konfigurasi untuk asisten AI di komputer ini" onClick={() => go("mcp")} />
             <NavRow icon="globe" title={TITLES.remote} hint="Hubungkan AI berbasis web lewat tunnel" onClick={() => go("remote")} />
+            <NavRow icon="sparkle" title={TITLES.servers} hint="Pakai tool dari server MCP lain, mis. Blender" onClick={() => go("servers")} />
+          </div>
+        )}
+
+        {top === "servers" && (
+          <div className="nav-page">
+            {head}
+            <McpServers onError={onError} />
           </div>
         )}
 

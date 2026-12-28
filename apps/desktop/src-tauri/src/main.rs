@@ -244,6 +244,62 @@ async fn term_kill(id: String) -> CmdResult<()> {
 // Pilihan user: centang untuk AI lokal dan AI jarak jauh, dan batas folder
 // kerja AI. Disimpan di terminal-ai.json; AI lewat MCP tidak bisa mengubahnya.
 
+// ---- Server MCP lain --------------------------------------------------------
+
+/// Tanpa nilai env: bisa berisi token.
+#[tauri::command]
+async fn mcp_servers_list() -> CmdResult<serde_json::Value> {
+    term_blocking(|| {
+        let all = flow12d::mcp_hub::load(&root()?)?;
+        Ok(all
+            .servers
+            .into_iter()
+            .map(|(name, s)| serde_json::json!({ "name": name, "command": s.command, "args": s.args, "local": s.local, "remote": s.remote, "disabled": s.disabled }))
+            .collect())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn mcp_servers_import(text: String) -> CmdResult<Vec<String>> {
+    term_blocking(move || flow12d::mcp_hub::import(&root()?, &text)).await
+}
+
+#[tauri::command]
+async fn mcp_server_update(name: String, local: bool, remote: bool, disabled: std::collections::BTreeSet<String>) -> CmdResult<()> {
+    term_blocking(move || {
+        let root = root()?;
+        let mut all = flow12d::mcp_hub::load(&root)?;
+        let server = all.servers.get_mut(&name).ok_or("server tidak ada")?;
+        (server.local, server.remote, server.disabled) = (local, remote, disabled);
+        flow12d::mcp_hub::save(&root, &all)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn mcp_server_remove(name: String) -> CmdResult<()> {
+    term_blocking(move || {
+        let root = root()?;
+        let mut all = flow12d::mcp_hub::load(&root)?;
+        all.servers.remove(&name);
+        flow12d::mcp_hub::save(&root, &all)
+    })
+    .await
+}
+
+/// Menjalankan server sebentar untuk mengambil daftar tool-nya.
+#[tauri::command]
+async fn mcp_server_test(name: String) -> CmdResult<Vec<serde_json::Value>> {
+    term_blocking(move || {
+        let root = root()?;
+        let tools = flow12d::mcp_hub::list(&root, &name);
+        flow12d::mcp_hub::close(&root, &name);
+        tools
+    })
+    .await
+}
+
 #[tauri::command]
 async fn screen_ai_get() -> CmdResult<ScreenAi> {
     term_blocking(|| Ok(flow12d::screen_ai::load(&root()?))).await
@@ -971,6 +1027,11 @@ fn main() {
             term_write,
             term_resize,
             term_kill,
+            mcp_servers_list,
+            mcp_servers_import,
+            mcp_server_update,
+            mcp_server_remove,
+            mcp_server_test,
             screen_ai_get,
             screen_ai_set,
             term_ai_get,

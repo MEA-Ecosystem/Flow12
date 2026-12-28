@@ -367,6 +367,14 @@ export default async function call(name, args) {
     case "stop_daemon":
       up = false;
       return null;
+    case "mcp_servers_list":
+      return [];
+    case "mcp_servers_import":
+    case "mcp_server_test":
+      return [];
+    case "mcp_server_update":
+    case "mcp_server_remove":
+      return null;
     case "screen_ai_get":
       return { local: false, remote: false };
     case "screen_ai_set":
