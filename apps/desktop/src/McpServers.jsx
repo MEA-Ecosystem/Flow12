@@ -44,6 +44,16 @@ export default function McpServers({ onError }) {
       setTests((t) => ({ ...t, [name]: { error: String(e) } }));
     }
   };
+  const login = async (name) => {
+    setTests((t) => ({ ...t, [name]: { busy: true, note: "Selesaikan login di browser…" } }));
+    try {
+      await api.mcp_server_login({ name });
+      setTests((t) => ({ ...t, [name]: { note: "Berhasil masuk." } }));
+      load();
+    } catch (e) {
+      setTests((t) => ({ ...t, [name]: { error: String(e) } }));
+    }
+  };
   const add = () => run(api.mcp_servers_import({ text }).then(() => setText("")));
 
   if (!servers) return null;
@@ -51,7 +61,7 @@ export default function McpServers({ onError }) {
     <>
       <section>
         <h2>Tambah server</h2>
-        <p className="field-hint">Tempel konfigurasi "mcpServers" dari dokumentasi server MCP. Hanya server lokal (stdio). Menekan Tes koneksi akan menjalankan perintahnya.</p>
+        <p className="field-hint">Tempel konfigurasi "mcpServers" dari dokumentasi server MCP. Server lokal pakai "command"; server internet pakai "url" (https). Tes koneksi menjalankan perintah atau menghubungi alamatnya.</p>
         <textarea rows={9} style={{ width: "100%", fontFamily: "monospace" }} value={text} placeholder={EXAMPLE} onChange={(e) => setText(e.target.value)} />
         <button className="btn btn-primary" disabled={!text.trim()} onClick={add}>Tambah</button>
       </section>
@@ -61,7 +71,7 @@ export default function McpServers({ onError }) {
         return (
           <section key={s.name}>
             <h2>{s.name}</h2>
-            <p className="field-hint">{[s.command, ...s.args].join(" ")}</p>
+            <p className="field-hint">{s.url || [s.command, ...s.args].join(" ")}</p>
             <label className="settings-check">
               <input type="checkbox" checked={s.local} onChange={(e) => allow(s, "local", e.target.checked)} />
               Izinkan AI di komputer ini
@@ -74,10 +84,16 @@ export default function McpServers({ onError }) {
             {ask === `${s.name}:remote` && <p className="field-hint">Tool server ini bisa mengubah file atau menjalankan kode. Centang sekali lagi untuk mengizinkan.</p>}
             <p>
               <button className="btn btn-small" disabled={t.busy} onClick={() => test(s.name)}>{t.busy ? "Menghubungkan…" : "Tes koneksi"}</button>{" "}
+              {s.url && (
+                <>
+                  <button className="btn btn-small" disabled={t.busy} onClick={() => login(s.name)}>{s.loggedIn ? "Masuk ulang" : "Masuk"}</button>{" "}
+                </>
+              )}
               <button className="btn btn-small btn-danger" onClick={() => confirmed(`${s.name}:hapus`, () => run(api.mcp_server_remove({ name: s.name })))}>
                 {ask === `${s.name}:hapus` ? "Klik lagi untuk menghapus" : "Hapus"}
               </button>
             </p>
+            {t.note && <p className="field-hint">{t.note}</p>}
             {t.error && <p className="field-hint">Gagal: {t.error}</p>}
             {t.tools && <p className="field-hint">Tersambung, {t.tools.length} tool. Hilangkan centang untuk mematikan.</p>}
             {t.tools?.map((tool) => (

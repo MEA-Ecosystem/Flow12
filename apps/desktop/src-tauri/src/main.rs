@@ -250,11 +250,15 @@ async fn term_kill(id: String) -> CmdResult<()> {
 #[tauri::command]
 async fn mcp_servers_list() -> CmdResult<serde_json::Value> {
     term_blocking(|| {
-        let all = flow12d::mcp_hub::load(&root()?)?;
+        let root = root()?;
+        let all = flow12d::mcp_hub::load(&root)?;
         Ok(all
             .servers
             .into_iter()
-            .map(|(name, s)| serde_json::json!({ "name": name, "command": s.command, "args": s.args, "local": s.local, "remote": s.remote, "disabled": s.disabled }))
+            .map(|(name, s)| {
+                let logged_in = s.url.as_deref().is_some_and(|u| flow12d::mcp_oauth::logged_in(&root, &name, u));
+                serde_json::json!({ "name": name, "url": s.url, "loggedIn": logged_in, "command": s.command, "args": s.args, "local": s.local, "remote": s.remote, "disabled": s.disabled })
+            })
             .collect())
     })
     .await
@@ -283,7 +287,20 @@ async fn mcp_server_remove(name: String) -> CmdResult<()> {
         let root = root()?;
         let mut all = flow12d::mcp_hub::load(&root)?;
         all.servers.remove(&name);
+        flow12d::mcp_oauth::forget(&root, &name)?;
         flow12d::mcp_hub::save(&root, &all)
+    })
+    .await
+}
+
+/// Membuka halaman izin di browser lalu menunggu sampai user menyetujui.
+#[tauri::command]
+async fn mcp_server_login(app: tauri::AppHandle, name: String) -> CmdResult<()> {
+    term_blocking(move || {
+        let root = root()?;
+        let all = flow12d::mcp_hub::load(&root)?;
+        let url = all.servers.get(&name).and_then(|s| s.url.clone()).ok_or("server URL tidak ada")?;
+        flow12d::mcp_oauth::login(&root, &name, &url, |page| app.opener().open_url(page, None::<&str>).map_err(|e| e.to_string()))
     })
     .await
 }
@@ -1032,6 +1049,7 @@ fn main() {
             mcp_server_update,
             mcp_server_remove,
             mcp_server_test,
+            mcp_server_login,
             screen_ai_get,
             screen_ai_set,
             term_ai_get,

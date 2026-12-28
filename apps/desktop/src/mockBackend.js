@@ -372,6 +372,7 @@ export default async function call(name, args) {
     case "mcp_servers_import":
     case "mcp_server_test":
       return [];
+    case "mcp_server_login":
     case "mcp_server_update":
     case "mcp_server_remove":
       return null;

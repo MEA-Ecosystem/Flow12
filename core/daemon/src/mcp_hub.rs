@@ -1,4 +1,4 @@
-//! Perantara ke server MCP lain (stdio), mis. Blender MCP.
+//! Perantara ke server MCP lain: stdio (mis. Blender) atau URL HTTPS (mis. Supabase).
 //!
 //! Daftar server ada di `<data_dir>/mcp-servers.json`. Tiap server mati secara
 //! bawaan untuk AI (lokal maupun jarak jauh) sampai user mengizinkannya.
@@ -22,7 +22,13 @@ const CALL_WAIT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Server {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub command: String,
+    /// Diisi untuk server lewat HTTP; `command` diabaikan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
     #[serde(default)]
     pub args: Vec<String>,
     #[serde(default)]
@@ -74,10 +80,77 @@ pub fn valid_name(name: &str) -> bool {
     (1..=20).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+enum Link {
+    Stdio { child: Child, input: ChildStdin, output: Receiver<Value> },
+    Http(Http),
+}
+
+struct Http {
+    url: String,
+    headers: BTreeMap<String, String>,
+    /// (data_dir, nama server) untuk mengambil token OAuth.
+    owner: (PathBuf, String),
+    session: Option<String>,
+}
+
+impl Http {
+    /// Mengirim satu pesan; `id` = None untuk notifikasi (balasan diabaikan).
+    fn send(&mut self, message: &Value, id: Option<u64>, wait: Duration) -> Result<Value, String> {
+        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(wait)).http_status_as_error(false).max_redirects(0).build().into();
+        let mut request = agent
+            .post(&self.url)
+            .header("Accept", "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", "2025-06-18");
+        for (key, value) in &self.headers {
+            request = request.header(key, value);
+        }
+        if !self.headers.keys().any(|k| k.eq_ignore_ascii_case("authorization")) {
+            if let Some(token) = crate::mcp_oauth::access_token(&self.owner.0, &self.owner.1, &self.url)? {
+                request = request.header("Authorization", format!("Bearer {token}"));
+            }
+        }
+        if let Some(session) = &self.session {
+            request = request.header("Mcp-Session-Id", session);
+        }
+        let mut response = request.header("Content-Type", "application/json").send(message.to_string()).map_err(|e| format!("tidak bisa menghubungi server: {e}"))?;
+        let status = response.status().as_u16();
+        if status == 401 {
+            return Err("server minta login: tekan Masuk di Pengaturan → Server MCP".into());
+        }
+        if !(200..300).contains(&status) {
+            return Err(format!("server membalas HTTP {status}"));
+        }
+        let header = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
+        if let Some(session) = header("mcp-session-id") {
+            self.session = Some(session);
+        }
+        let stream = header("content-type").is_some_and(|t| t.starts_with("text/event-stream"));
+        let Some(id) = id else { return Ok(Value::Null) };
+        if stream {
+            // Satu pesan JSON per baris `data:`; berhenti di balasan yang ditunggu.
+            for line in BufReader::new(response.body_mut().as_reader()).lines() {
+                let line = line.map_err(|e| format!("aliran terputus: {e}"))?;
+                if let Some(value) = line.strip_prefix("data:").and_then(|d| serde_json::from_str::<Value>(d.trim()).ok()) {
+                    if value["id"].as_u64() == Some(id) && value.get("method").is_none() {
+                        return Ok(value);
+                    }
+                }
+            }
+            return Err("server tidak membalas".into());
+        }
+        serde_json::from_reader(response.body_mut().as_reader()).map_err(|e| format!("balasan bukan JSON: {e}"))
+    }
+}
+
+fn result_of(mut reply: Value) -> Result<Value, String> {
+    if let Some(error) = reply.get("error") {
+        return Err(error["message"].as_str().unwrap_or("galat dari server").to_string());
+    }
+    Ok(reply["result"].take())
+}
+
 struct Client {
-    child: Child,
-    input: ChildStdin,
-    output: Receiver<Value>,
+    link: Link,
     next_id: u64,
     config: Server,
     tools: Vec<Value>,
@@ -85,8 +158,10 @@ struct Client {
 
 impl Drop for Client {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Link::Stdio { child, .. } = &mut self.link {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
@@ -100,7 +175,7 @@ fn expand(text: &str) -> String {
 
 /// Izin dan saklar tool tidak perlu menjalankan ulang server.
 fn same_process(a: &Server, b: &Server) -> bool {
-    (&a.command, &a.args, &a.env) == (&b.command, &b.args, &b.env)
+    (&a.command, &a.args, &a.env, &a.url, &a.headers) == (&b.command, &b.args, &b.env, &b.url, &b.headers)
 }
 
 fn command(config: &Server) -> Command {
@@ -121,7 +196,14 @@ fn command(config: &Server) -> Command {
 }
 
 impl Client {
-    fn start(config: &Server) -> Result<Self, String> {
+    fn alive(&mut self) -> bool {
+        match &mut self.link {
+            Link::Stdio { child, .. } => matches!(child.try_wait(), Ok(None)),
+            Link::Http(_) => true,
+        }
+    }
+
+    fn spawn(config: &Server) -> Result<Link, String> {
         let mut child = command(config)
             .envs(&config.env)
             .stdin(Stdio::piped())
@@ -142,7 +224,16 @@ impl Client {
                 }
             }
         });
-        let mut client = Self { child, input, output, next_id: 0, config: config.clone(), tools: Vec::new() };
+        Ok(Link::Stdio { child, input, output })
+    }
+
+    fn start(root: &Path, name: &str, config: &Server) -> Result<Self, String> {
+        let link = match &config.url {
+            Some(url) if crate::mcp_oauth::safe_url(url) => Link::Http(Http { url: url.clone(), headers: config.headers.clone(), owner: (root.to_path_buf(), name.to_string()), session: None }),
+            Some(_) => return Err("URL harus https:// (http hanya untuk localhost)".into()),
+            None => Self::spawn(config)?,
+        };
+        let mut client = Self { link, next_id: 0, config: config.clone(), tools: Vec::new() };
         client.request(
             "initialize",
             json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "flow12", "version": env!("CARGO_PKG_VERSION") } }),
@@ -165,17 +256,25 @@ impl Client {
     }
 
     fn write(&mut self, message: &Value) -> Result<(), String> {
-        writeln!(self.input, "{message}").and_then(|()| self.input.flush()).map_err(|e| format!("server terputus: {e}"))
+        match &mut self.link {
+            Link::Stdio { input, .. } => writeln!(input, "{message}").and_then(|()| input.flush()).map_err(|e| format!("server terputus: {e}")),
+            Link::Http(http) => http.send(message, None, START_WAIT).map(drop),
+        }
     }
 
     fn request(&mut self, method: &str, params: Value, wait: Duration) -> Result<Value, String> {
         self.next_id += 1;
         let id = self.next_id;
-        self.write(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))?;
+        let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        if let Link::Http(http) = &mut self.link {
+            return result_of(http.send(&message, Some(id), wait)?);
+        }
+        self.write(&message)?;
         let deadline = Instant::now() + wait;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
-            let mut reply = self.output.recv_timeout(left).map_err(|_| format!("server tidak membalas {method}"))?;
+            let Link::Stdio { output, .. } = &self.link else { return Err("sambungan tidak valid".into()) };
+            let reply = output.recv_timeout(left).map_err(|_| format!("server tidak membalas {method}"))?;
             if reply.get("method").is_some() {
                 // Permintaan dari server ditolak supaya ia tidak menunggu; notifikasi diabaikan.
                 if let Some(other) = reply.get("id") {
@@ -183,13 +282,9 @@ impl Client {
                 }
                 continue;
             }
-            if reply["id"].as_u64() != Some(id) {
-                continue;
+            if reply["id"].as_u64() == Some(id) {
+                return result_of(reply);
             }
-            if let Some(error) = reply.get("error") {
-                return Err(error["message"].as_str().unwrap_or("galat dari server").to_string());
-            }
-            return Ok(reply["result"].take());
         }
     }
 }
@@ -206,10 +301,10 @@ fn with_client<T>(root: &Path, name: &str, config: &Server, work: impl FnOnce(&m
         .or_default()
         .clone();
     let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
-    let stale = slot.as_mut().is_none_or(|c| !same_process(&c.config, config) || !matches!(c.child.try_wait(), Ok(None)));
+    let stale = slot.as_mut().is_none_or(|c| !same_process(&c.config, config) || !c.alive());
     if stale {
         *slot = None;
-        *slot = Some(Client::start(config)?);
+        *slot = Some(Client::start(root, name, config)?);
     }
     let client = slot.as_mut().ok_or("server tidak tersedia")?;
     let result = work(client);
@@ -233,8 +328,13 @@ pub fn import(root: &Path, text: &str) -> Result<Vec<String>, String> {
         if all.servers.contains_key(name) {
             return Err(format!("server '{name}' sudah ada; hapus dulu"));
         }
-        let mut server: Server = serde_json::from_value(item.clone()).map_err(|e| format!("server '{name}': {e} (hanya server stdio)"))?;
+        let mut server: Server = serde_json::from_value(item.clone()).map_err(|e| format!("server '{name}': {e}"))?;
         (server.local, server.remote) = (false, false);
+        match &server.url {
+            Some(url) if !crate::mcp_oauth::safe_url(url) => return Err(format!("server '{name}': URL harus https://")),
+            None if server.command.is_empty() => return Err(format!("server '{name}': isi \"command\" atau \"url\"")),
+            _ => {}
+        }
         all.servers.insert(name.clone(), server);
         added.push(name.clone());
     }

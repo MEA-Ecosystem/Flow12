@@ -176,7 +176,7 @@ fn servers_cli(root: &Path, args: &[&str]) -> anyhow::Result<()> {
     match args {
         [] | ["list"] => {
             for (name, s) in &all.servers {
-                println!("{name}  lokal={} jarak-jauh={}  {} {}", s.local, s.remote, s.command, s.args.join(" "));
+                println!("{name}  lokal={} jarak-jauh={}  {} {}", s.local, s.remote, s.url.as_deref().unwrap_or(&s.command), s.args.join(" "));
             }
         }
         ["add", name, "--", command, rest @ ..] => {
@@ -190,6 +190,7 @@ fn servers_cli(root: &Path, args: &[&str]) -> anyhow::Result<()> {
         }
         ["remove", name] => {
             all.servers.remove(*name).context("server tidak ada")?;
+            flow12d::mcp_oauth::forget(root, name).map_err(anyhow::Error::msg)?;
             hub::save(root, &all).map_err(anyhow::Error::msg)?;
         }
         ["allow", name, who @ ("local" | "remote" | "off")] => {
@@ -202,6 +203,15 @@ fn servers_cli(root: &Path, args: &[&str]) -> anyhow::Result<()> {
             hub::save(root, &all).map_err(anyhow::Error::msg)?;
             println!("{name}: {who}");
         }
+        ["login", name] => {
+            let url = all.servers.get(*name).and_then(|s| s.url.clone()).context("server URL tidak ada")?;
+            flow12d::mcp_oauth::login(root, name, &url, |page| {
+                println!("Buka di browser:\n{page}");
+                Ok(())
+            })
+            .map_err(anyhow::Error::msg)?;
+            println!("berhasil masuk");
+        }
         ["tools", name] => {
             for tool in hub::list(root, name).map_err(anyhow::Error::msg)? {
                 let about = tool["description"].as_str().unwrap_or("").lines().next().unwrap_or("");
@@ -213,7 +223,7 @@ fn servers_cli(root: &Path, args: &[&str]) -> anyhow::Result<()> {
             let result = hub::invoke(root, name, tool, &arguments).map_err(anyhow::Error::msg)?;
             println!("{}", serde_json::to_string_pretty(&result)?);
         }
-        _ => bail!("pemakaian: flow12d servers [list | add <nama> -- <perintah> [argumen...] | remove <nama> | allow <nama> local|remote|off | tools <nama> | call <nama> <tool> ['<json>']]"),
+        _ => bail!("pemakaian: flow12d servers [list | add <nama> -- <perintah> [argumen...] | remove <nama> | allow <nama> local|remote|off | login <nama> | tools <nama> | call <nama> <tool> ['<json>']]"),
     }
     Ok(())
 }

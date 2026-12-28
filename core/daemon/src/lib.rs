@@ -17,6 +17,7 @@ pub mod ipc;
 pub mod live_log;
 pub mod mcp;
 pub mod mcp_hub;
+pub mod mcp_oauth;
 pub mod mcp_terminal;
 pub mod mcp_http;
 pub mod model;
