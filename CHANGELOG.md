@@ -6,6 +6,10 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 
 ## [Unreleased]
 
+### Ditambahkan
+- Browser khusus AI (tahap 1): profil terpisah per akun, izin AI lokal/jarak jauh mati secara bawaan, tool MCP `browser_*`, dan perintah `flow12d browser` (termasuk pasang Chrome dengan konfirmasi)
+- Dependensi `tungstenite` untuk DevTools Protocol
+
 ## [0.6.0] - 2026-12-24
 
 ### Ditambahkan

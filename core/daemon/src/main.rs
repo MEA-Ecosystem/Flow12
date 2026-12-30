@@ -12,6 +12,7 @@
 //!   flow12d enable|disable <id> aktifkan atau matikan workflow
 //!   flow12d import <file>       impor workflow (masuk dalam keadaan nonaktif)
 //!   flow12d history [id]        eksekusi terakhir
+//!   flow12d browser ...  browser khusus AI (profil, izin, pasang)
 //!   flow12d remote ...   akses MCP jarak jauh (jalankan `flow12d remote help`)
 
 use anyhow::{bail, Context};
@@ -160,6 +161,7 @@ fn main() -> anyhow::Result<()> {
         }
         ["history"] => history(&root, None)?,
         ["history", id] => history(&root, Some(Uuid::parse_str(id).context("ID workflow tidak valid")?))?,
+        ["browser", rest @ ..] => browser_cli(&root, rest)?,
         ["remote", rest @ ..] => remote_cli(&root, &store, rest)?,
         ["servers", rest @ ..] => servers_cli(&root, rest)?,
         ["mcp"] => mcp::serve(&root, std::io::stdin().lock(), std::io::stdout().lock())?,
@@ -323,6 +325,60 @@ fn report(root: &Path, run: &Execution) {
         println!("[{:?}] {}: {}", step.status, step.label, step.output);
     }
     daemon::record(root, run);
+}
+
+const BROWSER_USAGE: &str = "pemakaian: flow12d browser [list | status | install [--yes] | add <nama> | remove <nama> | login <nama> | close <nama> | allow <nama> <local|remote> <on|off>]";
+
+fn browser_cli(root: &std::path::Path, args: &[&str]) -> anyhow::Result<()> {
+    use flow12d::{browser, browser_install, mcp::Access};
+    let err = anyhow::Error::msg;
+    match args {
+        [] | ["list"] => {
+            for (name, p) in browser::load(root).map_err(err)?.profiles {
+                let open = browser::running_port(root, &name).is_some();
+                let on = |v| if v { "on" } else { "off" };
+                println!("{name}  local={} remote={}{}", on(p.local), on(p.remote), if open { "  (terbuka)" } else { "" });
+            }
+        }
+        ["status"] => match browser_install::detect(root) {
+            Some(path) => println!("browser: {}", path.display()),
+            None => println!("browser belum terpasang; jalankan `flow12d browser install`"),
+        },
+        ["install", flags @ ..] if flags.is_empty() || flags == ["--yes"] => {
+            if let (Some(path), true) = (browser_install::detect(root), flags.is_empty()) {
+                println!("sudah terpasang: {}\n(pakai --yes untuk tetap memasang/memperbarui)", path.display());
+                return Ok(());
+            }
+            let plan = browser_install::plan().map_err(err)?;
+            let size = plan.bytes.map_or("tidak diketahui".to_string(), |b| format!("{} MB", b / 1_000_000));
+            println!("Pasang: {}\nSumber: {}\nUnduhan: {size}\nButuh password admin: {}", plan.name, plan.url, if plan.needs_admin { "ya" } else { "tidak" });
+            if flags.is_empty() {
+                print!("Lanjutkan? [y/N] ");
+                std::io::Write::flush(&mut std::io::stdout())?;
+                let mut answer = String::new();
+                std::io::stdin().read_line(&mut answer)?;
+                if !answer.trim().eq_ignore_ascii_case("y") {
+                    println!("dibatalkan");
+                    return Ok(());
+                }
+            }
+            println!("mengunduh...");
+            println!("terpasang: {}", browser_install::install(root, &plan).map_err(err)?.display());
+        }
+        ["add", name] => browser::add(root, name).map_err(err)?,
+        ["remove", name] => browser::remove(root, name).map_err(err)?,
+        ["login", name] => {
+            browser::launch(root, name).map_err(err)?;
+            println!("browser terbuka; login di jendela itu, lalu tutup atau biarkan");
+        }
+        ["close", name] => browser::close(root, name).map_err(err)?,
+        ["allow", name, who @ ("local" | "remote"), state @ ("on" | "off")] => {
+            let access = if *who == "local" { Access::Local } else { Access::Remote };
+            browser::allow(root, name, access, *state == "on").map_err(err)?;
+        }
+        _ => bail!(BROWSER_USAGE),
+    }
+    Ok(())
 }
 
 const REMOTE_USAGE: &str = "pemakaian: flow12d remote [list | status | enable | disable | token [new] | port <n> | host <host|none> | mode <try|normal> | provider <cloudflare|tailscale> | tunnel-token [none] | named <on|off> | tunnel <on|off> | cloudflared [install] | serve | allow <id> | deny <id>]";

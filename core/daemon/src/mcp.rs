@@ -112,6 +112,20 @@ pub fn handle_as(root: &Path, line: &str, access: Access) -> Option<Value> {
                 } else {
                     screen_ai::call(root, access, name, &params["arguments"])
                 }
+            } else if crate::browser::TOOLS.contains(&name) {
+                if crate::shadow::gui_active(root) || crate::shadow::ai_active(root) {
+                    Err("browser terkunci selama mode bayangan".to_string())
+                } else {
+                    crate::browser::call(root, access, name, &params["arguments"]).map(|mut content| {
+                        let cleaner = Cleaner::new(root);
+                        for part in &mut content {
+                            if let Some(text) = part["text"].as_str().map(|t| cleaner.text(t)) {
+                                part["text"] = json!(text);
+                            }
+                        }
+                        content
+                    })
+                }
             } else {
                 call(root, access, name, &params["arguments"]).map(|text| vec![json!({ "type": "text", "text": text })])
             };
@@ -378,6 +392,11 @@ fn tools(root: &Path, access: Access) -> Value {
             list.extend(screen_ai::tool_defs());
         }
     }
+    if crate::browser::available(root, access) {
+        if let Some(list) = all.as_array_mut() {
+            list.extend(crate::browser::tool_defs());
+        }
+    }
     annotate(&mut all);
     // Ditambahkan sesudah anotasi supaya tanda "berbahaya" dari hub tidak tertimpa.
     if let Some(list) = all.as_array_mut() {
@@ -394,6 +413,7 @@ const ALWAYS_ALLOW: &[&str] = &[
     "validate_workflow", "workflow_history", "get_run", "recent_runs", "next_runs",
     "terminal_list", "terminal_read", "terminal_open", "terminal_close", "duplicate_workflow",
     "shadow_open", "shadow_close", "debug_next", "debug_stop",
+    "browser_profiles",
 ];
 
 /// Alat standar yang bisa merusak, menimpa, atau menjalankan sesuatu.
@@ -401,6 +421,7 @@ const DESTRUCTIVE: &[&str] = &[
     "run_workflow", "run_node", "set_workflow_enabled", "update_workflow", "delete_workflow",
     "stop_run", "terminal_run", "terminal_send",
     "mouse_click", "mouse_scroll", "type_text", "press_key",
+    "browser_click", "browser_type",
 ];
 
 /// Anotasi MCP hanya petunjuk; keputusan izin tetap di aplikasi AI.

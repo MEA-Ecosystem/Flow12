@@ -7,6 +7,8 @@
 pub mod alert;
 pub mod archive;
 pub mod auth;
+pub mod browser;
+pub mod browser_install;
 pub mod clipboard;
 pub mod cloudflared;
 pub mod daemon;
