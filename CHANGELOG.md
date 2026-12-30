@@ -10,6 +10,7 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 - Browser khusus AI (tahap 1): profil terpisah per akun, izin AI lokal/jarak jauh mati secara bawaan, tool MCP `browser_*`, dan perintah `flow12d browser` (termasuk pasang Chrome dengan konfirmasi)
 - Dependensi `tungstenite` untuk DevTools Protocol
 - Halaman Pengaturan → Browser AI: pasang browser, kelola profil, tampilan langsung, jeda, ambil alih, dan stop
+- Node workflow Buka halaman, Klik, Isi form, dan Ambil teks; `browser_read` kini memuat label serta status radio/checkbox
 
 ## [0.6.0] - 2026-12-24
 

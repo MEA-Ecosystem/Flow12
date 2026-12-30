@@ -626,7 +626,7 @@ fn is_failed(value: &Value) -> bool {
 const GUIDE_OVERVIEW: &str = "\
 Flow12: workflow = rangkaian node. Satu node trigger di awal, lalu node aksi/logika yang disambung. Data tiap node diteruskan ke node berikutnya sebagai teks (`prev`).
 Alat: list_workflows, get_workflow, run_workflow, workflow_history, get_run, set_workflow_enabled, create_workflow, update_workflow, delete_workflow, validate_workflow, duplicate_workflow, run_node, shadow_open, shadow_run, shadow_close, debug_start, debug_next, debug_stop, resume_run, recent_runs, next_runs, stop_run, list_variables, get_guide, get_node_help.
-Jenis node: TriggerManual/TriggerSchedule/TriggerFileWatch/TriggerWebhook/TriggerSystemEvent (pemicu); RunShellCommand, HttpRequest, Notify, SetVariable, Log, Regex, Template, Archive, Clipboard, Telegram, Discord; ReadFile, WriteFile, AppendFile, ListFiles, MoveFile, CopyFile, DeleteFile, Query (file/data); Condition, Switch, Transform (logika); Delay; ForEach, Parallel, TryCatch, While (banyak jalur); SubWorkflow (menjalankan workflow lain).
+Jenis node: TriggerManual/TriggerSchedule/TriggerFileWatch/TriggerWebhook/TriggerSystemEvent (pemicu); RunShellCommand, HttpRequest, Notify, SetVariable, Log, Regex, Template, Archive, Clipboard, Telegram, Discord; ReadFile, WriteFile, AppendFile, ListFiles, MoveFile, CopyFile, DeleteFile, Query (file/data); Condition, Switch, Transform (logika); Delay; ForEach, Parallel, TryCatch, While (banyak jalur); SubWorkflow (menjalankan workflow lain); BrowserOpen, BrowserClick, BrowserType, BrowserRead (browser khusus AI).
 Isian tiap jenis: get_node_help(types:[...]), minta beberapa jenis sekaligus (maks. 8). Topik lain di get_guide(topic): buat (contoh dan aturan menulis), template, perilaku, pemicu.
 Aturan: jalankan hanya atas permintaan user. delete_workflow permanen: hanya atas permintaan user. Workflow yang kamu buat/ubah selalu nonaktif dulu: jelaskan isinya ke user, lalu aktifkan dengan set_workflow_enabled kalau user setuju (atau user mengaktifkannya sendiri di Flow12).";
 
@@ -677,7 +677,11 @@ Pemicu (hanya berlaku untuk workflow aktif dan daemon menyala; run_workflow teta
 - TriggerFileWatch {path, pattern?}: memantau satu folder (tanpa subfolder); memicu setelah isi stabil, outputnya path yang baru/berubah/dihapus. Pola glob opsional, mis. \"*.jpg\".";
 
 /// (nama jenis node, uraian). Isian mengikuti nama field di file workflow.
-const NODE_GUIDE: [(&str, &str); 34] = [
+const NODE_GUIDE: [(&str, &str); 38] = [
+    ("BrowserOpen", "BrowserOpen: profile (nama profil browser Flow12), url. Output: url."),
+    ("BrowserClick", "BrowserClick: profile, target (teks label elemen atau selector CSS). Data diteruskan."),
+    ("BrowserType", "BrowserType: profile, target (label atau selector), text, submit? (tekan Enter). Kolom password ditolak. Data diteruskan."),
+    ("BrowserRead", "BrowserRead: profile, selector? (CSS; kosong = seluruh halaman). Output: teks."),
     ("TriggerManual", "TriggerManual: tanpa isian. Dijalankan manual."),
     ("TriggerSchedule", "TriggerSchedule: cron_expr (cron 5 kolom, waktu lokal), catch_up? (skip|once|all)."),
     ("TriggerFileWatch", "TriggerFileWatch: path (folder), pattern? (glob). Output: path file yang baru/berubah/dihapus."),

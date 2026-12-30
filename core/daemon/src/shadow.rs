@@ -234,6 +234,19 @@ impl NodeRunner for ShadowRunner {
                 let plan = format!("mengirim Discord: {}", f(content)?);
                 self.simulate(node, prev, plan)
             }
+            NodeKind::BrowserOpen { url, .. } => {
+                let plan = format!("membuka {} di browser", f(url)?);
+                self.simulate(node, prev, plan)
+            }
+            NodeKind::BrowserClick { target, .. } => {
+                let plan = format!("mengklik {} di browser", f(target)?);
+                self.simulate(node, prev, plan)
+            }
+            NodeKind::BrowserType { target, text, .. } => {
+                let plan = format!("mengisi {} di browser dengan: {}", f(target)?, f(text)?);
+                self.simulate(node, prev, plan)
+            }
+            NodeKind::BrowserRead { .. } => self.simulate(node, prev, "membaca halaman browser".to_string()),
             NodeKind::Notify { title, message } => {
                 let plan = format!("menampilkan notifikasi {}: {}", f(title)?, f(message)?);
                 self.simulate(node, prev, plan)

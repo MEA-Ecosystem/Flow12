@@ -44,6 +44,10 @@ export const KINDS = {
     desc: "Menjalankan program di komputermu",
     blank: () => ({ command: "", argsText: "", working_dir: "" }),
   },
+  BrowserOpen: { title: "Buka halaman", group: "action", icon: "globe", desc: "Membuka alamat di browser AI", blank: () => ({ profile: "", url: "https://" }) },
+  BrowserClick: { title: "Klik di halaman", group: "action", icon: "globe", desc: "Mengklik tombol atau link", blank: () => ({ profile: "", target: "" }) },
+  BrowserType: { title: "Isi form", group: "action", icon: "globe", desc: "Mengisi kolom di halaman", blank: () => ({ profile: "", target: "", text: "{{prev.output}}", submit: false }) },
+  BrowserRead: { title: "Ambil teks halaman", group: "action", icon: "globe", desc: "Membaca teks dari halaman", blank: () => ({ profile: "", selector: "" }) },
   ReadFile: { title: "Baca file", group: "action", icon: "fileRead", desc: "Mengambil isi sebuah file", blank: () => ({ path: "" }) },
   WriteFile: {
     title: "Tulis file",

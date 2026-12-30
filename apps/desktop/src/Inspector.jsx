@@ -276,6 +276,37 @@ export default function Inspector({ node, onChange, onRetype, step }) {
               {templated("path", { label: "Path" })}
             </Field>
           )}
+          {form.type.startsWith("Browser") && (
+            <Field label="Profil browser" hint="Nama profil di Pengaturan → Browser AI.">
+              {text("profile")}
+            </Field>
+          )}
+          {form.type === "BrowserOpen" && (
+            <Field as="div" label="Alamat" hint={PREV}>
+              {templated("url", { label: "Alamat" })}
+            </Field>
+          )}
+          {(form.type === "BrowserClick" || form.type === "BrowserType") && (
+            <Field as="div" label="Elemen" hint="Teks yang terlihat (mis. Kirim) atau selector CSS.">
+              {templated("target", { label: "Elemen" })}
+            </Field>
+          )}
+          {form.type === "BrowserType" && (
+            <>
+              <Field as="div" label="Isi" hint={PREV}>
+                {templated("text", { multiline: true, rows: 3, label: "Isi" })}
+              </Field>
+              <label className="settings-check">
+                <input type="checkbox" checked={form.submit ?? false} onChange={(e) => set({ submit: e.target.checked })} />
+                <span className="field-label">Tekan Enter sesudahnya</span>
+              </label>
+            </>
+          )}
+          {form.type === "BrowserRead" && (
+            <Field label="Bagian halaman" hint="Selector CSS, opsional. Kosong = seluruh halaman.">
+              {text("selector")}
+            </Field>
+          )}
           {form.type === "WriteFile" && (
             <>
               <Field as="div" label="Path file" hint="Menimpa file lama; folder dibuat otomatis.">

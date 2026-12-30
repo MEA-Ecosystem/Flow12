@@ -492,6 +492,30 @@ pub enum NodeKind {
         path: String,
     },
 
+    /// Browser khusus AI (lihat `browser.rs`).
+    BrowserOpen {
+        profile: String,
+        url: String,
+    },
+    BrowserClick {
+        profile: String,
+        /// Teks label elemen, atau selector CSS.
+        target: String,
+    },
+    BrowserType {
+        profile: String,
+        target: String,
+        text: String,
+        #[serde(default)]
+        submit: bool,
+    },
+    BrowserRead {
+        profile: String,
+        /// Selector CSS; kosong = seluruh halaman.
+        #[serde(default)]
+        selector: String,
+    },
+
     WriteFile {
         path: String,
         /// Konten yang ditulis. Bisa berisi template `{{prev.output}}`
@@ -692,6 +716,10 @@ impl NodeKind {
             NodeKind::RunShellCommand { .. } => "RunShellCommand",
             NodeKind::ReadFile { .. } => "ReadFile",
             NodeKind::WriteFile { .. } => "WriteFile",
+            NodeKind::BrowserOpen { .. } => "BrowserOpen",
+            NodeKind::BrowserClick { .. } => "BrowserClick",
+            NodeKind::BrowserType { .. } => "BrowserType",
+            NodeKind::BrowserRead { .. } => "BrowserRead",
             NodeKind::ListFiles { .. } => "ListFiles",
             NodeKind::AppendFile { .. } => "AppendFile",
             NodeKind::MoveFile { .. } => "MoveFile",

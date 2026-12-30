@@ -179,6 +179,10 @@ impl NodeRunner for DefaultRunner {
                 vars,
             )?,
             NodeKind::ReadFile { path } => nodes::read_file(path, prev_output, vars)?,
+            NodeKind::BrowserOpen { .. }
+            | NodeKind::BrowserClick { .. }
+            | NodeKind::BrowserType { .. }
+            | NodeKind::BrowserRead { .. } => crate::browser::run_node(&node.kind, prev_output, vars)?,
             NodeKind::WriteFile { path, content } => {
                 nodes::write_file(path, content, prev_output, vars)?
             }

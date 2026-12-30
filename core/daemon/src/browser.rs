@@ -6,6 +6,8 @@
 //! keadaan di memori: proses lain menyambung lagi lewat file `DevToolsActivePort`.
 
 use crate::mcp::Access;
+use crate::model::NodeKind;
+use crate::variables::VariableStore;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -310,8 +312,12 @@ const READ_JS: &str = r#"(() => {
     if (!box.width || !box.height || getComputedStyle(e).visibility === 'hidden' || e.type === 'hidden') continue;
     const n = out.length + 1;
     e.setAttribute('data-f12', n);
-    const label = e.getAttribute('aria-label') || e.innerText || e.placeholder || e.name || (e.type === 'password' ? '' : e.value) || e.title || '';
-    out.push(`[${n}] ${e.tagName.toLowerCase()}${e.type ? ':' + e.type : ''} ${label.trim().replace(/\s+/g, ' ').slice(0, 80)}`);
+    const choice = e.type === 'radio' || e.type === 'checkbox';
+    let label = e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].innerText) || e.innerText || e.placeholder || e.name || (e.type === 'password' ? '' : e.value) || e.title || '';
+    label = label.trim().replace(/\s+/g, ' ').slice(0, 80);
+    if (choice) label += e.checked ? ' (dipilih)' : ' (belum dipilih)';
+    if (e.tagName === 'SELECT') label += ' = ' + (e.selectedOptions[0] ? e.selectedOptions[0].text : '');
+    out.push(`[${n}] ${e.tagName.toLowerCase()}${e.type ? ':' + e.type : ''} ${label}`);
     if (n === 150) break;
   }
   return { title: document.title, url: location.href, text: document.body ? document.body.innerText : '', elements: out };
@@ -328,6 +334,34 @@ fn locate(cdp: &mut Cdp, reference: u64) -> Result<(f64, f64, String), String> {
         (Some(x), Some(y)) => Ok((x, y, found[2].as_str().unwrap_or_default().to_string())),
         _ => Err(format!("elemen [{reference}] tidak ada lagi; panggil browser_read ulang")),
     }
+}
+
+fn click(cdp: &mut Cdp, reference: u64) -> Result<(), String> {
+    let (x, y, _) = locate(cdp, reference)?;
+    for kind in ["mousePressed", "mouseReleased"] {
+        cdp.call("Input.dispatchMouseEvent", json!({ "type": kind, "x": x, "y": y, "button": "left", "clickCount": 1 }))?;
+    }
+    cdp.settle();
+    Ok(())
+}
+
+fn type_into(cdp: &mut Cdp, number: u64, value: &str, submit: bool) -> Result<(), String> {
+    let (_, _, kind) = locate(cdp, number)?;
+    if kind == "password" {
+        return Err("kolom password hanya boleh diisi user sendiri".into());
+    }
+    cdp.eval(&format!(
+        "(() => {{ const e = document.querySelector('[data-f12=\"{number}\"]'); e.focus(); \
+         if (e.select) e.select(); else document.execCommand('selectAll'); }})()"
+    ))?;
+    cdp.call("Input.insertText", json!({ "text": value }))?;
+    if submit {
+        for kind in ["keyDown", "keyUp"] {
+            cdp.call("Input.dispatchKeyEvent", json!({ "type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r" }))?;
+        }
+        cdp.settle();
+    }
+    Ok(())
 }
 
 pub fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Result<Vec<Value>, String> {
@@ -399,31 +433,13 @@ pub fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Resul
                     Ok(vec![json!({ "type": "image", "data": data, "mimeType": "image/jpeg" })])
                 }
                 "browser_click" => {
-                    let (x, y, _) = locate(&mut cdp, reference()?)?;
-                    for kind in ["mousePressed", "mouseReleased"] {
-                        cdp.call("Input.dispatchMouseEvent", json!({ "type": kind, "x": x, "y": y, "button": "left", "clickCount": 1 }))?;
-                    }
-                    cdp.settle();
+                    click(&mut cdp, reference()?)?;
                     text("diklik".into())
                 }
                 "browser_type" => {
                     let number = reference()?;
                     let value = arguments["text"].as_str().ok_or("'text' wajib diisi")?;
-                    let (_, _, kind) = locate(&mut cdp, number)?;
-                    if kind == "password" {
-                        return Err("kolom password hanya boleh diisi user sendiri".into());
-                    }
-                    cdp.eval(&format!(
-                        "(() => {{ const e = document.querySelector('[data-f12=\"{number}\"]'); e.focus(); \
-                         if (e.select) e.select(); else document.execCommand('selectAll'); }})()"
-                    ))?;
-                    cdp.call("Input.insertText", json!({ "text": value }))?;
-                    if arguments["submit"] == true {
-                        for kind in ["keyDown", "keyUp"] {
-                            cdp.call("Input.dispatchKeyEvent", json!({ "type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r" }))?;
-                        }
-                        cdp.settle();
-                    }
+                    type_into(&mut cdp, number, value, arguments["submit"] == true)?;
                     text("terisi".into())
                 }
                 _ => Err(format!("alat tidak dikenal: {name}")),
@@ -529,4 +545,99 @@ pub fn input(root: &Path, name: &str, input: Input) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------- node workflow
+
+/// Mencari elemen yang terlihat: label persis, lalu selector CSS, lalu label yang memuat teksnya.
+/// Menandainya supaya `locate` bisa dipakai. `__T__` diganti teks JSON.
+const FIND_JS: &str = r#"(() => {
+  const want = __T__, low = want.trim().toLowerCase();
+  const seen = e => { const b = e.getBoundingClientRect(); return b.width && b.height && getComputedStyle(e).visibility !== 'hidden'; };
+  const all = [...document.querySelectorAll('a[href],button,input:not([type=hidden]),textarea,select,summary,[role=button],[role=link],[role=tab],[role=menuitem],[contenteditable=true]')].filter(seen);
+  const names = e => [e.getAttribute('aria-label'), e.labels && e.labels[0] && e.labels[0].innerText, e.innerText, e.placeholder, e.name,
+    ['submit', 'button'].includes(e.type) ? e.value : ''].filter(Boolean).map(t => t.trim().replace(/\s+/g, ' ').toLowerCase());
+  let hit = all.find(e => names(e).includes(low));
+  if (!hit) { try { hit = [...document.querySelectorAll(want)].find(seen); } catch (_) {} }
+  if (!hit) hit = all.find(e => names(e).some(t => t.includes(low)));
+  document.querySelectorAll('[data-f12]').forEach(e => e.removeAttribute('data-f12'));
+  if (!hit) return false;
+  hit.setAttribute('data-f12', '1');
+  return true;
+})()"#;
+
+/// Menunggu sampai elemen muncul (halaman yang memuat isinya belakangan).
+fn find(cdp: &mut Cdp, target: &str) -> Result<(), String> {
+    if target.trim().is_empty() {
+        return Err("target elemen kosong".into());
+    }
+    let script = FIND_JS.replace("__T__", &json!(target).to_string());
+    let start = Instant::now();
+    loop {
+        if cdp.eval(&script)? == true {
+            return Ok(());
+        }
+        if start.elapsed() > Duration::from_secs(10) {
+            return Err(format!("elemen '{target}' tidak ditemukan"));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
+/// Menjalankan node Browser*. Izin AI tidak diperiksa di sini (workflow disetujui user),
+/// tetapi jeda/stop dari user tetap berlaku.
+pub fn run_node(kind: &NodeKind, prev: &str, vars: &VariableStore) -> Result<String, String> {
+    let root = vars.root();
+    let fill = |template: &str| crate::executor::render(template, prev, vars);
+    let profile = match kind {
+        NodeKind::BrowserOpen { profile, .. }
+        | NodeKind::BrowserClick { profile, .. }
+        | NodeKind::BrowserType { profile, .. }
+        | NodeKind::BrowserRead { profile, .. } => profile,
+        _ => return Err("bukan node browser".into()),
+    };
+    match load(root)?.profiles.get(profile) {
+        None => return Err(format!("profil browser '{profile}' tidak ada")),
+        Some(p) if p.paused => return Err(format!("profil '{profile}' sedang dijeda; lanjutkan di Pengaturan → Browser AI")),
+        Some(_) => {}
+    }
+
+    if let NodeKind::BrowserOpen { url, .. } = kind {
+        let url = fill(url)?;
+        if !web_url(&url) {
+            return Err("URL harus http:// atau https://".into());
+        }
+        let mut cdp = Cdp::page(launch(root, profile)?)?;
+        if let Some(error) = cdp.call("Page.navigate", json!({ "url": url }))?["errorText"].as_str() {
+            return Err(format!("gagal membuka halaman: {error}"));
+        }
+        cdp.settle();
+        return Ok(url);
+    }
+
+    let port = running_port(root, profile).ok_or("browser belum terbuka; tambahkan node Buka Halaman sebelumnya")?;
+    let mut cdp = Cdp::page(port)?;
+    require_web_page(&mut cdp)?;
+    match kind {
+        NodeKind::BrowserClick { target, .. } => {
+            find(&mut cdp, &fill(target)?)?;
+            click(&mut cdp, 1)?;
+            Ok(prev.to_string())
+        }
+        NodeKind::BrowserType { target, text, submit, .. } => {
+            find(&mut cdp, &fill(target)?)?;
+            type_into(&mut cdp, 1, &fill(text)?, *submit)?;
+            Ok(prev.to_string())
+        }
+        NodeKind::BrowserRead { selector, .. } => {
+            let selector = fill(selector)?;
+            let selector = if selector.trim().is_empty() { "body" } else { selector.trim() };
+            let found = cdp.eval(&format!(
+                "(() => {{ const e = document.querySelector({}); return e ? e.innerText : null; }})()",
+                json!(selector)
+            ))?;
+            found.as_str().map(str::to_string).ok_or_else(|| format!("elemen '{selector}' tidak ditemukan"))
+        }
+        _ => Err("bukan node browser".into()),
+    }
 }
