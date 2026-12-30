@@ -12,6 +12,7 @@
 //!   flow12d enable|disable <id> aktifkan atau matikan workflow
 //!   flow12d import <file>       impor workflow (masuk dalam keadaan nonaktif)
 //!   flow12d history [id]        eksekusi terakhir
+//!   flow12d approve [<id> ya|tidak]  lihat/jawab persetujuan yang menunggu
 //!   flow12d browser ...  browser khusus AI (profil, izin, pasang)
 //!   flow12d remote ...   akses MCP jarak jauh (jalankan `flow12d remote help`)
 
@@ -162,6 +163,14 @@ fn main() -> anyhow::Result<()> {
         ["history"] => history(&root, None)?,
         ["history", id] => history(&root, Some(Uuid::parse_str(id).context("ID workflow tidak valid")?))?,
         ["browser", rest @ ..] => browser_cli(&root, rest)?,
+        ["approve"] => {
+            for p in flow12d::approval::pending(&root) {
+                println!("{}  {}", p.id, p.message);
+            }
+        }
+        ["approve", id, answer @ ("ya" | "tidak")] => {
+            flow12d::approval::decide(&root, id.parse()?, *answer == "ya").map_err(anyhow::Error::msg)?;
+        }
         ["remote", rest @ ..] => remote_cli(&root, &store, rest)?,
         ["servers", rest @ ..] => servers_cli(&root, rest)?,
         ["mcp"] => mcp::serve(&root, std::io::stdin().lock(), std::io::stdout().lock())?,

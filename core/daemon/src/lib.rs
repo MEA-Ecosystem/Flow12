@@ -5,6 +5,7 @@
 //! dengan UI (`apps/desktop`) lewat IPC lokal.
 
 pub mod alert;
+pub mod approval;
 pub mod archive;
 pub mod auth;
 pub mod browser;

@@ -48,6 +48,10 @@ export const KINDS = {
   BrowserClick: { title: "Klik di halaman", group: "action", icon: "globe", desc: "Mengklik tombol atau link", blank: () => ({ profile: "", target: "" }) },
   BrowserType: { title: "Isi form", group: "action", icon: "globe", desc: "Mengisi kolom di halaman", blank: () => ({ profile: "", target: "", text: "{{prev.output}}", submit: false }) },
   BrowserRead: { title: "Ambil teks halaman", group: "action", icon: "globe", desc: "Membaca teks dari halaman", blank: () => ({ profile: "", selector: "" }) },
+  BrowserSelect: { title: "Pilih dropdown", group: "action", icon: "globe", desc: "Memilih isi dropdown", blank: () => ({ profile: "", target: "", option: "" }) },
+  BrowserWait: { title: "Tunggu elemen", group: "action", icon: "globe", desc: "Menunggu teks atau elemen muncul", blank: () => ({ profile: "", target: "", seconds: 30 }) },
+  BrowserScreenshot: { title: "Simpan screenshot", group: "action", icon: "globe", desc: "Menyimpan gambar halaman ke file", blank: () => ({ profile: "", path: "~/Pictures/flow12.png" }) },
+  Approval: { title: "Tunggu persetujuan", group: "action", icon: "bolt", desc: "Berhenti sampai kamu menyetujui", blank: () => ({ message: "Lanjutkan?", minutes: 10 }) },
   ReadFile: { title: "Baca file", group: "action", icon: "fileRead", desc: "Mengambil isi sebuah file", blank: () => ({ path: "" }) },
   WriteFile: {
     title: "Tulis file",

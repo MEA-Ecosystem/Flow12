@@ -286,7 +286,7 @@ export default function Inspector({ node, onChange, onRetype, step }) {
               {templated("url", { label: "Alamat" })}
             </Field>
           )}
-          {(form.type === "BrowserClick" || form.type === "BrowserType") && (
+          {["BrowserClick", "BrowserType", "BrowserSelect", "BrowserWait"].includes(form.type) && (
             <Field as="div" label="Elemen" hint="Teks yang terlihat (mis. Kirim) atau selector CSS.">
               {templated("target", { label: "Elemen" })}
             </Field>
@@ -300,6 +300,33 @@ export default function Inspector({ node, onChange, onRetype, step }) {
                 <input type="checkbox" checked={form.submit ?? false} onChange={(e) => set({ submit: e.target.checked })} />
                 <span className="field-label">Tekan Enter sesudahnya</span>
               </label>
+            </>
+          )}
+          {form.type === "BrowserSelect" && (
+            <Field as="div" label="Pilihan" hint="Teks pilihan seperti yang terlihat.">
+              {templated("option", { label: "Pilihan" })}
+            </Field>
+          )}
+          {form.type === "BrowserWait" && (
+            <Field label="Batas tunggu (detik)" hint="1 sampai 600.">
+              <input type="number" min="1" max="600" value={form.seconds ?? 30}
+                onChange={(e) => set({ seconds: Math.min(600, Math.max(1, Math.floor(Number(e.target.value)) || 1)) })} />
+            </Field>
+          )}
+          {form.type === "BrowserScreenshot" && (
+            <Field as="div" label="Simpan ke" hint=".png atau .jpg. File lama ditimpa.">
+              {templated("path", { label: "Path" })}
+            </Field>
+          )}
+          {form.type === "Approval" && (
+            <>
+              <Field as="div" label="Pertanyaan" hint={PREV}>
+                {templated("message", { multiline: true, rows: 3, label: "Pertanyaan" })}
+              </Field>
+              <Field label="Batas menunggu (menit)" hint="Lewat batas ini workflow gagal.">
+                <input type="number" min="1" max="1440" value={form.minutes ?? 10}
+                  onChange={(e) => set({ minutes: Math.min(1440, Math.max(1, Math.floor(Number(e.target.value)) || 1)) })} />
+              </Field>
             </>
           )}
           {form.type === "BrowserRead" && (

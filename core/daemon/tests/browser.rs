@@ -40,7 +40,7 @@ fn buka_baca_isi_klik_tutup() {
             let mut stream = stream;
             std::thread::spawn(move || {
                 let _ = stream.read(&mut [0; 2048]);
-                let page = "<title>Uji</title><input id=n placeholder=Nama><input type=password><label><input type=radio name=s>Kecil</label>\
+                let page = "<title>Uji</title><input id=n placeholder=Nama><input type=password><select aria-label=Kota><option>Cirebon</option><option>Bandung</option></select><label><input type=radio name=s>Kecil</label>\
                     <button onclick=\"document.getElementById('h').textContent='Halo '+n.value\">Kirim</button><p id=h></p>";
                 let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len());
             });
@@ -58,10 +58,10 @@ fn buka_baca_isi_klik_tutup() {
     let opened = run("browser_open", json!({ "url": url }));
     assert!(!opened.0, "{}", opened.1);
     let page = run("browser_read", json!({})).1;
-    assert!(page.contains("[1] input:text Nama") && page.contains("Kecil (belum dipilih)") && page.contains("[4] button:submit Kirim"), "{page}");
+    assert!(page.contains("[1] input:text Nama") && page.contains("Kecil (belum dipilih)") && page.contains("[5] button:submit Kirim"), "{page}");
     assert!(run("browser_type", json!({ "ref": 2, "text": "x" })).1.contains("password"));
     assert!(!run("browser_type", json!({ "ref": 1, "text": "Kudo" })).0);
-    assert!(!run("browser_click", json!({ "ref": 4 })).0);
+    assert!(!run("browser_click", json!({ "ref": 5 })).0);
     assert!(run("browser_read", json!({})).1.contains("Halo Kudo"));
     assert_eq!(run("browser_screenshot", json!({})).1, "image/jpeg");
     browser::input(root, "uji", browser::Input::Click { x: 0.99, y: 0.99 }).unwrap();
@@ -76,6 +76,13 @@ fn buka_baca_isi_klik_tutup() {
     node(json!({ "type": "BrowserType", "profile": "uji", "target": "Nama", "text": "{{prev.output}}12" })).unwrap();
     node(json!({ "type": "BrowserClick", "profile": "uji", "target": "Kirim" })).unwrap();
     assert_eq!(node(json!({ "type": "BrowserRead", "profile": "uji", "selector": "#h" })).unwrap(), "Halo Flow12");
+    node(json!({ "type": "BrowserSelect", "profile": "uji", "target": "Kota", "option": "bandung" })).unwrap();
+    assert_eq!(node(json!({ "type": "BrowserRead", "profile": "uji", "selector": "select option:checked" })).unwrap(), "Bandung");
+    node(json!({ "type": "BrowserWait", "profile": "uji", "target": "Halo Flow12", "seconds": 2 })).unwrap();
+    assert!(node(json!({ "type": "BrowserWait", "profile": "uji", "target": "#tidak-ada", "seconds": 1 })).is_err());
+    let shot = root.join("foto/a.png");
+    node(json!({ "type": "BrowserScreenshot", "profile": "uji", "path": shot })).unwrap();
+    assert!(std::fs::read(shot).unwrap().starts_with(b"\x89PNG"));
     assert!(!run("browser_close", json!({})).0);
     assert!(run("browser_read", json!({})).1.contains("belum terbuka"));
 }

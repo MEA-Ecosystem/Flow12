@@ -36,6 +36,8 @@ Node yang memulai eksekusi sebuah workflow. Setiap workflow harus diawali dengan
 | **Archive** | Zip file/folder, atau ekstrak zip. Batas 10.000 entri dan 2 GiB; entri berjalur berbahaya (zip-slip) membatalkan ekstraksi; symlink dilewati | Mode, sumber, tujuan | Path hasil |
 | **Clipboard** | Baca atau tulis clipboard lewat program OS (Linux: wl-clipboard/xclip/xsel). Menulis ditolak kalau teks mengandung isi variable rahasia | Mode, teks | Read: isi clipboard. Write: data masuk |
 
+Node browser AI (`Buka halaman`, `Klik`, `Isi form`, `Ambil teks`, `Pilih dropdown`, `Tunggu elemen`, `Simpan screenshot`) memakai profil di Pengaturan → Browser AI. `Tunggu persetujuan` menghentikan alur sampai kamu menekan Setujui; ditolak atau habis waktu dianggap gagal.
+
 ## Logic Node
 
 | Node | Deskripsi |

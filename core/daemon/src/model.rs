@@ -516,6 +516,31 @@ pub enum NodeKind {
         selector: String,
     },
 
+    BrowserSelect {
+        profile: String,
+        target: String,
+        /// Teks atau value pilihan pada dropdown.
+        option: String,
+    },
+    BrowserWait {
+        profile: String,
+        /// Teks yang terlihat atau selector CSS.
+        target: String,
+        #[serde(default = "default_wait_seconds")]
+        seconds: u64,
+    },
+    BrowserScreenshot {
+        profile: String,
+        /// File tujuan; `.png` = PNG, selain itu JPEG.
+        path: String,
+    },
+    /// Berhenti sampai user menyetujui di aplikasi (lihat `approval.rs`).
+    Approval {
+        message: String,
+        #[serde(default = "default_approval_minutes")]
+        minutes: u64,
+    },
+
     WriteFile {
         path: String,
         /// Konten yang ditulis. Bisa berisi template `{{prev.output}}`
@@ -720,6 +745,10 @@ impl NodeKind {
             NodeKind::BrowserClick { .. } => "BrowserClick",
             NodeKind::BrowserType { .. } => "BrowserType",
             NodeKind::BrowserRead { .. } => "BrowserRead",
+            NodeKind::BrowserSelect { .. } => "BrowserSelect",
+            NodeKind::BrowserWait { .. } => "BrowserWait",
+            NodeKind::BrowserScreenshot { .. } => "BrowserScreenshot",
+            NodeKind::Approval { .. } => "Approval",
             NodeKind::ListFiles { .. } => "ListFiles",
             NodeKind::AppendFile { .. } => "AppendFile",
             NodeKind::MoveFile { .. } => "MoveFile",
@@ -742,6 +771,14 @@ impl NodeKind {
             NodeKind::SubWorkflow { .. } => "SubWorkflow",
         }
     }
+}
+
+fn default_wait_seconds() -> u64 {
+    30
+}
+
+fn default_approval_minutes() -> u64 {
+    10
 }
 
 fn default_max_iterations() -> u32 {

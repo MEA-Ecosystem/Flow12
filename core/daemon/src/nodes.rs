@@ -8,7 +8,7 @@ use std::time::Duration;
 
 /// Mengisi `{{prev.output}}`/`{{var.NAMA}}` lalu membuka awalan `~` ke
 /// folder home.
-fn resolve(template: &str, prev: &str, vars: &VariableStore) -> Result<PathBuf, String> {
+pub(crate) fn resolve(template: &str, prev: &str, vars: &VariableStore) -> Result<PathBuf, String> {
     render(template, prev, vars).map(expand)
 }
 

@@ -367,6 +367,10 @@ export default async function call(name, args) {
     case "stop_daemon":
       up = false;
       return null;
+    case "approvals_list":
+      return [];
+    case "approval_decide":
+      return null;
     case "browser_state":
       return { installed: true, profiles: [{ name: "kerja", local: true, remote: false, paused: false, open: false, activity: "" }] };
     case "browser_plan":

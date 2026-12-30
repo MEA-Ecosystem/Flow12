@@ -6,6 +6,10 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 
 ## [Unreleased]
 
+### Ditambahkan
+- Node browser Pilih dropdown, Tunggu elemen, dan Simpan screenshot
+- Node Tunggu persetujuan: workflow berhenti sampai disetujui di aplikasi (atau `flow12d approve`)
+
 ## [1.0.0] - 2026-12-30
 
 ### Ditambahkan

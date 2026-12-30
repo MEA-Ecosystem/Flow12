@@ -182,7 +182,15 @@ impl NodeRunner for DefaultRunner {
             NodeKind::BrowserOpen { .. }
             | NodeKind::BrowserClick { .. }
             | NodeKind::BrowserType { .. }
-            | NodeKind::BrowserRead { .. } => crate::browser::run_node(&node.kind, prev_output, vars)?,
+            | NodeKind::BrowserRead { .. }
+            | NodeKind::BrowserSelect { .. }
+            | NodeKind::BrowserWait { .. }
+            | NodeKind::BrowserScreenshot { .. } => crate::browser::run_node(&node.kind, prev_output, vars)?,
+            NodeKind::Approval { message, minutes } => {
+                let message = render(message, prev_output, vars)?;
+                crate::approval::wait(vars.root(), &message, *minutes)?;
+                prev_output.to_string()
+            }
             NodeKind::WriteFile { path, content } => {
                 nodes::write_file(path, content, prev_output, vars)?
             }

@@ -1,3 +1,4 @@
+import Approvals from "./Approvals";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -2007,6 +2008,7 @@ export default function App() {
 
   return (
     <div className="app">
+      <Approvals />
       <nav className="rail" aria-label="Navigasi utama" onClickCapture={blockLocked}>
         <div className="rail-logo" data-tauri-drag-region>
           <img src="/icon.svg" alt="Flow12" draggable="false" />

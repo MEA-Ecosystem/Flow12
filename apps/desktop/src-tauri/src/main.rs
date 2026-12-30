@@ -244,6 +244,22 @@ async fn term_kill(id: String) -> CmdResult<()> {
 // Pilihan user: centang untuk AI lokal dan AI jarak jauh, dan batas folder
 // kerja AI. Disimpan di terminal-ai.json; AI lewat MCP tidak bisa mengubahnya.
 
+// ---- Persetujuan ------------------------------------------------------------
+
+#[tauri::command]
+async fn approvals_list() -> CmdResult<Vec<flow12d::approval::Pending>> {
+    term_blocking(|| Ok(flow12d::approval::pending(&root()?))).await
+}
+
+#[tauri::command]
+async fn approval_decide(id: String, approve: bool) -> CmdResult<()> {
+    term_blocking(move || {
+        let id = id.parse().map_err(|_| "ID tidak valid".to_string())?;
+        flow12d::approval::decide(&root()?, id, approve)
+    })
+    .await
+}
+
 // ---- Browser AI -------------------------------------------------------------
 
 #[tauri::command]
@@ -1098,6 +1114,8 @@ fn main() {
             update::update_check,
             update::update_download,
             update::update_install,
+            approvals_list,
+            approval_decide,
             browser_state,
             browser_plan,
             browser_install,

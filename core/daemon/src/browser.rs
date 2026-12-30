@@ -593,7 +593,10 @@ pub fn run_node(kind: &NodeKind, prev: &str, vars: &VariableStore) -> Result<Str
         NodeKind::BrowserOpen { profile, .. }
         | NodeKind::BrowserClick { profile, .. }
         | NodeKind::BrowserType { profile, .. }
-        | NodeKind::BrowserRead { profile, .. } => profile,
+        | NodeKind::BrowserRead { profile, .. }
+        | NodeKind::BrowserSelect { profile, .. }
+        | NodeKind::BrowserWait { profile, .. }
+        | NodeKind::BrowserScreenshot { profile, .. } => profile,
         _ => return Err("bukan node browser".into()),
     };
     match load(root)?.profiles.get(profile) {
@@ -628,6 +631,64 @@ pub fn run_node(kind: &NodeKind, prev: &str, vars: &VariableStore) -> Result<Str
             find(&mut cdp, &fill(target)?)?;
             type_into(&mut cdp, 1, &fill(text)?, *submit)?;
             Ok(prev.to_string())
+        }
+        NodeKind::BrowserSelect { target, option, .. } => {
+            find(&mut cdp, &fill(target)?)?;
+            let option = fill(option)?;
+            let done = cdp.eval(&format!(
+                "(() => {{ const e = document.querySelector('[data-f12=\"1\"]'), w = {}.trim().toLowerCase(); \
+                 if (e.tagName !== 'SELECT') return 'elemen itu bukan dropdown'; \
+                 const o = [...e.options].find(o => o.text.trim().toLowerCase() === w || o.value.toLowerCase() === w); \
+                 if (!o) return 'pilihan tidak ada: ' + [...e.options].map(o => o.text.trim()).join(', ').slice(0, 300); \
+                 e.value = o.value; e.dispatchEvent(new Event('input', {{bubbles: true}})); \
+                 e.dispatchEvent(new Event('change', {{bubbles: true}})); return ''; }})()",
+                json!(option)
+            ))?;
+            match done.as_str() {
+                Some("") => Ok(prev.to_string()),
+                other => Err(other.unwrap_or("gagal memilih").to_string()),
+            }
+        }
+        NodeKind::BrowserWait { target, seconds, .. } => {
+            let target = fill(target)?;
+            if target.trim().is_empty() {
+                return Err("target elemen kosong".into());
+            }
+            // Selector CSS yang terlihat, atau teks di halaman.
+            let script = format!(
+                "(() => {{ const w = {}; try {{ for (const e of document.querySelectorAll(w)) {{ \
+                 const b = e.getBoundingClientRect(); if (b.width && b.height) return true; }} }} catch (_) {{}} \
+                 return !!document.body && document.body.innerText.toLowerCase().includes(w.trim().toLowerCase()); }})()",
+                json!(target)
+            );
+            let limit = Duration::from_secs((*seconds).clamp(1, 600));
+            let start = Instant::now();
+            loop {
+                // Galat berarti halaman sedang berpindah: coba lagi.
+                if cdp.eval(&script).is_ok_and(|v| v == true) {
+                    return Ok(prev.to_string());
+                }
+                if load(root)?.profiles.get(profile).is_some_and(|p| p.paused) {
+                    return Err(format!("profil '{profile}' dijeda saat menunggu"));
+                }
+                if start.elapsed() > limit {
+                    return Err(format!("'{target}' belum muncul setelah {} detik", limit.as_secs()));
+                }
+                std::thread::sleep(Duration::from_millis(300));
+            }
+        }
+        NodeKind::BrowserScreenshot { path, .. } => {
+            let path = crate::nodes::resolve(path, prev, vars)?;
+            let png = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
+            let shot = cdp.call("Page.captureScreenshot", json!({ "format": if png { "png" } else { "jpeg" } }))?;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(shot["data"].as_str().ok_or("screenshot gagal")?)
+                .map_err(|e| e.to_string())?;
+            if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            std::fs::write(&path, bytes).map_err(|e| format!("gagal menyimpan {}: {e}", path.display()))?;
+            Ok(path.display().to_string())
         }
         NodeKind::BrowserRead { selector, .. } => {
             let selector = fill(selector)?;

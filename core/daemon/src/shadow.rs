@@ -247,6 +247,22 @@ impl NodeRunner for ShadowRunner {
                 self.simulate(node, prev, plan)
             }
             NodeKind::BrowserRead { .. } => self.simulate(node, prev, "membaca halaman browser".to_string()),
+            NodeKind::BrowserSelect { target, option, .. } => {
+                let plan = format!("memilih {} pada {} di browser", f(option)?, f(target)?);
+                self.simulate(node, prev, plan)
+            }
+            NodeKind::BrowserWait { target, .. } => {
+                let plan = format!("menunggu {} muncul di browser", f(target)?);
+                self.simulate(node, prev, plan)
+            }
+            NodeKind::BrowserScreenshot { path, .. } => {
+                let plan = format!("menyimpan screenshot ke {}", f(path)?);
+                self.simulate(node, prev, plan)
+            }
+            NodeKind::Approval { message, .. } => {
+                let plan = format!("meminta persetujuan user: {}", f(message)?);
+                self.simulate(node, prev, plan)
+            }
             NodeKind::Notify { title, message } => {
                 let plan = format!("menampilkan notifikasi {}: {}", f(title)?, f(message)?);
                 self.simulate(node, prev, plan)
