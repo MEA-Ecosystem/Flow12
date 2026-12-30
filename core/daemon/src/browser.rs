@@ -26,6 +26,9 @@ pub struct Profile {
     pub local: bool,
     #[serde(default)]
     pub remote: bool,
+    /// Diisi dari UI (jeda, ambil alih, stop): semua alat AI ditolak.
+    #[serde(default)]
+    pub paused: bool,
 }
 
 impl Profile {
@@ -96,6 +99,17 @@ pub fn allow(root: &Path, name: &str, access: Access, on: bool) -> Result<(), St
         Access::Remote => profile.remote = on,
     }
     save(root, &all)
+}
+
+pub fn set_paused(root: &Path, name: &str, paused: bool) -> Result<(), String> {
+    let mut all = load(root)?;
+    all.profiles.get_mut(name).ok_or_else(|| format!("profil '{name}' tidak ada"))?.paused = paused;
+    save(root, &all)
+}
+
+/// Aksi AI terakhir pada profil, untuk ditampilkan di UI. Tanpa isi ketikan.
+pub fn activity(root: &Path, name: &str) -> String {
+    std::fs::read_to_string(profile_dir(root, name).join("flow12-aktivitas")).unwrap_or_default()
 }
 
 // ---------------------------------------------------------------- proses
@@ -332,6 +346,18 @@ pub fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Resul
     if !all.profiles.get(profile).is_some_and(|p| p.allows(access)) {
         return Err(format!("profil '{profile}' tidak ada atau belum diizinkan user untuk AI ini"));
     }
+    if all.profiles.get(profile).is_some_and(|p| p.paused) {
+        return Err("user sedang menjeda atau mengambil alih browser ini; tunggu user melanjutkan".into());
+    }
+    let action = match name {
+        "browser_open" => "membuka halaman",
+        "browser_read" => "membaca halaman",
+        "browser_click" => "mengklik",
+        "browser_type" => "mengisi kolom",
+        "browser_screenshot" => "melihat halaman",
+        _ => "menutup browser",
+    };
+    let _ = std::fs::write(profile_dir(root, profile).join("flow12-aktivitas"), action);
     let reference = || arguments["ref"].as_u64().ok_or("'ref' wajib berupa nomor".to_string());
 
     match name {
@@ -404,4 +430,103 @@ pub fn call(root: &Path, access: Access, name: &str, arguments: &Value) -> Resul
             }
         }
     }
+}
+
+// ---------------------------------------------------------------- tampilan di aplikasi
+
+#[derive(Debug, Serialize)]
+pub struct View {
+    pub image: String,
+    pub url: String,
+    pub title: String,
+}
+
+/// Masukan dari user lewat UI. Posisi berupa pecahan 0..1 dari gambar.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Input {
+    Click { x: f64, y: f64 },
+    Scroll { x: f64, y: f64, dy: f64 },
+    Text { text: String },
+    Key { key: String },
+    Navigate { url: String },
+    Back,
+    Front,
+}
+
+/// Gambar halaman saat ini, atau `None` kalau browser profil ini tertutup.
+pub fn view(root: &Path, name: &str) -> Result<Option<View>, String> {
+    let Some(port) = running_port(root, name) else { return Ok(None) };
+    let mut cdp = Cdp::page(port)?;
+    let info = cdp.eval("[location.href, document.title]")?;
+    let shot = cdp.call("Page.captureScreenshot", json!({ "format": "jpeg", "quality": 60 }))?;
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    Ok(Some(View { image: text(&shot["data"]), url: text(&info[0]), title: text(&info[1]) }))
+}
+
+fn key_code(key: &str) -> Option<u32> {
+    Some(match key {
+        "Backspace" => 8,
+        "Tab" => 9,
+        "Enter" => 13,
+        "Escape" => 27,
+        "PageUp" => 33,
+        "PageDown" => 34,
+        "End" => 35,
+        "Home" => 36,
+        "ArrowLeft" => 37,
+        "ArrowUp" => 38,
+        "ArrowRight" => 39,
+        "ArrowDown" => 40,
+        "Delete" => 46,
+        _ => return None,
+    })
+}
+
+pub fn input(root: &Path, name: &str, input: Input) -> Result<(), String> {
+    let port = running_port(root, name).ok_or("browser belum terbuka")?;
+    let mut cdp = Cdp::page(port)?;
+    let point = |cdp: &mut Cdp, x: f64, y: f64| -> Result<(f64, f64), String> {
+        let size = cdp.eval("[innerWidth, innerHeight]")?;
+        Ok((x * size[0].as_f64().unwrap_or(0.0), y * size[1].as_f64().unwrap_or(0.0)))
+    };
+    match input {
+        Input::Click { x, y } => {
+            let (x, y) = point(&mut cdp, x, y)?;
+            for kind in ["mousePressed", "mouseReleased"] {
+                cdp.call("Input.dispatchMouseEvent", json!({ "type": kind, "x": x, "y": y, "button": "left", "clickCount": 1 }))?;
+            }
+        }
+        Input::Scroll { x, y, dy } => {
+            let (x, y) = point(&mut cdp, x, y)?;
+            cdp.call("Input.dispatchMouseEvent", json!({ "type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy }))?;
+        }
+        Input::Text { text } => {
+            cdp.call("Input.insertText", json!({ "text": text }))?;
+        }
+        Input::Key { key } => {
+            let code = key_code(&key).ok_or("tombol tidak didukung")?;
+            for kind in ["keyDown", "keyUp"] {
+                let mut event = json!({ "type": kind, "key": key, "code": key, "windowsVirtualKeyCode": code });
+                if key == "Enter" {
+                    event["text"] = json!("\r");
+                }
+                cdp.call("Input.dispatchKeyEvent", event)?;
+            }
+        }
+        Input::Navigate { url } => {
+            let url = if url.contains("://") { url } else { format!("https://{url}") };
+            if !web_url(&url) {
+                return Err("hanya alamat http/https".into());
+            }
+            cdp.call("Page.navigate", json!({ "url": url }))?;
+        }
+        Input::Back => {
+            cdp.eval("history.back()")?;
+        }
+        Input::Front => {
+            cdp.call("Page.bringToFront", json!({}))?;
+        }
+    }
+    Ok(())
 }

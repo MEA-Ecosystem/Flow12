@@ -244,6 +244,75 @@ async fn term_kill(id: String) -> CmdResult<()> {
 // Pilihan user: centang untuk AI lokal dan AI jarak jauh, dan batas folder
 // kerja AI. Disimpan di terminal-ai.json; AI lewat MCP tidak bisa mengubahnya.
 
+// ---- Browser AI -------------------------------------------------------------
+
+#[tauri::command]
+async fn browser_state() -> CmdResult<serde_json::Value> {
+    term_blocking(|| {
+        use flow12d::browser;
+        let root = root()?;
+        let profiles: Vec<_> = browser::load(&root)?
+            .profiles
+            .into_iter()
+            .map(|(name, p)| {
+                serde_json::json!({ "open": browser::running_port(&root, &name).is_some(), "activity": browser::activity(&root, &name),
+                    "name": name, "local": p.local, "remote": p.remote, "paused": p.paused })
+            })
+            .collect();
+        Ok(serde_json::json!({ "installed": flow12d::browser_install::detect(&root).is_some(), "profiles": profiles }))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn browser_plan() -> CmdResult<serde_json::Value> {
+    term_blocking(|| {
+        let p = flow12d::browser_install::plan()?;
+        Ok(serde_json::json!({ "name": p.name, "url": p.url, "bytes": p.bytes, "needsAdmin": p.needs_admin }))
+    })
+    .await
+}
+
+/// Dipanggil hanya sesudah user menekan "Pasang" di dialog konfirmasi.
+#[tauri::command]
+async fn browser_install() -> CmdResult<()> {
+    term_blocking(|| {
+        let plan = flow12d::browser_install::plan()?;
+        flow12d::browser_install::install(&root()?, &plan).map(|_| ())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn browser_profile(name: String, action: String, on: bool) -> CmdResult<()> {
+    term_blocking(move || {
+        use flow12d::{browser, mcp::Access};
+        let root = root()?;
+        match action.as_str() {
+            "add" => browser::add(&root, &name),
+            "remove" => browser::remove(&root, &name),
+            "open" => browser::launch(&root, &name).map(|_| ()),
+            "local" => browser::allow(&root, &name, Access::Local, on),
+            "remote" => browser::allow(&root, &name, Access::Remote, on),
+            "pause" => browser::set_paused(&root, &name, on),
+            // Stop: AI dijeda dulu supaya tidak langsung membuka lagi.
+            "stop" => browser::set_paused(&root, &name, true).and_then(|_| browser::close(&root, &name)),
+            _ => Err("aksi tidak dikenal".into()),
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+async fn browser_view(name: String) -> CmdResult<Option<flow12d::browser::View>> {
+    term_blocking(move || flow12d::browser::view(&root()?, &name)).await
+}
+
+#[tauri::command]
+async fn browser_input(name: String, input: flow12d::browser::Input) -> CmdResult<()> {
+    term_blocking(move || flow12d::browser::input(&root()?, &name, input)).await
+}
+
 // ---- Server MCP lain --------------------------------------------------------
 
 /// Tanpa nilai env: bisa berisi token.
@@ -1029,6 +1098,12 @@ fn main() {
             update::update_check,
             update::update_download,
             update::update_install,
+            browser_state,
+            browser_plan,
+            browser_install,
+            browser_profile,
+            browser_view,
+            browser_input,
             list_workflows,
             new_workflow,
             save_workflow,

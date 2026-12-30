@@ -367,6 +367,16 @@ export default async function call(name, args) {
     case "stop_daemon":
       up = false;
       return null;
+    case "browser_state":
+      return { installed: true, profiles: [{ name: "kerja", local: true, remote: false, paused: false, open: false, activity: "" }] };
+    case "browser_plan":
+      return { name: "Google Chrome", url: "", bytes: null, needsAdmin: true };
+    case "browser_view":
+      return null;
+    case "browser_install":
+    case "browser_profile":
+    case "browser_input":
+      return null;
     case "mcp_servers_list":
       return [];
     case "mcp_servers_import":

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { AlertSettings } from "./Alerts";
+import BrowserAi from "./BrowserAi";
 import McpServers from "./McpServers";
 import RemoteMcp from "./RemoteMcp";
 import ScreenAi from "./ScreenAi";
@@ -14,6 +15,7 @@ const TITLES = {
   mcp: "Asisten AI (MCP)",
   remote: "MCP jarak jauh",
   servers: "Server MCP",
+  browser: "Browser AI",
 };
 
 export default function Settings({ onClose, onError, onCopyMcp, confirmDaemon = false, onConfirmDaemon = () => {} }) {
@@ -75,7 +77,7 @@ export default function Settings({ onClose, onError, onCopyMcp, confirmDaemon = 
 
   return (
     <div className="settings-page" aria-label="Pengaturan">
-      <div className={`settings-wrap${sub === "panduan" ? " is-wide" : ""}`}>
+      <div className={`settings-wrap${sub === "panduan" || top === "browser" ? " is-wide" : ""}`}>
         {!top && <h1>Pengaturan</h1>}
 
         {!top && (
@@ -85,6 +87,14 @@ export default function Settings({ onClose, onError, onCopyMcp, confirmDaemon = 
             <NavRow icon="sparkle" title={TITLES.mcp} hint="Salin konfigurasi untuk asisten AI di komputer ini" onClick={() => go("mcp")} />
             <NavRow icon="globe" title={TITLES.remote} hint="Hubungkan AI berbasis web lewat tunnel" onClick={() => go("remote")} />
             <NavRow icon="sparkle" title={TITLES.servers} hint="Pakai tool dari server MCP lain, mis. Blender" onClick={() => go("servers")} />
+            <NavRow icon="globe" title={TITLES.browser} hint="Browser khusus AI: akun, izin, dan tampilan langsung" onClick={() => go("browser")} />
+          </div>
+        )}
+
+        {top === "browser" && (
+          <div className="nav-page">
+            {head}
+            <BrowserAi onError={onError} />
           </div>
         )}
 

@@ -64,6 +64,12 @@ fn buka_baca_isi_klik_tutup() {
     assert!(!run("browser_click", json!({ "ref": 3 })).0);
     assert!(run("browser_read", json!({})).1.contains("Halo Kudo"));
     assert_eq!(run("browser_screenshot", json!({})).1, "image/jpeg");
+    browser::input(root, "uji", browser::Input::Click { x: 0.99, y: 0.99 }).unwrap();
+    browser::input(root, "uji", browser::Input::Key { key: "Tab".into() }).unwrap();
+    assert!(!browser::view(root, "uji").unwrap().unwrap().image.is_empty());
+    browser::set_paused(root, "uji", true).unwrap();
+    assert!(run("browser_read", json!({})).1.contains("menjeda"));
+    browser::set_paused(root, "uji", false).unwrap();
     assert!(!run("browser_close", json!({})).0);
     assert!(run("browser_read", json!({})).1.contains("belum terbuka"));
 }
