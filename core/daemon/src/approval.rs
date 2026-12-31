@@ -49,7 +49,11 @@ pub fn wait(root: &Path, message: &str, minutes: u64) -> Result<(), String> {
     let answer = file.with_extension("jawab");
     std::fs::create_dir_all(dir(root)).map_err(|e| e.to_string())?;
     // Gagal menampilkan notifikasi (mis. server) tidak menggagalkan node.
-    let _ = crate::notify::send("Flow12 menunggu persetujuan", message);
+    const TITLE: &str = "Flow12 menunggu persetujuan";
+    let mut buttons = crate::notify::ask(TITLE, message);
+    if buttons.is_none() {
+        let _ = crate::notify::send(TITLE, message);
+    }
 
     let limit = Duration::from_secs(minutes.clamp(1, 1440) * 60);
     let start = Instant::now();
@@ -61,11 +65,31 @@ pub fn wait(root: &Path, message: &str, minutes: u64) -> Result<(), String> {
             Ok("tidak") => break Err("ditolak user".to_string()),
             _ => {}
         }
+        if let Some(status) = buttons.as_mut().and_then(|child| child.try_wait().ok().flatten()) {
+            let mut choice = String::new();
+            if let Some(mut out) = buttons.take().and_then(|child| child.stdout) {
+                let _ = std::io::Read::read_to_string(&mut out, &mut choice);
+            }
+            match choice.trim() {
+                "approve" => break Ok(()),
+                "reject" => break Err("ditolak user".to_string()),
+                // notify-send lama tidak mengenal tombol: kirim notifikasi biasa.
+                _ if !status.success() => {
+                    let _ = crate::notify::send(TITLE, message);
+                }
+                // Ditutup tanpa memilih: tetap menunggu jawaban dari aplikasi.
+                _ => {}
+            }
+        }
         if start.elapsed() > limit {
             break Err("tidak ada persetujuan sampai batas waktu".to_string());
         }
         std::thread::sleep(Duration::from_millis(500));
     };
+    if let Some(mut child) = buttons {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
     let _ = std::fs::remove_file(&file);
     let _ = std::fs::remove_file(&answer);
     result

@@ -14,6 +14,21 @@ fn quiet(program: &str) -> Command {
     command
 }
 
+/// Notifikasi dengan tombol Setujui/Tolak (Linux). Proses yang dikembalikan selesai
+/// setelah tombol ditekan atau notifikasi ditutup, dan mencetak `approve`/`reject`.
+/// `None` = sistem ini tidak mendukungnya.
+pub fn ask(title: &str, message: &str) -> Option<std::process::Child> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let body: String = message.chars().take(MAX_BODY).collect();
+    quiet("notify-send")
+        .args(["-a", "Flow12", "-u", "critical", "-A", "approve=Setujui", "-A", "reject=Tolak", "--", title, &body])
+        .stdout(Stdio::piped())
+        .spawn()
+        .ok()
+}
+
 /// Mengirim notifikasi tanpa menunggu notifikasinya hilang.
 /// Gagal hanya kalau programnya tidak bisa dijalankan.
 pub fn send(title: &str, message: &str) -> Result<(), String> {

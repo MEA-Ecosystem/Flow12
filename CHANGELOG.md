@@ -9,6 +9,7 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), dan proyek ini
 ### Ditambahkan
 - Node browser Pilih dropdown, Tunggu elemen, dan Simpan screenshot
 - Node Tunggu persetujuan: workflow berhenti sampai disetujui di aplikasi (atau `flow12d approve`)
+- Linux: tombol Setujui/Tolak langsung di notifikasi desktop
 
 ## [1.0.0] - 2026-12-30
 

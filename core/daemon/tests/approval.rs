@@ -21,4 +21,16 @@ fn disetujui_lanjut_ditolak_gagal() {
         assert!(approval::pending(&root).is_empty());
         assert!(approval::decide(&root, id, true).is_err());
     }
+
+    // Tombol di notifikasi desktop, lewat `notify-send` tiruan.
+    #[cfg(target_os = "linux")]
+    for (choice, approve) in [("approve", true), ("reject", false)] {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("notify-send");
+        std::fs::write(&fake, format!("#!/bin/sh\necho {choice}\n")).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::env::set_var("PATH", dir.path());
+        assert_eq!(approval::wait(dir.path(), "kirim?", 1).is_ok(), approve);
+    }
 }
