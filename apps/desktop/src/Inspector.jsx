@@ -474,9 +474,21 @@ export default function Inspector({ node, onChange, onRetype, step }) {
           )}
           {form.type === "Email" && (
             <>
-              <Field label="Server SMTP" hint="Gmail: smtp.gmail.com, port 587, pakai App Password.">
+              <Field label="Server SMTP" hint="Gmail: smtp.gmail.com, port 587.">
                 <input className="mono" value={form.host ?? ""} onChange={(e) => set({ host: e.target.value })} />
               </Field>
+              {(form.host ?? "").includes("gmail") && (
+                <div>
+                  <p className="field-hint">
+                    Gmail butuh <b>App Password</b> (16 huruf), bukan sandi akunmu. Menunya tidak muncul di akun Google, jadi
+                    buka lewat <span className="mono">myaccount.google.com/apppasswords</span>. Verifikasi 2 Langkah harus aktif.
+                    Simpan kodenya sebagai variable rahasia di “Variable sandi”.
+                  </p>
+                  <button type="button" className="btn btn-small" onClick={() => api.open_app_password_page().catch(console.error)}>
+                    Buka halaman App Password
+                  </button>
+                </div>
+              )}
               <Field label="Port">
                 <input type="number" min="1" max="65535" value={form.port ?? 587} onChange={(e) => set({ port: e.target.value })} />
               </Field>

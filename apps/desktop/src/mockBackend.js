@@ -273,6 +273,8 @@ export default async function call(name, args) {
       await sleep(500);
       ts.loggedIn = true;
       return { done: false, url: "https://login.tailscale.com/a/mock123" };
+    case "open_app_password_page":
+      return null;
     case "open_tailscale_url":
       if (!/^https:\/\/([a-z0-9-]+\.)*tailscale\.com(\/|$)/.test(args.url)) throw "hanya tautan tailscale.com yang bisa dibuka dari sini";
       globalThis.open?.(args.url, "_blank");

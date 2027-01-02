@@ -702,6 +702,14 @@ fn open_tailscale_url(app: tauri::AppHandle, url: String) -> CmdResult<()> {
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
+/// Membuka halaman App Password Google di browser. Alamatnya tetap, tidak menerima input.
+#[tauri::command]
+fn open_app_password_page(app: tauri::AppHandle) -> CmdResult<()> {
+    app.opener()
+        .open_url("https://myaccount.google.com/apppasswords", None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn start_daemon() -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(spawn_daemon)
@@ -1175,6 +1183,7 @@ fn main() {
             tailscale_login,
             tailscale_grant_operator,
             open_tailscale_url,
+            open_app_password_page,
             start_daemon,
             stop_daemon,
             run_workflow,
