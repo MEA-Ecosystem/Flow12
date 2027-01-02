@@ -165,6 +165,20 @@ export const KINDS = {
     desc: "Mengulang jalur selama kondisi benar (mis. polling status)",
     blank: () => ({ condition: "", max_iterations: 100, interval_secs: 0 }),
   },
+  Email: {
+    title: "Kirim email",
+    group: "action",
+    icon: "upload",
+    desc: "Mengirim email lewat SMTP, bisa dengan lampiran",
+    blank: () => ({ host: "smtp.gmail.com", port: 587, security: "starttls", username: "", password_var: "", from: "", to: "", subject: "", body: "{{prev.output}}", attachments: "" }),
+  },
+  DownloadFile: {
+    title: "Unduh file",
+    group: "action",
+    icon: "download",
+    desc: "Mengunduh file dari URL ke komputer",
+    blank: () => ({ url: "", path: "", headers: {}, headersText: "", overwrite: false, max_mb: 200 }),
+  },
   Telegram: {
     title: "Telegram",
     group: "action",
@@ -312,6 +326,7 @@ export function summary(form) {
   if (form.type === "SetVariable") return form.name || "";
   if (form.type === "TryCatch") return "coba, lalu tangani error";
   if (form.type === "TriggerSystemEvent") return form.event === "battery_low" ? `baterai ≤ ${form.threshold}%` : "saat daemon mulai";
+  if (form.type === "Email") return form.to ? `ke ${form.to}` : "";
   if (form.type === "Telegram") return form.chat_id ? `chat ${form.chat_id}` : "";
   if (form.type === "Discord") return form.webhook_var || "";
   if (form.type === "While") return form.condition ? `selama ${form.condition}` : "";

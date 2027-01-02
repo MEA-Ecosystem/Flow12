@@ -629,7 +629,7 @@ fn is_failed(value: &Value) -> bool {
 const GUIDE_OVERVIEW: &str = "\
 Flow12: workflow = rangkaian node. Satu node trigger di awal, lalu node aksi/logika yang disambung. Data tiap node diteruskan ke node berikutnya sebagai teks (`prev`).
 Alat: list_workflows, get_workflow, run_workflow, workflow_history, get_run, set_workflow_enabled, create_workflow, update_workflow, delete_workflow, validate_workflow, duplicate_workflow, run_node, shadow_open, shadow_run, shadow_close, debug_start, debug_next, debug_stop, resume_run, recent_runs, next_runs, stop_run, list_variables, get_guide, get_node_help.
-Jenis node: TriggerManual/TriggerSchedule/TriggerFileWatch/TriggerWebhook/TriggerSystemEvent (pemicu); RunShellCommand, HttpRequest, Notify, SetVariable, Log, Regex, Template, Archive, Clipboard, Telegram, Discord; ReadFile, WriteFile, AppendFile, ListFiles, MoveFile, CopyFile, DeleteFile, Query (file/data); Condition, Switch, Transform (logika); Delay; ForEach, Parallel, TryCatch, While (banyak jalur); SubWorkflow (menjalankan workflow lain); BrowserOpen, BrowserClick, BrowserType, BrowserRead, BrowserSelect, BrowserWait, BrowserScreenshot (browser khusus AI); Approval (tunggu persetujuan user).
+Jenis node: TriggerManual/TriggerSchedule/TriggerFileWatch/TriggerWebhook/TriggerSystemEvent (pemicu); RunShellCommand, HttpRequest, Notify, SetVariable, Log, Regex, Template, Archive, Clipboard, Telegram, Discord, Email, DownloadFile; ReadFile, WriteFile, AppendFile, ListFiles, MoveFile, CopyFile, DeleteFile, Query (file/data); Condition, Switch, Transform (logika); Delay; ForEach, Parallel, TryCatch, While (banyak jalur); SubWorkflow (menjalankan workflow lain); BrowserOpen, BrowserClick, BrowserType, BrowserRead, BrowserSelect, BrowserWait, BrowserScreenshot (browser khusus AI); Approval (tunggu persetujuan user).
 Isian tiap jenis: get_node_help(types:[...]), minta beberapa jenis sekaligus (maks. 8). Topik lain di get_guide(topic): buat (contoh dan aturan menulis), template, perilaku, pemicu.
 Aturan: jalankan hanya atas permintaan user. delete_workflow permanen: hanya atas permintaan user. Workflow yang kamu buat/ubah selalu nonaktif dulu: jelaskan isinya ke user, lalu aktifkan dengan set_workflow_enabled kalau user setuju (atau user mengaktifkannya sendiri di Flow12).";
 
@@ -658,7 +658,7 @@ Aturan:
 const GUIDE_TEMPLATE: &str = "\
 Template di isian node:
 - `{{prev.output}}`: output node sebelumnya. `{{var.NAMA}}`: nilai variable global NAMA (plaintext atau secret). Kalau NAMA tidak ada, node langsung gagal dengan pesan yang menyebut namanya.
-- Berlaku di argumen dan working_dir RunShellCommand, path dan konten node file, serta URL, header, dan body HttpRequest. Awalan `~` pada path berarti folder home.
+- Berlaku di argumen dan working_dir RunShellCommand, path dan konten node file, URL, header, dan body HttpRequest, serta isian Email dan DownloadFile. Awalan `~` pada path berarti folder home.
 - Template dibaca sekali jalan: `{{var.X}}` yang muncul di dalam data (output) tidak diproses lagi.
 - Nilai Secret diganti ••• di semua hasil dan riwayat, dan tidak pernah bisa dibaca kembali. Hanya secret yang terdaftar yang disensor, jadi jangan mengetik token langsung di node.
 - Condition, Transform, dan Switch memakai JavaScript (Transform bisa Python) dengan `prev` (teks) dan `json` (hasil parse, atau null), bukan template.";
@@ -680,7 +680,7 @@ Pemicu (hanya berlaku untuk workflow aktif dan daemon menyala; run_workflow teta
 - TriggerFileWatch {path, pattern?}: memantau satu folder (tanpa subfolder); memicu setelah isi stabil, outputnya path yang baru/berubah/dihapus. Pola glob opsional, mis. \"*.jpg\".";
 
 /// (nama jenis node, uraian). Isian mengikuti nama field di file workflow.
-const NODE_GUIDE: [(&str, &str); 42] = [
+const NODE_GUIDE: [(&str, &str); 44] = [
     ("BrowserSelect", "BrowserSelect: profile, target (label atau selector dropdown), option (teks atau value). Data diteruskan."),
     ("BrowserWait", "BrowserWait: profile, target (teks di halaman atau selector CSS), seconds? (bawaan 30, maks 600). Data diteruskan."),
     ("BrowserScreenshot", "BrowserScreenshot: profile, path (.png atau .jpg). Output: path."),
@@ -721,6 +721,8 @@ const NODE_GUIDE: [(&str, &str); 42] = [
     ("TriggerSystemEvent", "TriggerSystemEvent: event (startup | battery_low), threshold? (1-99, hanya battery_low, bawaan 20). Output: persen baterai atau kosong."),
     ("Telegram", "Telegram: token_var (NAMA variable berisi bot token; pakai nama dari list_variables, jangan tulis tokennya), chat_id (boleh {{var.X}}), text (template). Data diteruskan utuh. Pesan yang mengandung isi variable rahasia ditolak."),
     ("Discord", "Discord: webhook_var (NAMA variable berisi URL webhook Discord; jangan tulis URL-nya), content (template, maks. 2000 karakter). Data diteruskan utuh. @everyone/@here dimatikan."),
+    ("Email", "Email (SMTP): host, port? (587), security? (starttls | tls), username, password_var (NAMA variable rahasia; jangan tulis sandinya), from? (kosong = username), to (pisah koma), subject, body, attachments? (path, satu per baris, total maks. 20 MB). Semua teks boleh template. Data diteruskan utuh. Teks berisi variable rahasia ditolak."),
+    ("DownloadFile", "DownloadFile: url (http/https), path (file tujuan), headers? ({nama: nilai}), overwrite? (bawaan false), max_mb? (1-2048, bawaan 200). Template berlaku di url, path, header. Output: path file. Batas waktu 10 menit."),
     ("SubWorkflow", "SubWorkflow: workflow_id (ID workflow lain dari list_workflows), next (lanjutan). Data masuk menjadi input node pertama workflow anak; output akhir anak menjadi hasil node ini. Anak dibaca dari file aslinya setiap jalan (tanpa salinan), jadi diedit di satu tempat saja. Anak yang gagal = node ini gagal. Anak yang belum diperiksa user (pending_review) tidak dijalankan. Tidak boleh berputar (A memanggil B memanggil A), maks. 8 tingkat."),
     ("Semua node", "Semua node: key, label, type, next?, retries? (0 sampai 10), timeout_secs? (hanya RunShellCommand)."),
 ];

@@ -230,6 +230,19 @@ impl NodeRunner for ShadowRunner {
                 let plan = format!("mengirim Telegram ke {}: {}", f(chat_id)?, f(text)?);
                 self.simulate(node, prev, plan)
             }
+            NodeKind::Email { to, subject, attachments, .. } => {
+                let mut plan = format!("mengirim email ke {}: {}", f(to)?, f(subject)?);
+                let files = f(attachments)?;
+                if !files.trim().is_empty() {
+                    plan.push_str(&format!("\nlampiran: {files}"));
+                }
+                self.simulate(node, prev, plan)
+            }
+            NodeKind::DownloadFile { url, path, .. } => {
+                let path = f(path)?;
+                let plan = format!("mengunduh {} ke {path}", f(url)?);
+                self.simulate(node, &path, plan)
+            }
             NodeKind::Discord { content, .. } => {
                 let plan = format!("mengirim Discord: {}", f(content)?);
                 self.simulate(node, prev, plan)

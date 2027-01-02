@@ -472,6 +472,46 @@ export default function Inspector({ node, onChange, onRetype, step }) {
               )}
             </>
           )}
+          {form.type === "Email" && (
+            <>
+              <Field label="Server SMTP" hint="Gmail: smtp.gmail.com, port 587, pakai App Password.">
+                <input className="mono" value={form.host ?? ""} onChange={(e) => set({ host: e.target.value })} />
+              </Field>
+              <Field label="Port">
+                <input type="number" min="1" max="65535" value={form.port ?? 587} onChange={(e) => set({ port: e.target.value })} />
+              </Field>
+              <Field label="Keamanan">
+                <select value={form.security ?? "starttls"} onChange={(e) => set({ security: e.target.value })}>
+                  <option value="starttls">STARTTLS (587)</option>
+                  <option value="tls">TLS (465)</option>
+                </select>
+              </Field>
+              <Field as="div" label="Username">{templated("username", { label: "Username", className: "mono" })}</Field>
+              <Field label="Variable sandi" hint={VAR_HINT}>
+                <VarSelect value={form.password_var} onChange={(password_var) => set({ password_var })} />
+              </Field>
+              <Field as="div" label="Dari (kosong = username)">{templated("from", { label: "Dari" })}</Field>
+              <Field as="div" label="Kepada (pisahkan dengan koma)">{templated("to", { label: "Kepada" })}</Field>
+              <Field as="div" label="Subjek">{templated("subject", { label: "Subjek" })}</Field>
+              <Field as="div" label="Isi">{templated("body", { multiline: true, rows: 5, label: "Isi" })}</Field>
+              <Field as="div" label="Lampiran (path, satu per baris)">{templated("attachments", { multiline: true, rows: 2, label: "Lampiran" })}</Field>
+            </>
+          )}
+          {form.type === "DownloadFile" && (
+            <>
+              <Field as="div" label="URL">{templated("url", { label: "URL", className: "mono" })}</Field>
+              <Field as="div" label="Simpan ke (path file)" hint="Sertakan nama file, mis. ~/Downloads/laporan.pdf">
+                {templated("path", { label: "Path", className: "mono" })}
+              </Field>
+              <Field as="div" label="Header (Nama: nilai, satu per baris)">{templated("headersText", { multiline: true, rows: 2, label: "Header" })}</Field>
+              <Field label="Batas ukuran (MB)">
+                <input type="number" min="1" max="2048" value={form.max_mb ?? 200} onChange={(e) => set({ max_mb: e.target.value })} />
+              </Field>
+              <Field label="Timpa file yang sudah ada">
+                <input type="checkbox" checked={form.overwrite ?? false} onChange={(e) => set({ overwrite: e.target.checked })} />
+              </Field>
+            </>
+          )}
           {form.type === "Telegram" && (
             <>
               <Field label="Variable bot token" hint={VAR_HINT}>

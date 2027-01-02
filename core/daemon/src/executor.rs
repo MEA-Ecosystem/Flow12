@@ -153,6 +153,10 @@ impl NodeRunner for DefaultRunner {
             NodeKind::Telegram { token_var, chat_id, text } => {
                 nodes::telegram(token_var, chat_id, text, prev_output, vars)?
             }
+            NodeKind::Email { .. } => crate::integrations::send_email(&node.kind, prev_output, vars)?,
+            NodeKind::DownloadFile { url, path, headers, overwrite, max_mb } => {
+                crate::integrations::download(url, path, headers, *overwrite, *max_mb, prev_output, vars)?
+            }
             NodeKind::Discord { webhook_var, content } => {
                 nodes::discord(webhook_var, content, prev_output, vars)?
             }

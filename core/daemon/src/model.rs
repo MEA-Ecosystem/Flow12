@@ -130,6 +130,17 @@ impl Workflow {
                 {
                     Some("threshold baterai harus 1-99")
                 }
+                NodeKind::Email { host, port, username, password_var, to, .. }
+                    if [host, username, password_var, to].iter().any(|v| v.trim().is_empty())
+                        || *port == 0 =>
+                {
+                    Some("host, port, username, password_var, dan to wajib diisi")
+                }
+                NodeKind::DownloadFile { url, path, max_mb, .. }
+                    if url.trim().is_empty() || path.trim().is_empty() || !(1..=2048).contains(max_mb) =>
+                {
+                    Some("url dan path wajib diisi, max_mb 1-2048")
+                }
                 NodeKind::Telegram { token_var, chat_id, .. }
                     if token_var.trim().is_empty() || chat_id.trim().is_empty() =>
                 {
@@ -466,6 +477,40 @@ pub enum NodeKind {
         content: String,
     },
 
+    /// Kirim email lewat SMTP. `password_var` = NAMA variable berisi sandi
+    /// (nilainya hanya dibaca daemon). Data masuk diteruskan.
+    Email {
+        host: String,
+        #[serde(default = "default_smtp_port")]
+        port: u16,
+        #[serde(default)]
+        security: SmtpSecurity,
+        username: String,
+        password_var: String,
+        /// Kosong = sama dengan `username`.
+        #[serde(default)]
+        from: String,
+        /// Boleh lebih dari satu, dipisah koma.
+        to: String,
+        subject: String,
+        body: String,
+        /// Path lampiran, satu per baris.
+        #[serde(default)]
+        attachments: String,
+    },
+
+    /// Mengunduh URL ke file. Output = path file.
+    DownloadFile {
+        url: String,
+        path: String,
+        #[serde(default)]
+        headers: HashMap<String, String>,
+        #[serde(default)]
+        overwrite: bool,
+        #[serde(default = "default_download_mb")]
+        max_mb: u64,
+    },
+
     /// Menulis variable plaintext dari nilai (template boleh). Data masuk
     /// diteruskan apa adanya. Tidak bisa menyentuh variable rahasia.
     SetVariable {
@@ -724,6 +769,24 @@ pub struct SwitchCase {
     pub next: Option<NodeId>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SmtpSecurity {
+    /// Mulai polos lalu wajib naik ke TLS (biasanya port 587).
+    #[default]
+    Starttls,
+    /// TLS sejak awal (biasanya port 465).
+    Tls,
+}
+
+fn default_smtp_port() -> u16 {
+    587
+}
+
+fn default_download_mb() -> u64 {
+    200
+}
+
 impl NodeKind {
     /// Nama jenis node, sama dengan nilai field `type` di file JSON.
     pub fn type_name(&self) -> &'static str {
@@ -734,6 +797,8 @@ impl NodeKind {
             NodeKind::TriggerWebhook { .. } => "TriggerWebhook",
             NodeKind::TriggerSystemEvent { .. } => "TriggerSystemEvent",
             NodeKind::Telegram { .. } => "Telegram",
+            NodeKind::Email { .. } => "Email",
+            NodeKind::DownloadFile { .. } => "DownloadFile",
             NodeKind::Discord { .. } => "Discord",
             NodeKind::Notify { .. } => "Notify",
             NodeKind::SetVariable { .. } => "SetVariable",

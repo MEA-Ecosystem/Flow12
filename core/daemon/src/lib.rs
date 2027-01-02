@@ -16,6 +16,7 @@ pub mod daemon;
 pub mod debug;
 pub mod executor;
 pub mod http;
+pub mod integrations;
 pub mod ipc;
 pub mod live_log;
 pub mod mcp;

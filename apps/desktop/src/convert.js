@@ -5,6 +5,15 @@ import { KINDS, caseValues, clampConcurrency, parallelCount } from "./kinds";
 
 const orNull = (text) => (text && text.trim() !== "" ? text : null);
 
+function parseHeaders(text) {
+  const headers = {};
+  for (const line of (text || "").split("\n")) {
+    const at = line.indexOf(":");
+    if (at > 0) headers[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+  }
+  return headers;
+}
+
 function toForm(kind) {
   const { type, ...rest } = kind;
   switch (type) {
@@ -25,6 +34,10 @@ function toForm(kind) {
           .join("\n"),
         body: rest.body ?? "",
       };
+    case "DownloadFile": {
+      const { headers, ...other } = rest;
+      return { type, ...other, headersText: Object.entries(headers || {}).map(([n, v]) => `${n}: ${v}`).join("\n") };
+    }
     case "TriggerFileWatch":
     case "ListFiles":
       return { type, path: rest.path, pattern: rest.pattern ?? "" };
@@ -51,13 +64,20 @@ function fromForm(form, links) {
       while (args.length && args[args.length - 1] === "") args.pop();
       return { type, command: form.command, args, working_dir: orNull(form.working_dir) };
     }
-    case "HttpRequest": {
-      const headers = {};
-      for (const line of form.headersText.split("\n")) {
-        const at = line.indexOf(":");
-        if (at > 0) headers[line.slice(0, at).trim()] = line.slice(at + 1).trim();
-      }
-      return { type, url: form.url, method: form.method, headers, body: orNull(form.body) };
+    case "HttpRequest":
+      return { type, url: form.url, method: form.method, headers: parseHeaders(form.headersText), body: orNull(form.body) };
+    case "DownloadFile":
+      return {
+        type,
+        url: form.url,
+        path: form.path,
+        headers: parseHeaders(form.headersText),
+        overwrite: Boolean(form.overwrite),
+        max_mb: Math.min(2048, Math.max(1, Math.trunc(Number(form.max_mb)) || 200)),
+      };
+    case "Email": {
+      const { headersText, ...email } = form;
+      return { ...email, port: Math.min(65535, Math.max(1, Math.trunc(Number(form.port)) || 587)) };
     }
     case "TriggerFileWatch":
     case "ListFiles":
